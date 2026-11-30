@@ -30,6 +30,9 @@
     import Preview from './lib/Preview.svelte'
     import FilesTab from './lib/FilesTab.svelte'
     import ChangesTab from './lib/ChangesTab.svelte'
+    import CallButton from './lib/CallButton.svelte'
+    import CallBand from './lib/CallBand.svelte'
+    import { call } from './lib/call.svelte.js'
 
     // null until the bootstrap picks one: session names are minted
     // slugs now, so there is no well-known name to default to
@@ -58,6 +61,19 @@
     let showSide = $state(localStorage.getItem('nts.side') !== '0')
     $effect(() => localStorage.setItem('nts.rail', showRail ? '1' : '0'))
     $effect(() => localStorage.setItem('nts.side', showSide ? '1' : '0'))
+
+    // A call's voice plays here, wherever the person looks; the call holds
+    // while they look at another session than its own.
+    /** @type {HTMLAudioElement | null} */
+    let callAudio = $state(null)
+    $effect(() => {
+        const audio = callAudio
+        if (audio) return untrack(() => call.attachAudio(audio))
+    })
+    $effect(() => {
+        const name = active
+        untrack(() => call.looking(name))
+    })
 
     function onKeydown(e) {
         if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
@@ -313,6 +329,7 @@
             <span class="session-name">{title}</span>
         {/if}
         <span class="grow"></span>
+        <CallButton session={active} disabled={!!delegate} />
         {#if rt && !rt.connected}
             <span class="offline" title="event feed reconnecting…">⟳</span>
         {/if}
@@ -355,6 +372,7 @@
                         <div class="chat">
                             <MessageList {rt} readonly={!!delegate} onSwitch={switchTo} />
                             <DelegateStrip {rt} name={active} onSwitch={switchTo} />
+                            <CallBand looking={active} canMove={!delegate} />
                             {#if delegate}
                                 <DelegateBar
                                     name={active}
@@ -409,6 +427,7 @@
                 <div class="chat solo">
                     <MessageList {rt} readonly={!!delegate} onSwitch={switchTo} />
                     <DelegateStrip {rt} name={active} onSwitch={switchTo} />
+                    <CallBand looking={active} canMove={!delegate} />
                     {#if delegate}
                         <DelegateBar
                             name={active}
@@ -426,6 +445,7 @@
     </div>
     <!-- one viewer for every surface that mentions a workspace path -->
     <FileModal session={active} />
+    <audio bind:this={callAudio} autoplay hidden></audio>
 </div>
 
 <style>

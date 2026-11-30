@@ -1,0 +1,195 @@
+// What a call hears of the studio's sessions, and how it reaches the
+// studio's server: `npm test` in frontend/.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { TurnReader, callSessions, followFromNow } from './call-sessions.js'
+import { refusal, startSession } from './live-channel.js'
+import { mintPhonicToken, phonicRefusal } from './phonic-service.js'
+import { SERVICES, serviceOf, servicesNow } from './call-services.js'
+
+/** @param {Record<string, any>[]} events */
+function heard(events) {
+    const reader = new TurnReader()
+    return events.flatMap((event) => reader.read(event))
+}
+
+test("a turn is read as it started, what it did, and how it ended", () => {
+    assert.deepEqual(
+        heard([
+            { type: 'user', text: 'make a chart' },
+            { type: 'text', delta: 'Looking. ' },
+            { type: 'tool_start', name: 'file_write', args: { path: 'app/index.html' } },
+            { type: 'tool_end', name: 'file_write' },
+            { type: 'text', delta: 'Made ' },
+            { type: 'text', delta: 'the chart.' },
+            { type: 'done', run_id: 'r1' },
+        ]).map((h) => h.type === 'turn' && h.happening),
+        [
+            { type: 'started', prompt: 'make a chart' },
+            { type: 'event', event: { kind: 'TextDelta', text: 'Looking. ' } },
+            { type: 'event', event: { kind: 'ToolStarted', name: 'file_write', args: { path: 'app/index.html' } } },
+            { type: 'event', event: { kind: 'TextDelta', text: 'Made ' } },
+            { type: 'event', event: { kind: 'TextDelta', text: 'the chart.' } },
+            // the reply is what it wrote after its last tool call
+            { type: 'ended', status: 'completed', reply: 'Made the chart.', error: null },
+        ],
+    )
+})
+
+test("a stopped or failed turn ends saying so, and the next starts afresh", () => {
+    const ends = heard([
+        { type: 'user', text: 'a' },
+        { type: 'notice', text: 'turn stopped' },
+        { type: 'done' },
+        { type: 'wake' },
+        { type: 'error', message: 'provider overloaded' },
+        { type: 'done' },
+        { type: 'user', text: 'b' },
+        { type: 'done' },
+    ]).filter((h) => h.type === 'turn' && h.happening.type !== 'started')
+    assert.deepEqual(
+        ends.map((h) => h.type === 'turn' && h.happening),
+        [
+            { type: 'ended', status: 'cancelled', reply: '', error: null },
+            { type: 'ended', status: 'failed', reply: '', error: 'provider overloaded' },
+            { type: 'ended', status: 'completed', reply: '', error: null },
+        ],
+    )
+})
+
+test("a woken turn opens on no words of the person's", () => {
+    assert.deepEqual(heard([{ type: 'wake', head: 'h' }]), [
+        { type: 'turn', happening: { type: 'started', prompt: '' } },
+    ])
+})
+
+test("notes delivered mid-turn, the agent's say, and a rewind are heard", () => {
+    assert.deepEqual(
+        heard([
+            { type: 'interject', id: 'n1', text: 'and make it blue' },
+            { type: 'delegate', name: 's.scout', text: 'found it' },
+            { type: 'say', text: 'Done, the chart is up.' },
+            { type: 'truncate', to: 4 },
+            { type: 'usage', input_tokens: 10 },
+        ]),
+        [
+            { type: 'turn', happening: { type: 'event', event: { kind: 'Delivered', notes: [{ text: 'and make it blue', kind: 'principal' }] } } },
+            { type: 'turn', happening: { type: 'event', event: { kind: 'Delivered', notes: [{ text: 'found it', kind: 'mechanism' }] } } },
+            { type: 'turn', happening: { type: 'said', text: 'Done, the chart is up.' } },
+            { type: 'rewound' },
+        ],
+    )
+})
+
+test("a session's feed is followed from now, and again from where it dropped", async () => {
+    const asked = []
+    const followed = []
+    let drops = 1
+    const stop = followFromNow('s1', (event) => followed.push(event.type), {
+        ask: async (path) => {
+            asked.push(path)
+            return { next: 7 }
+        },
+        follow: async (name, since, onEvent) => {
+            followed.push(`from ${since}`)
+            onEvent({ type: 'user', cursor: since })
+            if (drops-- > 0) throw new Error('dropped')
+            await new Promise(() => {})
+        },
+        wait: async () => {},
+    })
+    await new Promise((r) => setImmediate(r))
+    stop()
+    // asked once where the feed stands; followed on past the event it had
+    assert.equal(asked.length, 1)
+    assert.match(asked[0], /^\/api\/sessions\/s1\/events\?wait=0&since=/)
+    assert.deepEqual(followed, ['from 7', 'user', 'from 8', 'user'])
+})
+
+test("a session's feed is one, shared, and closed with its last listener", () => {
+    const follows = []
+    const sessions = callSessions({
+        titleOf: (name) => (name === 's1' ? 'Charts' : undefined),
+        send: async () => {},
+        follow: (name, onEvent) => {
+            const entry = { name, onEvent, stopped: false }
+            follows.push(entry)
+            return () => (entry.stopped = true)
+        },
+    })
+    const s1 = sessions('s1')
+    assert.equal(sessions('s1'), s1)
+    assert.equal(s1.title, 'Charts')
+    const turns = []
+    let rewinds = 0
+    const stopTurns = s1.watchTurns((h) => turns.push(h.type))
+    const stopRewinds = s1.watchRewinds(() => rewinds++)
+    assert.equal(follows.length, 1)
+    follows[0].onEvent({ type: 'user', text: 'hi' })
+    follows[0].onEvent({ type: 'truncate', to: 0 })
+    assert.deepEqual(turns, ['started'])
+    assert.equal(rewinds, 1)
+    stopTurns()
+    assert.equal(follows[0].stopped, false)
+    stopRewinds()
+    assert.equal(follows[0].stopped, true)
+})
+
+test("a hand-off is a message to the session", async () => {
+    const sent = []
+    const sessions = callSessions({ titleOf: () => undefined, send: async (name, message) => void sent.push([name, message]), follow: () => () => {} })
+    await sessions('s1').say('[via: voice call]\nPerson: hi')
+    assert.deepEqual(sent, [['s1', '[via: voice call]\nPerson: hi']])
+})
+
+/** A fetch that answers `status` with `body`, keeping what it was sent. */
+function answering(status, body) {
+    const calls = []
+    const fetch = async (url, init) => {
+        calls.push({ url, init })
+        return { ok: status < 400, status, json: async () => body }
+    }
+    return { fetch, calls }
+}
+
+test("a GPT-Live call starts through the studio's server, with no key in the page", async () => {
+    const { fetch, calls } = answering(200, { session: { id: 'sess_1' }, transport: { sdp: 'answer' } })
+    assert.deepEqual(await startSession({ model: 'm' }, 'offer', fetch), { id: 'sess_1', answer: 'answer' })
+    assert.equal(calls[0].url, '/api/calls/live')
+    assert.deepEqual(JSON.parse(calls[0].init.body), { session: { model: 'm' }, sdp: 'offer' })
+    assert.equal(JSON.stringify(calls[0].init.headers).toLowerCase().includes('authorization'), false)
+})
+
+test("the studio's refusals and OpenAI's are told apart", async () => {
+    assert.match(refusal(503, { error: { code: 'no_key', message: 'x' } }), /OPENAI_API_KEY/)
+    assert.match(refusal(429, { error: { code: 'too_many' }, retry_after_seconds: 12 }), /try again in 12s/)
+    assert.match(refusal(403, { error: 'calls are the studio page\'s own' }), /its own page/)
+    assert.match(refusal(403, { error: { code: null, message: 'no access' } }), /can't use GPT-Live: no access/)
+    assert.match(refusal(401, { error: { message: 'bad key' } }), /refused the studio's key/)
+    const { fetch } = answering(503, { error: { code: 'no_key' } })
+    await assert.rejects(startSession({}, 'offer', fetch), /OPENAI_API_KEY/)
+})
+
+test("a Phonic token is minted by the studio's server", async () => {
+    const { fetch, calls } = answering(200, { token: 'tok', expires_at: 1 })
+    assert.equal(await mintPhonicToken(fetch), 'tok')
+    assert.equal(calls[0].url, '/api/calls/phonic/token')
+    assert.equal(calls[0].init.method, 'POST')
+    const refused = answering(503, { error: 'no_key' })
+    await assert.rejects(mintPhonicToken(refused.fetch), /PHONIC_API_KEY/)
+    assert.match(phonicRefusal(502, { error: 'refused', status: 401, phonic: { error: { message: 'bad key' } } }), /refused the studio's key \(401\): bad key/)
+    assert.match(phonicRefusal(429, { error: 'too_many', retry_after_seconds: 30 }), /try again in 30s/)
+})
+
+test("the services are the server's names for them, ready as it says", async () => {
+    assert.deepEqual(SERVICES.map((s) => s.id), ['live', 'phonic'])
+    assert.equal(serviceOf('phonic').id, 'phonic')
+    assert.equal(serviceOf('unknown').id, 'live')
+    const now = await servicesNow(async () => ({ services: [{ id: 'live', ready: false }, { id: 'phonic', ready: true }] }))
+    assert.deepEqual(now.map((s) => [s.service.id, s.ready]), [['live', false], ['phonic', true]])
+    const down = await servicesNow(async () => {
+        throw new Error('down')
+    })
+    assert.deepEqual(down.map((s) => s.ready), [false, false])
+})

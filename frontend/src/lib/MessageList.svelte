@@ -7,6 +7,7 @@
     import Markdown from './Markdown.svelte'
     import { answerPreview, leaf, said, workedFor } from './delegates.js'
     import { latestOnly } from './latest.js'
+    import { voiceLines } from './persona-bridge.js'
     import { loadDelegates, published } from './runtime.svelte.js'
     import { viewFile } from './viewer.svelte.js'
 
@@ -234,7 +235,20 @@
                             {/each}
                         </div>
                     {/if}
-                    {parts.body}
+                    {#if voiceLines(parts.body)}
+                        <!-- a hand-off from a call: what was said, by whom -->
+                        <div class="heard">
+                            <span class="heard-mark">by voice</span>
+                            {#each voiceLines(parts.body) ?? [] as line, j (j)}
+                                <div class="heard-line">
+                                    <span class="heard-who">{line.who === 'person' ? 'You' : 'Voice'}</span>
+                                    <span>{line.text}</span>
+                                </div>
+                            {/each}
+                        </div>
+                    {:else}
+                        {parts.body}
+                    {/if}
                 </div>
                 {#if msg.head && msg.seq != null && !msg.mid_turn && !rt.busy && !readonly}
                     <button
@@ -460,6 +474,25 @@
         letter-spacing: 0.08em;
         color: var(--text-muted);
         padding-bottom: 0.2rem;
+    }
+    .heard {
+        display: flex;
+        flex-direction: column;
+        gap: 0.2rem;
+        white-space: normal;
+    }
+    .heard-mark {
+        color: var(--text-muted);
+        font-size: 0.7rem;
+    }
+    .heard-line {
+        display: flex;
+        gap: 0.45rem;
+    }
+    .heard-who {
+        flex-shrink: 0;
+        min-width: 2.6rem;
+        color: var(--text-muted);
     }
     .user-bubble {
         background: var(--user-bubble);
