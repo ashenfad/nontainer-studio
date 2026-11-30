@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { TurnReader, callSessions, followFromNow, inOrder } from './call-sessions.js'
+import { Lease, TurnReader, callSessions, followFromNow, inOrder } from './call-sessions.js'
 import { refusal, startSession } from './live-channel.js'
 import { mintPhonicToken, phonicRefusal } from './phonic-service.js'
 import { SERVICES, serviceOf, servicesNow } from './call-services.js'
@@ -216,4 +216,132 @@ test("requests made in order are answered in order, a failure holding up nothing
     await assert.rejects(second, /refused/)
     await third
     assert.deepEqual(done, ['lease', 'end', 'next lease'])
+})
+
+/**
+ * The studio's server's leases, as a stand-in: one call at a time, a
+ * request answered when the test says.
+ */
+function fakeServer() {
+    const server = {
+        /** @type {{ session: string, voice: string } | null} */
+        call: null,
+        /** @type {string[]} */
+        log: [],
+        /** @type {(() => void)[]} */
+        waiting: [],
+        hold: false,
+        /** @param {() => void} apply */
+        answer(apply) {
+            if (!server.hold) return Promise.resolve(apply())
+            return new Promise((resolve) => server.waiting.push(() => resolve(apply())))
+        },
+        lease: (session, voice) =>
+            server.answer(() => {
+                server.log.push(`lease ${session}`)
+                server.call = { session, voice }
+            }),
+        end: (session) =>
+            server.answer(() => {
+                server.log.push(`end ${session}`)
+                if (server.call?.session === session) server.call = null
+            }),
+        release() {
+            server.hold = false
+            for (const go of server.waiting.splice(0)) go()
+        },
+    }
+    return server
+}
+
+const settle = () => new Promise((r) => setImmediate(r))
+
+test("a hang-up while the first lease is out ends it once it lands", async () => {
+    const server = fakeServer()
+    const lease = new Lease(server)
+    server.hold = true
+    lease.want = { session: 'a', voice: 'Marin', service: 'live' }
+    const started = lease.sync()
+    await settle()
+    // hung up before the server answered
+    lease.want = null
+    const ended = lease.sync()
+    server.release()
+    await started
+    await ended
+    await settle()
+    assert.deepEqual(server.log, ['lease a', 'end a'])
+    assert.equal(server.call, null)
+})
+
+test("a renewal made while a move is out renews where the call went", async () => {
+    const server = fakeServer()
+    const lease = new Lease(server)
+    lease.want = { session: 'a', voice: 'Marin', service: 'live' }
+    await lease.sync()
+    server.hold = true
+    lease.want = { ...lease.want, session: 'b' }
+    const moved = lease.sync()
+    const renewed = lease.sync()
+    server.release()
+    await moved
+    // the renewal waited for the move, and read where the call is now
+    for (let i = 0; i < 5 && server.waiting.length === 0 && server.log.length < 3; i++) await settle()
+    server.release()
+    await renewed
+    assert.deepEqual(server.log, ['lease a', 'lease b', 'lease b'])
+    assert.equal(server.call?.session, 'b')
+})
+
+test("a hang-up while a move is out ends the call where it went", async () => {
+    const server = fakeServer()
+    const lease = new Lease(server)
+    lease.want = { session: 'a', voice: 'Marin', service: 'live' }
+    await lease.sync()
+    server.hold = true
+    lease.want = { ...lease.want, session: 'b' }
+    const moved = lease.sync()
+    await settle()
+    lease.want = null
+    const ended = lease.sync()
+    server.release()
+    await moved
+    for (let i = 0; i < 5 && server.log.length < 3; i++) {
+        server.release()
+        await settle()
+    }
+    await ended
+    assert.deepEqual(server.log, ['lease a', 'lease b', 'end b'])
+    assert.equal(server.call, null)
+})
+
+test("a call started over keeps its lease where it was", async () => {
+    const server = fakeServer()
+    const lease = new Lease(server)
+    lease.want = { session: 'a', voice: 'Marin', service: 'live' }
+    await lease.sync()
+    // the old call ends and the new one starts before the end is made
+    lease.want = null
+    const ended = lease.sync()
+    lease.want = { session: 'a', voice: 'Cedar', service: 'live' }
+    const started = lease.sync()
+    await ended
+    await started
+    assert.deepEqual(server.call, { session: 'a', voice: 'Cedar' })
+    assert.equal(lease.holds, 'a')
+})
+
+test("a refused lease leaves the server where it was", async () => {
+    const server = fakeServer()
+    server.lease = async () => {
+        throw new Error('a delegate takes no call')
+    }
+    const lease = new Lease(server)
+    lease.want = { session: 'child', voice: 'Marin', service: 'live' }
+    await assert.rejects(lease.sync(), /delegate/)
+    assert.equal(lease.holds, null)
+    lease.want = null
+    await lease.sync()
+    // nothing held, so nothing to end
+    assert.deepEqual(server.log, [])
 })

@@ -35,6 +35,51 @@ export function inOrder() {
 }
 
 /**
+ * A call's lease with the studio's server, which says a call is on and
+ * about which session: what the call wants the server to hold, brought
+ * about one request at a time. Each request reads what is wanted as it
+ * is made, so one made late never puts a moved call back, or outlives
+ * its call: a hang-up while a request is out is followed by the end.
+ */
+export class Lease {
+    /** What the server should hold, or null once the call is over.
+     *  @type {{ session: string, voice: string, service: string } | null} */
+    want = null
+    /** The session the server holds the lease on, as it last answered,
+     *  or null. @type {string | null} */
+    holds = null
+    #inOrder = inOrder()
+    #server
+
+    /**
+     * @param {{
+     *   lease: (name: string, voice: string, service: string) => Promise<unknown>,
+     *   end: (name: string) => Promise<unknown>,
+     * }} server
+     */
+    constructor(server) {
+        this.#server = server
+    }
+
+    /** Brings the server in line with `want`, once the requests before
+     *  have been answered; rejects with the server's refusal. */
+    sync() {
+        return this.#inOrder(async () => {
+            const want = this.want
+            if (want === null) {
+                const held = this.holds
+                if (held === null) return
+                this.holds = null
+                await this.#server.end(held)
+                return
+            }
+            await this.#server.lease(want.session, want.voice, want.service)
+            this.holds = want.session
+        })
+    }
+}
+
+/**
  * What a session's feed says, as the call hears it.
  *
  * @typedef {(
