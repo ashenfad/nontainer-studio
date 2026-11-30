@@ -16,6 +16,25 @@ import { api, followEvents } from './api.js'
 export const RECONNECT_MS = 1_000
 
 /**
+ * Makes requests one after another, in the order they are made: each
+ * once the one before has been answered, or has failed.
+ *
+ * @returns {<T>(request: () => Promise<T>) => Promise<T>}
+ */
+export function inOrder() {
+    /** @type {Promise<unknown>} */
+    let last = Promise.resolve()
+    return (request) => {
+        const made = last.then(request, request)
+        last = made.then(
+            () => {},
+            () => {},
+        )
+        return made
+    }
+}
+
+/**
  * What a session's feed says, as the call hears it.
  *
  * @typedef {(
