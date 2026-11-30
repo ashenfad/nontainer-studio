@@ -49,6 +49,8 @@
 //   {type:'truncate', to}            — an edit cut the transcript at seq `to`:
 //                                      drop that event and everything after
 //                                      from the projection (the log keeps them)
+//   {type:'say', text}               — the agent's words for a voice call,
+//                                      for the call's voice to tell the person
 //
 // Folding: each turn becomes [user message, agent message]; the agent
 // message is an ordered item list — text runs, tool events, images,

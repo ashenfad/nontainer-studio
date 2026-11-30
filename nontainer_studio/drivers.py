@@ -38,6 +38,7 @@ from nontainer.turns import (
     Usage,
 )
 
+from .calls import Say
 from .providers import RequestRefused
 
 log = logging.getLogger(__name__)
@@ -71,6 +72,8 @@ class DriverSpec:
     python_primer: str
     sessions_tool: Callable[..., str] | None
     """The studio's ``sessions`` tool, where the agent may delegate."""
+    say: Say | None
+    """The ``say`` tool's work, while a voice call is on this session."""
     compaction: Any
     """A ``nontainer.compaction.Policy``, or ``None`` for never."""
     tool_calls: int | None
@@ -353,7 +356,8 @@ class AgexDriver:
     passes its stream through. The session offers the studio's tools:
     a nontainer ``Toolset`` with the app runtime, the python primer and
     ``vision``, and the studio's own ``sessions`` tool in place of
-    nontainer's (agex's ``toolset=`` and ``tools=``).
+    nontainer's, with ``say`` beside it while a call is on (agex's
+    ``toolset=`` and ``tools=``).
     """
 
     def __init__(self, spec: DriverSpec, model: Any) -> None:
@@ -383,6 +387,8 @@ class AgexDriver:
         tools = []
         if spec.sessions_tool is not None:
             tools.append(_sessions_tool(ws, spec.delegates, spec.sessions_tool))
+        if spec.say is not None:
+            tools.append(spec.say.for_agex())
         agent = Agent(
             model,
             primer=spec.instructions,

@@ -58,6 +58,7 @@ from nontainer.inbox import Inbox
 from nontainer.sessions import Sessions, run_action
 from nontainer.wsgit import register_wsgit
 
+from .calls import Call, CallContext, CallsMixin, voice_primer
 from .config import (
     AGENT_PYTHON_TIMEOUT,
     DEFAULT_STORE,
@@ -157,7 +158,12 @@ def _running_delegates(session: Session | None) -> int:
 
 
 class Registry(
-    ManifestMixin, TitlesMixin, SkillsMixin, DelegationMixin, PublishingMixin
+    ManifestMixin,
+    TitlesMixin,
+    SkillsMixin,
+    DelegationMixin,
+    PublishingMixin,
+    CallsMixin,
 ):
     """``name -> Session``; open() is lazy and idempotent."""
 
@@ -224,6 +230,13 @@ class Registry(
         #: Called with a session's name when one of its delegates
         #: answers (see ``DelegationMixin.set_wake_hook``).
         self._wake_hook: Callable[[str], None] | None = None
+        # The voice call that is on, if one is (see ``CallsMixin``). In
+        # memory only: a call is the page's, and ends with the server.
+        self._call: Call | None = None
+        self._call_lock = threading.Lock()
+        # Recaps the model wrote, by session and head, oldest first, so
+        # calling straight back about a session costs nothing.
+        self._recaps: dict[tuple[str, str], str] = {}
         # The store is the object that owns what outlives a session:
         # opening one, deleting one, and the tag scope that belongs to
         # none of them. Studio's own bookkeeping (the app dbs, the
@@ -933,9 +946,13 @@ class Registry(
         *,
         wsgit: bool = False,
         inbox: Inbox | None = None,
+        call: CallContext = CallContext(),
     ) -> DriverSpec:
         """What this session's loop is built from, whichever loop it is:
-        its instructions, its tools' shape, and its bounds."""
+        its instructions, its tools' shape, and its bounds. ``call`` is
+        what it knows of voice calls: told how a message that came by
+        voice reads, and, while a call is on, that one is and a ``say``
+        tool for it."""
         from . import providers
 
         spec_model = model or self._default_model
@@ -974,6 +991,7 @@ class Registry(
                 + _delegation_primer(delegation, wsgit)
                 + _depth_primer(delegation and self.at_depth_cap(name))
                 + (_retention_primer(self.delegate_ttl_hours) if delegation else "")
+                + voice_primer(call)
             ),
             # text-only models must not receive screenshot media — the
             # call AFTER an image-bearing tool result 400s ("no
@@ -982,6 +1000,7 @@ class Registry(
             vision=providers.supports_vision(spec_model),
             python_primer=_python_primer(),
             sessions_tool=self._sessions_tool(name, delegates) if delegation else None,
+            say=self._say(name, call.voice) if call.voice is not None else None,
             compaction=providers.compaction_policy(spec_model),
             tool_calls=tool_calls or None,
         )
@@ -997,6 +1016,7 @@ class Registry(
         wsgit: bool = False,
         inbox: Inbox,
         loop: str = "agno",
+        call: CallContext = CallContext(),
     ) -> Any:
         """The loop a session's turns drive, ``loop`` naming which: its
         agno agent or its agex session, as a driver. Either takes the
@@ -1006,11 +1026,11 @@ class Registry(
 
         if loop == "agex":
             spec = self._driver_spec(
-                name, ws, runtime, model, delegates, wsgit=wsgit, inbox=inbox
+                name, ws, runtime, model, delegates, wsgit=wsgit, inbox=inbox, call=call
             )
             return AgexDriver(spec, self._agex_model(spec.model))
         agent = self._build_agent(
-            name, ws, runtime, model, delegates, wsgit=wsgit, inbox=inbox
+            name, ws, runtime, model, delegates, wsgit=wsgit, inbox=inbox, call=call
         )
         return AgnoDriver(agent, inbox, name, ws)
 
@@ -1039,6 +1059,7 @@ class Registry(
         *,
         wsgit: bool = False,
         inbox: Inbox | None = None,
+        call: CallContext = CallContext(),
     ) -> Any:
         """``wsgit`` is whether the ``ws-git`` verb was installed on this
         workspace, which decides the primer's ws-git half and which
@@ -1052,7 +1073,7 @@ class Registry(
         from agno.agent import Agent
 
         spec = self._driver_spec(
-            name, ws, runtime, model, delegates, wsgit=wsgit, inbox=inbox
+            name, ws, runtime, model, delegates, wsgit=wsgit, inbox=inbox, call=call
         )
         toolkit = WorkspaceTools(
             ws,
@@ -1100,7 +1121,9 @@ class Registry(
 
         return Agent(
             model=self._model_factory(model),
-            tools=[toolkit] + ([spec.sessions_tool] if spec.sessions_tool else []),
+            tools=[toolkit]
+            + ([spec.sessions_tool] if spec.sessions_tool else [])
+            + ([spec.say.for_agno(ws)] if spec.say else []),
             compression_manager=compaction,
             # Tool calls this run may spend, and None where there is
             # no cap. Past the limit agno answers each further call
@@ -1435,6 +1458,7 @@ class Registry(
             wsgit=session.wsgit,
             inbox=session.inbox,
             loop=session.loop,
+            call=session.call_context,
         )
         session.model = spec
         with self._lock:

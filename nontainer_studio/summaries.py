@@ -132,6 +132,18 @@ def generate_description(spec: str | None, transcript: str) -> str | None:
     return _clean_description(_generate(spec, DESCRIPTION_PROMPT, transcript))
 
 
+def generate_recap(spec: str | None, text: str) -> str | None:
+    """A few spoken sentences on where a session stands, for a voice
+    about to talk with the person about it (``calls.recap``). ``text``
+    is what the recap reads, the transcript's tail among it."""
+    from .calls import RECAP_PROMPT
+
+    answer = _generate(spec, RECAP_PROMPT, text)
+    if not isinstance(answer, str):
+        return None
+    return answer.strip() or None
+
+
 def _clean_description(text: object) -> str | None:
     """Free text -> a stored description, or None for "none".
 
