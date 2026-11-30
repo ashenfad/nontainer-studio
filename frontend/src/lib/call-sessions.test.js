@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { TurnReader, callSessions, followFromNow } from './call-sessions.js'
+import { TurnReader, callSessions, followFromNow, inOrder } from './call-sessions.js'
 import { refusal, startSession } from './live-channel.js'
 import { mintPhonicToken, phonicRefusal } from './phonic-service.js'
 import { SERVICES, serviceOf, servicesNow } from './call-services.js'
@@ -192,4 +192,28 @@ test("the services are the server's names for them, ready as it says", async () 
         throw new Error('down')
     })
     assert.deepEqual(down.map((s) => s.ready), [false, false])
+})
+
+test("requests made in order are answered in order, a failure holding up nothing", async () => {
+    const lease = inOrder()
+    const done = []
+    let release
+    const slow = new Promise((r) => (release = r))
+    const first = lease(async () => {
+        await slow
+        done.push('lease')
+    })
+    const second = lease(async () => {
+        done.push('end')
+        throw new Error('refused')
+    })
+    const third = lease(async () => done.push('next lease'))
+    await new Promise((r) => setImmediate(r))
+    // nothing goes before the first is answered
+    assert.deepEqual(done, [])
+    release()
+    await first
+    await assert.rejects(second, /refused/)
+    await third
+    assert.deepEqual(done, ['lease', 'end', 'next lease'])
 })

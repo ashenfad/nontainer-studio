@@ -33,7 +33,7 @@
  */
 
 import { api } from './api.js'
-import { callSessions } from './call-sessions.js'
+import { callSessions, inOrder } from './call-sessions.js'
 import { serviceOf } from './call-services.js'
 import { PersonaBridge, REPLY_WAIT } from './persona-bridge.js'
 import { applyEvent, withNote } from './persona-transcript.js'
@@ -147,8 +147,12 @@ export class Call {
     #holdTimer = null
     /** @type {ReturnType<typeof setInterval> | null} */
     #leaseTimer = null
-    /** The studio's server holds a lease for the call in progress. */
-    #leased = false
+    /** A lease was asked of the studio's server for the call in progress:
+     *  its end is told, even when the call ended before the server answered. */
+    #leaseAsked = false
+    /** Makes the lease requests one after another, in the order made: a
+     *  late answer can't land after the end of its call, or after the next. */
+    #lease = inOrder()
     /** Stops hearing of rewinds in the call's session. @type {(() => void) | null} */
     #stopRewinds = null
     /** The recap of the call's session, once it has come. @type {Recap | null} */
@@ -235,6 +239,8 @@ export class Call {
         this.#latest = channel
         this.#choice = choice
         this.name = channel.name
+        // the page's audio element plays this call, as it did the last
+        this.#showTracks()
         const bridge = new PersonaBridge({
             channel: {
                 // what the voice is told is kept in the transcript too
@@ -250,14 +256,18 @@ export class Call {
         this.#bridge = bridge
         // the server's half first: a session it won't call about (a
         // delegate's) refuses here, before the microphone is asked for
+        this.#leaseAsked = true
         try {
-            await this.#server.lease(session, channel.name, choice.service)
+            await this.#lease(() => this.#server.lease(session, channel.name, choice.service))
         } catch (error) {
+            // hung up while it was asked: that call is over already
+            if (this.#channel !== channel) return
+            this.#leaseAsked = false
             this.failure = `The studio couldn't start a call here: ${error instanceof Error ? error.message : error}`
             this.#over({ keep: false })
             return
         }
-        this.#leased = true
+        // hung up while it was asked: its end went after it, in turn
         if (this.#channel !== channel) return
         this.#leaseTimer = setInterval(() => this.#renew(), LEASE_EVERY_MS)
         // the recap is made while the call connects: its token and joining take seconds
@@ -337,7 +347,7 @@ export class Call {
         const choice = this.#choice
         if (channel === null || choice === null || name === this.session) return
         try {
-            await this.#server.lease(name, channel.name, choice.service)
+            await this.#lease(() => this.#server.lease(name, channel.name, choice.service))
         } catch (error) {
             this.note = `The call couldn't move there: ${error instanceof Error ? error.message : error}`
             return
@@ -393,8 +403,12 @@ export class Call {
         const channel = this.#channel
         const choice = this.#choice
         if (channel === null || choice === null || this.session === null) return
-        this.#server.lease(this.session, channel.name, choice.service).catch((e) => console.warn("couldn't renew the call with the studio:", e))
+        const name = this.session
+        this.#lease(() => this.#server.lease(name, channel.name, choice.service)).catch((e) =>
+            console.warn("couldn't renew the call with the studio:", e),
+        )
     }
+
 
     /**
      * Holds the call while the person looks at another session, and goes
@@ -594,8 +608,10 @@ export class Call {
         this.#stopHoldTimer()
         if (this.#leaseTimer !== null) clearInterval(this.#leaseTimer)
         this.#leaseTimer = null
-        if (this.#leased && name !== null) this.#server.end(name).catch((e) => console.warn("couldn't tell the studio the call ended:", e))
-        this.#leased = false
+        if (this.#leaseAsked && name !== null) {
+            this.#lease(() => this.#server.end(name)).catch((e) => console.warn("couldn't tell the studio the call ended:", e))
+        }
+        this.#leaseAsked = false
         this.#holdMuted = false
         this.held = false
         this.phase = 'idle'
