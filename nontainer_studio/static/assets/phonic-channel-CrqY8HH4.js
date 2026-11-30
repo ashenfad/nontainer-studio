@@ -1,4 +1,4 @@
-import{v as C,P as re,a as I,e as Z}from"./index-C3yGyzok.js";const ie=`
+import{v as C,P as re,a as I,e as Z}from"./index-IdP7gehi.js";const ie=`
 class Pcm16Capture extends AudioWorkletProcessor {
     constructor(options) {
         super();

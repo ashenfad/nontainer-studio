@@ -8,6 +8,7 @@
     import { answerPreview, leaf, said, workedFor } from './delegates.js'
     import { latestOnly } from './latest.js'
     import { voiceLines } from './persona-bridge.js'
+    import SpokenLines from './SpokenLines.svelte'
     import { loadDelegates, published } from './runtime.svelte.js'
     import { viewFile } from './viewer.svelte.js'
 
@@ -236,16 +237,7 @@
                         </div>
                     {/if}
                     {#if voiceLines(parts.body)}
-                        <!-- a hand-off from a call: what was said, by whom -->
-                        <div class="heard">
-                            <span class="heard-mark">by voice</span>
-                            {#each voiceLines(parts.body) ?? [] as line, j (j)}
-                                <div class="heard-line">
-                                    <span class="heard-who">{line.who === 'person' ? 'You' : 'Voice'}</span>
-                                    <span>{line.text}</span>
-                                </div>
-                            {/each}
-                        </div>
+                        <SpokenLines lines={voiceLines(parts.body) ?? []} />
                     {:else}
                         {parts.body}
                     {/if}
@@ -474,25 +466,6 @@
         letter-spacing: 0.08em;
         color: var(--text-muted);
         padding-bottom: 0.2rem;
-    }
-    .heard {
-        display: flex;
-        flex-direction: column;
-        gap: 0.2rem;
-        white-space: normal;
-    }
-    .heard-mark {
-        color: var(--text-muted);
-        font-size: 0.7rem;
-    }
-    .heard-line {
-        display: flex;
-        gap: 0.45rem;
-    }
-    .heard-who {
-        flex-shrink: 0;
-        min-width: 2.6rem;
-        color: var(--text-muted);
     }
     .user-bubble {
         background: var(--user-bubble);

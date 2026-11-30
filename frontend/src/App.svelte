@@ -31,7 +31,8 @@
     import FilesTab from './lib/FilesTab.svelte'
     import ChangesTab from './lib/ChangesTab.svelte'
     import CallButton from './lib/CallButton.svelte'
-    import CallBand from './lib/CallBand.svelte'
+    import CallChip from './lib/CallChip.svelte'
+    import CallPane from './lib/CallPane.svelte'
     import { call } from './lib/call.svelte.js'
 
     // null until the bootstrap picks one: session names are minted
@@ -74,6 +75,16 @@
         const name = active
         untrack(() => call.looking(name))
     })
+    // The call's pane, above its session while the person looks at it and
+    // there is something to show: the call, or how the last one went.
+    const showCall = $derived(
+        !call.closed &&
+            call.session !== null &&
+            active === call.session &&
+            (call.active || call.lines.length > 0 || call.failure !== null || call.ended !== null),
+    )
+    // Elsewhere, its chip in the top bar.
+    const callInHeader = $derived(call.active && !showCall)
 
     function onKeydown(e) {
         if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
@@ -329,7 +340,11 @@
             <span class="session-name">{title}</span>
         {/if}
         <span class="grow"></span>
-        <CallButton session={active} disabled={!!delegate} />
+        {#if call.active}
+            {#if callInHeader}<CallChip looking={active} canMove={!delegate} onSwitch={switchTo} />{/if}
+        {:else}
+            <CallButton session={active} disabled={!!delegate} />
+        {/if}
         {#if rt && !rt.connected}
             <span class="offline" title="event feed reconnecting…">⟳</span>
         {/if}
@@ -353,95 +368,98 @@
                 onOpenApp={openApp}
             />
         {/if}
-        {#if bootstrapError}
-            <div class="bootstrap-error">
-                <p class="what">Couldn't open a session.</p>
-                <p class="why">{bootstrapError}</p>
-                <p class="hint">
-                    The server may have stopped — check the terminal you
-                    launched it from.
-                </p>
-                <button class="retry" onclick={() => location.reload()}>
-                    retry
-                </button>
-            </div>
-        {:else if ready}
-            {#if showSide}
-                <SplitPane>
-                    {#snippet left()}
-                        <div class="chat">
-                            <MessageList {rt} readonly={!!delegate} onSwitch={switchTo} />
-                            <DelegateStrip {rt} name={active} onSwitch={switchTo} />
-                            <CallBand looking={active} canMove={!delegate} />
-                            {#if delegate}
-                                <DelegateBar
-                                    name={active}
-                                    {delegate}
-                                    parentLabel={trail.at(-2)?.label}
-                                    onSwitch={switchTo}
-                                    onRefresh={refreshInfo}
-                                />
-                            {:else}
-                                <ChatInput {rt} />
-                            {/if}
-                        </div>
-                    {/snippet}
-                    {#snippet right()}
-                        <div class="side">
-                            {#if activeApp}
-                                <AppView
-                                    token={activeApp}
-                                    onSwitch={switchTo}
-                                    onClose={() => (activeApp = null)}
-                                />
-                            {:else}
-                                <div class="tabs">
-                                    {#each ['preview', 'files', 'changes'] as t (t)}
-                                        <button
-                                            class="tab"
-                                            class:active={tab === t}
-                                            onclick={() => (tab = t)}
-                                            >{t === 'changes' && unpublished
-                                                ? `changes · ${unpublished}`
-                                                : t}</button
-                                        >
-                                    {/each}
-                                </div>
-                                {#if tab === 'preview'}
-                                    <Preview
-                                        {rt}
-                                        onSwitch={switchTo}
-                                        readonly={!!delegate}
-                                    />
-                                {:else if tab === 'files'}
-                                    <FilesTab {rt} />
-                                {:else}
-                                    <ChangesTab {rt} readonly={!!delegate} />
-                                {/if}
-                            {/if}
-                        </div>
-                    {/snippet}
-                </SplitPane>
-            {:else}
-                <!-- full-width mode: cap the column so lines stay readable -->
-                <div class="chat solo">
-                    <MessageList {rt} readonly={!!delegate} onSwitch={switchTo} />
-                    <DelegateStrip {rt} name={active} onSwitch={switchTo} />
-                    <CallBand looking={active} canMove={!delegate} />
-                    {#if delegate}
-                        <DelegateBar
-                            name={active}
-                            {delegate}
-                            parentLabel={trail.at(-2)?.label}
-                            onSwitch={switchTo}
-                            onRefresh={refreshInfo}
-                        />
-                    {:else}
-                        <ChatInput {rt} />
-                    {/if}
-                </div>
+        <div class="main">
+            {#if showCall}
+                <CallPane />
             {/if}
-        {/if}
+            {#if bootstrapError}
+                <div class="bootstrap-error">
+                    <p class="what">Couldn't open a session.</p>
+                    <p class="why">{bootstrapError}</p>
+                    <p class="hint">
+                        The server may have stopped — check the terminal you
+                        launched it from.
+                    </p>
+                    <button class="retry" onclick={() => location.reload()}>
+                        retry
+                    </button>
+                </div>
+            {:else if ready}
+                {#if showSide}
+                    <SplitPane>
+                        {#snippet left()}
+                            <div class="chat">
+                                <MessageList {rt} readonly={!!delegate} onSwitch={switchTo} />
+                                <DelegateStrip {rt} name={active} onSwitch={switchTo} />
+                                {#if delegate}
+                                    <DelegateBar
+                                        name={active}
+                                        {delegate}
+                                        parentLabel={trail.at(-2)?.label}
+                                        onSwitch={switchTo}
+                                        onRefresh={refreshInfo}
+                                    />
+                                {:else}
+                                    <ChatInput {rt} />
+                                {/if}
+                            </div>
+                        {/snippet}
+                        {#snippet right()}
+                            <div class="side">
+                                {#if activeApp}
+                                    <AppView
+                                        token={activeApp}
+                                        onSwitch={switchTo}
+                                        onClose={() => (activeApp = null)}
+                                    />
+                                {:else}
+                                    <div class="tabs">
+                                        {#each ['preview', 'files', 'changes'] as t (t)}
+                                            <button
+                                                class="tab"
+                                                class:active={tab === t}
+                                                onclick={() => (tab = t)}
+                                                >{t === 'changes' && unpublished
+                                                    ? `changes · ${unpublished}`
+                                                    : t}</button
+                                            >
+                                        {/each}
+                                    </div>
+                                    {#if tab === 'preview'}
+                                        <Preview
+                                            {rt}
+                                            onSwitch={switchTo}
+                                            readonly={!!delegate}
+                                        />
+                                    {:else if tab === 'files'}
+                                        <FilesTab {rt} />
+                                    {:else}
+                                        <ChangesTab {rt} readonly={!!delegate} />
+                                    {/if}
+                                {/if}
+                            </div>
+                        {/snippet}
+                    </SplitPane>
+                {:else}
+                    <!-- full-width mode: cap the column so lines stay readable -->
+                    <div class="chat solo">
+                        <MessageList {rt} readonly={!!delegate} onSwitch={switchTo} />
+                        <DelegateStrip {rt} name={active} onSwitch={switchTo} />
+                        {#if delegate}
+                            <DelegateBar
+                                name={active}
+                                {delegate}
+                                parentLabel={trail.at(-2)?.label}
+                                onSwitch={switchTo}
+                                onRefresh={refreshInfo}
+                            />
+                        {:else}
+                            <ChatInput {rt} />
+                        {/if}
+                    </div>
+                {/if}
+            {/if}
+        </div>
     </div>
     <!-- one viewer for every surface that mentions a workspace path -->
     <FileModal session={active} />
@@ -526,6 +544,14 @@
     .body {
         display: flex;
         flex: 1;
+        min-height: 0;
+    }
+    /* the session's own area: the call's pane, when there is one, above it */
+    .main {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-width: 0;
         min-height: 0;
     }
     .bootstrap-error {
