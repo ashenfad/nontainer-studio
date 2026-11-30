@@ -58,7 +58,7 @@ from nontainer.inbox import Inbox
 from nontainer.sessions import Sessions, run_action
 from nontainer.wsgit import register_wsgit
 
-from .calls import Call, CallContext, CallsMixin, voice_primer
+from .calls import Call, CallContext, CallsMixin, calls_offered, voice_primer
 from .config import (
     AGENT_PYTHON_TIMEOUT,
     DEFAULT_STORE,
@@ -831,13 +831,25 @@ class Registry(
         # moved with it would drop whatever was waiting.
         inbox = Inbox()
         loop = self._loop_of(name, ws)
+        # No call is about a session that is only now opening; what it
+        # starts with is whether the server can make calls at all.
+        call = CallContext(heard=calls_offered())
         session = Session(
             name=name,
             ws=ws,
             runtime=runtime,
             driver=self._build_driver(
-                name, ws, runtime, model, delegates, wsgit=wsgit, inbox=inbox, loop=loop
+                name,
+                ws,
+                runtime,
+                model,
+                delegates,
+                wsgit=wsgit,
+                inbox=inbox,
+                loop=loop,
+                call=call,
             ),
+            call_context=call,
             loop=loop,
             db=db,
             turn_lock=threading.Lock(),

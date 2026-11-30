@@ -19,7 +19,10 @@ While a call is on a session, that session's agent is told so and has
 a ``say`` tool: what it says is published on the session's event feed
 as a ``say`` event, which the page's bridge gives the voice to tell the
 person. A turn picks the call up as it starts (:meth:`CallsMixin.fit_to_call`),
-so a call started during a turn reaches the agent at its next one.
+so a call started during a turn reaches the agent at its next one. How a
+message that came by voice reads is told to every session's agent while
+the server can make calls at all: a call's first hand-off can reach a
+turn that began before the call did, as a note on a tool result.
 """
 
 from __future__ import annotations
@@ -168,19 +171,6 @@ def unsayable(text: str) -> str | None:
     return None
 
 
-def heard_by_voice(events: list[dict]) -> bool:
-    """Whether a transcript shows a message that came by voice: one the
-    person sent, or one delivered mid-turn."""
-    from .session import _visible
-
-    opening = MARKER + "\n"
-    return any(
-        e.get("type") in ("user", "interject")
-        and str(e.get("text") or "").startswith(opening)
-        for _, e in _visible(events)
-    )
-
-
 def person_words(text: str) -> str:
     """What the person said in a message that came by voice, their
     lines joined; a typed message, as it is."""
@@ -226,13 +216,18 @@ class CallContext:
     voice: str | None = None
     """The voice on a call about the session now, or ``None``."""
     heard: bool = False
-    """Whether the conversation holds messages that came by voice."""
+    """Whether the agent is told how a message that came by voice reads:
+    whenever the server can make calls (:func:`calls_offered`)."""
+
+
+def calls_offered() -> bool:
+    """Whether the server can make calls: it has a service's key."""
+    return any(os.getenv(key, "").strip() for key in KEYS.values())
 
 
 def voice_primer(context: CallContext) -> str:
     """The primer's voice sections: how a message that came by voice
-    reads, where one might be in the conversation, and the call itself
-    while one is on."""
+    reads, and the call itself while one is on."""
     if context.voice is not None:
         return HEARD_PRIMER + on_call_primer(context.voice)
     return HEARD_PRIMER if context.heard else ""
@@ -354,13 +349,13 @@ class CallsMixin:
             voice=call.voice
             if call is not None and call.session == session.name
             else None,
-            heard=heard_by_voice(session.snapshot()),
+            heard=calls_offered(),
         )
 
     def fit_to_call(self, session: Any) -> None:
         """Rebuild ``session``'s loop when what it knows of calls is out
-        of date: a call started or ended about it, or a message came by
-        voice. Between turns only, as a model switch is: the rebuilt loop
+        of date: a call started or ended about it, or the server gained
+        or lost the keys calls need. Between turns only, as a model switch is: the rebuilt loop
         keeps the conversation. A rebuild that fails leaves the loop as
         it was, and the turn runs on it."""
         context = self.call_context(session)
@@ -650,11 +645,28 @@ class PerMinute:
         return None
 
 
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+"""The names the server answers to: it listens on this machine only."""
+
+
+def _loopback(host: str | None) -> bool:
+    """Whether a ``Host`` header names this machine, on any port."""
+    name = urlsplit(f"//{host}").hostname if host else None
+    return name is not None and (name in LOOPBACK or name.endswith(".localhost"))
+
+
 def from_the_studio(request: Any) -> bool:
     """Whether ``request`` came from the studio's own page, or from no
     page at all (a script, a test). A page on another site, or an app in
     the preview's sandboxed frame, could otherwise spend the services'
-    keys through the routes that hold them."""
+    keys through the routes that hold them.
+
+    The ``Host`` must name this machine. A page on another site can
+    point its own name at this machine (DNS rebinding) and then reach
+    the server same-origin, ``Origin`` and ``Host`` agreeing, under that
+    name; the name is what gives it away."""
+    if not _loopback(request.headers.get("host")):
+        return False
     site = request.headers.get("sec-fetch-site")
     if site is not None and site not in ("same-origin", "none"):
         return False
