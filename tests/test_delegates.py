@@ -2870,6 +2870,10 @@ def test_a_cancelled_delegate_has_nothing_to_deliver(registry):
     ask = json.dumps({"action": "ask", "name": "scout", "task": task})
     parent = registry.open("boss")
     _turn(parent, f"!tool sessions {ask}\n!text Sent a scout.", registry)
+    # `ask` returns before the delegate is opened, and a job cancelled
+    # before its record is written never ran and is listed nowhere: the
+    # cancel this test is about is one of a delegate that is out.
+    _until(lambda: "boss.scout" in registry._manifest()["delegates"])
     parent.delegates.cancel("boss.scout")
 
     row = next(r for r in registry.delegate_rows("boss") if r["name"] == "boss.scout")
