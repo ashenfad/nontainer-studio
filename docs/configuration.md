@@ -304,7 +304,21 @@ cannot read it back, but the next call can.
 | `PHONIC_API_KEY` | unset | calls on Phonic |
 
 A call is the person talking with a voice assistant about a session
-while they watch it work. The audio and the voice's side of the call
+while they watch it work. ☏ in the top bar calls about the session in
+view, and ▾ beside it picks the service (one the server has no key for
+can't be picked) and the voice, remembered in the browser. The voice
+passes what you ask to the agent, as a message that starts with
+`[via: voice call]` (the chat shows it as what was said, by whom), tells
+you how the work goes, and tells you the agent's answer. The band above
+the composer shows the call: mute, hang up, and its transcript, with
+what the studio told the voice.
+
+Looking at another session holds the call: your microphone is muted, the
+voice can still tell you news, and "Move here" moves the call to the
+session in view. A call on hold ends after 15 quiet minutes. Editing an
+earlier message, or restoring a publish, in the call's session starts
+the call over with a fresh recap, since what the voice heard no longer
+holds. The audio and the voice's side of the call
 stay in the page; the server spends the services' keys for it, so no key
 reaches the page: a GPT-Live call starts through the server
 (`POST /api/calls/live`), and a Phonic call opens on a short-lived token

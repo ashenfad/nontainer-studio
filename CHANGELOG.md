@@ -8,10 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **Voice calls, the server's half.** On a call, a session's agent is
-  told so and can `say` something for the voice to tell the person, and
-  the server spends `OPENAI_API_KEY` and `PHONIC_API_KEY` to start
-  GPT-Live and Phonic calls for the page.
+- **Voice calls.** Talk with a voice on GPT-Live or Phonic about the
+  session in view (☏ in the top bar): it passes what you ask to the agent
+  and tells you how the work goes, on the server's `OPENAI_API_KEY` and
+  `PHONIC_API_KEY`.
 
 - **An agent reads another session's conversation.** With `ws-git` on,
   `ws-git worktree add <dir> <session> --trace` mounts that session's
