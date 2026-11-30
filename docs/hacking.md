@@ -96,6 +96,9 @@ would rewrite a transcript the parent is still reading. Reading verbs,
 The call routes answer only the studio's own page (or a request from no
 page at all): a page on another site, or an app in the preview's
 sandboxed frame, gets 403, since two of them spend the services' keys.
+The `Host` must name this machine (`127.0.0.1`, `localhost`, `::1` or a
+`.localhost` name), which also turns away a page that pointed its own
+name at it (DNS rebinding).
 
 The app-side routes need no human-only rule: they are addressed by
 publication token, and moving a pointer, taking an app down or deleting a

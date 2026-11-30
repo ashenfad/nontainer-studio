@@ -44,7 +44,10 @@ def scripted(tmp_path):
     registry = sessions_mod.Registry(
         model_factory=lambda spec=None: DummyModel(), store=tmp_path
     )
-    with TestClient(server.build_app(registry)) as client:
+    # the name the studio answers to: the call routes refuse any other
+    with TestClient(
+        server.build_app(registry), base_url="http://127.0.0.1:8321"
+    ) as client:
         client.post("/api/sessions", json={"name": "s1"})
         yield client, registry
     registry.close()
@@ -141,15 +144,32 @@ def test_say_after_the_call_ended_says_nothing(scripted):
     assert not [e for e in session.snapshot() if e["seq"] >= before]
 
 
-def test_a_message_that_came_by_voice_teaches_how_one_reads(scripted):
-    """After a call, the conversation still holds its hand-offs: the
-    agent is told how they read, and nothing of a call."""
+def test_where_calls_can_be_made_every_agent_reads_hand_offs(scripted, monkeypatch):
+    """A call's first hand-off can reach a turn that began before the
+    call, as a note on a tool result: so wherever the server can make
+    calls, every session's agent is told how one reads, and nothing of a
+    call until one is on."""
     client, registry = scripted
-    _run(client, "s1", f"{calls.MARKER}\nPerson: make a chart\nVoice: On it.")
+    monkeypatch.setenv("PHONIC_API_KEY", "ph_test")
+    _run(client, "s1", "hello")
     session = registry.get("s1")
     primer = loops.instructions(session)
     assert "VOICE." in primer and "ON A CALL" not in primer
     assert "say" not in loops.tool_names(session)
+
+
+def test_a_session_opened_where_calls_can_be_made_is_built_for_them(
+    scripted, monkeypatch
+):
+    """No first turn spends a rebuild on what was known when it opened."""
+    client, registry = scripted
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    client.post("/api/sessions", json={"name": "s2"})
+    session = registry.get("s2")
+    assert "VOICE." in loops.instructions(session)
+    built = session.driver
+    _run(client, "s2", "hello")
+    assert session.driver is built
 
 
 def test_a_model_switch_on_a_call_keeps_say(scripted):
@@ -223,7 +243,15 @@ def test_call_routes_answer_the_studio_page_only(scripted):
             client.post("/api/calls/phonic/token", headers=headers).status_code == 403
         )
         assert client.get("/api/calls", headers=headers).status_code == 403
-    own = {"origin": "http://testserver", "sec-fetch-site": "same-origin"}
+    # A page on another site that pointed its own name at this machine
+    # (DNS rebinding) reaches the server same-origin, under that name.
+    rebound = {
+        "host": "elsewhere.example:8321",
+        "origin": "http://elsewhere.example:8321",
+        "sec-fetch-site": "same-origin",
+    }
+    assert client.post("/api/calls/phonic/token", headers=rebound).status_code == 403
+    own = {"origin": "http://127.0.0.1:8321", "sec-fetch-site": "same-origin"}
     assert (
         client.post(
             "/api/sessions/s1/call",
@@ -232,6 +260,9 @@ def test_call_routes_answer_the_studio_page_only(scripted):
         ).status_code
         == 200
     )
+    # the Vite dev server proxies the API and keeps the page's Host
+    dev = {"host": "localhost:5173", "origin": "http://localhost:5173"}
+    assert client.get("/api/calls", headers=dev).status_code == 200
 
 
 def test_the_services_say_which_keys_the_server_has(scripted, monkeypatch):
@@ -439,3 +470,28 @@ def test_unsayable_says_why():
     assert "Code" in calls.unsayable("```py\nx\n```")
     assert "addresses" in calls.unsayable("see www.example.com")
     assert calls.unsayable(" ").startswith("text:")
+
+
+def test_only_this_machines_names_pass_for_the_studio():
+    from types import SimpleNamespace
+
+    def ok(**headers):
+        return calls.from_the_studio(
+            SimpleNamespace(
+                headers={k.replace("_", "-"): v for k, v in headers.items()}
+            )
+        )
+
+    for host in ("127.0.0.1:8321", "localhost:5173", "[::1]:8321", "studio.localhost"):
+        assert ok(host=host, origin=f"http://{host}", sec_fetch_site="same-origin")
+    assert ok(host="127.0.0.1:8321")  # no page at all: a script
+    # a rebound name agrees with itself, and is still not this machine's
+    assert not ok(
+        host="elsewhere.example:8321",
+        origin="http://elsewhere.example:8321",
+        sec_fetch_site="same-origin",
+    )
+    assert not ok(host="127.0.0.1:8321", origin="http://localhost:8321")
+    assert not ok(host="127.0.0.1:8321", origin="null")
+    assert not ok(host="127.0.0.1:8321", sec_fetch_site="cross-site")
+    assert not ok()
