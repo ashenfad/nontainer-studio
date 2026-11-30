@@ -543,7 +543,13 @@ export function phonicChannel({
         if (over) return;
         // sent all the time, silence while muted: Phonic closes a socket that goes quiet
         const silence = base64Of(new ArrayBuffer(Math.round((IN_RATE * CHUNK_MS) / 1000) * 2));
-        capture = await startCapture(opened, (chunk) => send({ type: "audio_chunk", audio: muted ? silence : chunk }), { rate: IN_RATE, chunkMs: CHUNK_MS });
+        const started = await startCapture(opened, (chunk) => send({ type: "audio_chunk", audio: muted ? silence : chunk }), { rate: IN_RATE, chunkMs: CHUNK_MS });
+        // hung up while the capture started: the call's close has run, so this stops it
+        if (over) {
+            started.stop();
+            return;
+        }
+        capture = started;
         emit({ type: "connected" });
         emit({ type: "ready" });
     };
