@@ -239,7 +239,7 @@
                     {#if voiceLines(parts.body)}
                         <SpokenLines lines={voiceLines(parts.body) ?? []} />
                     {:else}
-                        {parts.body}
+                        <span class="user-text">{parts.body}</span>
                     {/if}
                 </div>
                 {#if msg.head && msg.seq != null && !msg.mid_turn && !rt.busy && !readonly}
@@ -335,7 +335,7 @@
         <div class="user-row queued-row">
             <div class="user-bubble queued">
                 <span class="queued-label">queued</span>
-                {q.text}
+                <span class="user-text">{q.text}</span>
             </div>
             {#if !readonly}
                 <button
@@ -473,8 +473,12 @@
         padding: 0.55rem 0.85rem;
         font-size: 0.88rem;
         max-width: 80%;
-        white-space: pre-wrap;
         word-break: break-word;
+    }
+    /* what was typed keeps its line breaks; the bubble around it doesn't,
+       so the space between its parts never shows as a line of its own */
+    .user-text {
+        white-space: pre-wrap;
     }
     .attach-chips {
         display: flex;
