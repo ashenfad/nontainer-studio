@@ -7,14 +7,13 @@ license = "MIT"
 authors = [
     {name = "ashenfad"},
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     # Floors on nontainer are hard: the studio speaks the current
-    # surface with no compatibility layer. What each release changed
-    # is in nontainer's changelog. 0.11.6: the trace projection. 0.11.7:
-    # pyarrow's file I/O (pandas 3.1's parquet too) stays in the workspace.
-    # 0.11.8: tool_failed, a streamed agno call's outcome.
-    "nontainer[agno,apps]>=0.11.8",
+    # surface with no compatibility layer. 0.17 keeps the store on
+    # kvgit 0.5's disk format and brings the one-off move of an older
+    # store onto it, which the studio runs as it opens one.
+    "nontainer[agno,apps]>=0.17.0",
     # A turn that hits a provider error resumes in place through agno
     # 3's continue of an errored run; agno 2 has no such path, and the
     # nontainer extra alone only guarantees agno 2.1.
@@ -41,9 +40,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The agex loop (NONTAINER_STUDIO_LOOP=agex): unreleased while agex is
-# rebuilt, so a git source below pins it.
-agex = ["agex"]
+# The agex loop (NONTAINER_STUDIO_LOOP=agex). 0.13.1 is the first release
+# with AgexTraces, which `ws-git worktree add --trace` reads agex runs
+# through.
+agex = ["agex>=0.13.1"]
 dev = [
     "ruff",
     "pytest",
@@ -53,14 +53,15 @@ dev = [
     # the browser tests; run `uv run playwright install chromium` once
     "playwright",
     # the tests drive both loops
-    "agex",
+    "agex>=0.13.1",
+    # writes a store in the disk layout nontainer 0.16 and earlier kept
+    "diskcache",
 ]
-# NONTAINER_STUDIO_EXECUTOR=dud / dud-vm. dud needs 3.11+; the marker
-# keeps the 3.10 floor for everyone not opting in. The floor is stated
-# here because the studio depends on dud directly, so nontainer's own
-# dud floor never reaches this extra.
+# NONTAINER_STUDIO_EXECUTOR=dud / dud-vm. The floor is nontainer's own
+# for its dud extra, stated here because the studio depends on dud
+# directly, so nontainer's floor never reaches this extra.
 dud = [
-    "dud>=0.4.0; python_version >= '3.11'",
+    "dud>=0.4.4",
 ]
 
 [project.scripts]
@@ -72,20 +73,6 @@ nontainer-studio = "nontainer_studio.server:main"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
-
-[tool.uv]
-# agex, a git dependency during its rebuild, names nontainer's main as its
-# own source, and uv reads a git dependency's sources: without this the
-# studio would run whatever nontainer's main holds. The override makes the
-# released nontainer the one for the whole tree. It replaces every
-# nontainer requirement, extras and all, so it names the extras the
-# dependencies above ask for.
-override-dependencies = ["nontainer[agno,apps]>=0.11.8"]
-
-[tool.uv.sources]
-# agex is unreleased until its shape freeze; a commit of its rebuild
-# branch, moved on by hand, as nontainer's above is.
-agex = { git = "https://github.com/ashenfad/agex", rev = "821f72341a84a31d77b9ed3aa36645b0561e64cf" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["nontainer_studio"]

@@ -44,6 +44,7 @@ from typing import Any, Callable
 
 import petname
 from nontainer import (
+    LegacyDiskStoreError,
     PythonConfig,
     Store,
     Workspace,
@@ -110,6 +111,38 @@ from .titles import (
 )
 
 log = logging.getLogger(__name__)
+
+
+def _open_store(path: Path) -> Store:
+    """The store at ``path``, moved onto the current disk format first
+    if nontainer 0.16 or earlier wrote it.
+
+    The studio is the store's only user and opens it once, at startup,
+    before anything else reads it: the one moment nontainer's move is
+    safe to run. The old files stay beside the new database, unread,
+    and the log says how to remove them. A store already in the current
+    format, or one not made yet, opens as it is.
+    """
+    store = Store(path, traces=trace_sources())
+    try:
+        # The first read opens the disk backend, which is what refuses
+        # the old layout; opening the Store object itself reads nothing.
+        store.sessions()
+        return store
+    except LegacyDiskStoreError:
+        store.close()
+    from nontainer.store_upgrade import upgrade
+
+    moved = upgrade(path)
+    log.warning(
+        "moved the store at %s onto the current disk format; its old files "
+        "(%.1f MB) stay beside it until you remove them: "
+        "python -m nontainer.store_upgrade %s --remove-old",
+        path,
+        moved.old_bytes / 1e6,
+        path,
+    )
+    return Store(path, traces=trace_sources())
 
 
 def _running_delegates(session: Session | None) -> int:
@@ -197,9 +230,7 @@ class Registry(
         # transcripts, agno's cross-session tables) sits BESIDE it
         # under the same directory, which is what `.path` is for —
         # nothing the store deletes ever reaches those files.
-        self._store = Store(
-            Path(store) if store else DEFAULT_STORE, traces=trace_sources()
-        )
+        self._store = _open_store(Path(store) if store else DEFAULT_STORE)
         # Public: the router mounts alongside `resolve`, so the serving
         # half reads the same object the authoring half was built with
         # (see apps_config).

@@ -206,6 +206,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking: requires Python 3.11 or later**, as nontainer does since 0.14.
+
+- **Requires nontainer 0.17 and agex 0.13.1.** agex comes from PyPI
+  now, not a pinned commit.
+
+- **Storage: a store from nontainer 0.16 or earlier moves onto kvgit
+  0.5's disk format as the studio opens it.** The old files stay until
+  `python -m nontainer.store_upgrade <store> --remove-old`.
+
 - **Requires nontainer 0.11.7, and pandas 3.1 is allowed again.**
   nontainer 0.11.7 keeps pyarrow's file I/O in the workspace, so pandas
   3.1's `to_parquet` and `read_parquet`, which hand the path straight to

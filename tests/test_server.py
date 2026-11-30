@@ -797,10 +797,22 @@ def _store_tags(store) -> dict:
 
 
 def _registry(store) -> dict:
-    """nontainer's own publication registry, read off disk — the table
-    the studio's app entries are keyed against."""
-    path = Path(store) / "publications.json"
-    return json.loads(path.read_text()) if path.is_file() else {}
+    """nontainer's own publication registry, as the store reads it: each
+    publication by name, with its current version and each version's ref
+    by name — the table the studio's app entries are keyed against."""
+    from nontainer import Store
+
+    st = Store(store)
+    try:
+        return {
+            name: {
+                "current": pub.current,
+                "versions": {v.version: {"ref": str(v.ref)} for v in pub.versions},
+            }
+            for name, pub in st.publications().items()
+        }
+    finally:
+        st.close()
 
 
 def _publish(client, session: str, **body) -> dict:
@@ -2332,6 +2344,50 @@ def test_the_migration_runs_once(studio, tmp_path):
         assert sorted(_registry(tmp_path)["once-app"]["versions"]) == ["v1"]
     finally:
         second.close()
+
+
+def test_a_store_in_the_old_disk_format_moves_as_the_studio_opens_it(tmp_path, caplog):
+    """A store nontainer 0.16 or earlier wrote keeps its kvgit data in
+    diskcache's layout, which the current kvgit refuses. The studio
+    moves it as it opens the store: the session and its files come
+    through, the old files stay beside the new database, and the log
+    says how to remove them."""
+    diskcache = pytest.importorskip("diskcache")
+    from kvgit.kv.disk import Disk
+
+    made = tmp_path / "made"
+    first = sessions_mod.Registry(model_factory=lambda *a: None, store=made)
+    try:
+        session = first.open("s1")
+        session.ws.files.fs.write("/workspace/notes.md", b"hello\n")
+        session.ws.commit()
+    finally:
+        first.close()
+
+    # The same store in the old layout: the studio's files as they are,
+    # and every kvgit key copied into diskcache.
+    old = tmp_path / "old"
+    shutil.copytree(
+        made, old, ignore=lambda d, names: ["kvgit"] if Path(d) == made else []
+    )
+    source = Disk(str(made / "kvgit"))
+    cache = diskcache.Cache(str(old / "kvgit"))
+    for key, value in source.items():
+        cache[key] = value
+    cache.close()
+    source.close()
+
+    with caplog.at_level("WARNING", logger="nontainer_studio.sessions"):
+        reborn = sessions_mod.Registry(model_factory=lambda *a: None, store=old)
+    try:
+        assert "s1" in reborn.known()
+        session = reborn.open("s1")
+        assert session.ws.files.fs.read("/workspace/notes.md") == b"hello\n"
+        assert (old / "kvgit" / "kvgit.sqlite3").is_file()
+        assert (old / "kvgit" / "cache.db").is_file()
+        assert "--remove-old" in caplog.text
+    finally:
+        reborn.close()
 
 
 def test_restore_to_a_publish_rewinds_files_and_conversation(scripted):
@@ -5259,7 +5315,7 @@ def test_dud_rung_bridges_the_db_host_object(tmp_path, monkeypatch):
     guest image, so it runs anywhere the extra is installed, and it
     crosses the same host-object bridge the VM rung does.
     """
-    pytest.importorskip("dud", reason="the [dud] extra is optional (3.11+)")
+    pytest.importorskip("dud", reason="the [dud] extra is optional")
     from nontainer import workspace
 
     monkeypatch.setenv("NONTAINER_STUDIO_EXECUTOR", "dud")
@@ -7450,7 +7506,7 @@ def test_a_held_dud_snapshot_still_runs_handlers_after_its_app_is_dropped(
     """Why holding matters: on the dud rung a closed snapshot refuses
     handlers (`DudExecutor is closed`), so a request that looked the
     snapshot up just before an unpublish would have failed."""
-    pytest.importorskip("dud", reason="the [dud] extra is optional (3.11+)")
+    pytest.importorskip("dud", reason="the [dud] extra is optional")
     from nontainer.apps import AppRuntime
     from nontainer.apps import request as make_request
 
