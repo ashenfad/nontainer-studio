@@ -296,6 +296,30 @@ same reason as `web`, and each session's is bound to its own workspace.
 The file is written when the call returns; under dud the running call
 cannot read it back, but the next call can.
 
+## Voice calls
+
+| name | default | what it does |
+|---|---|---|
+| `OPENAI_API_KEY` | unset | calls on GPT-Live, besides the `openai` provider |
+| `PHONIC_API_KEY` | unset | calls on Phonic |
+
+A call is the person talking with a voice assistant about a session
+while they watch it work. The audio and the voice's side of the call
+stay in the page; the server spends the services' keys for it, so no key
+reaches the page: a GPT-Live call starts through the server
+(`POST /api/calls/live`), and a Phonic call opens on a short-lived token
+the server mints (`POST /api/calls/phonic/token`). Each starts at most six
+calls a minute.
+
+While a call is on a session, its agent is told so at the start of each
+turn and given a `say` tool: a sentence or two for the voice to tell the
+person, which lands on the session's feed as a `say` event. A turn
+running when the call starts picks it up at the next one. A call is a
+lease the page renews: a page closed mid-call ends it a minute later.
+Nothing about a call is kept; what lasts is what the conversation holds,
+the hand-offs (messages that start with `[via: voice call]`) and the
+agent's `say` calls.
+
 ## Delegation caps
 
 | name | default | what it does |

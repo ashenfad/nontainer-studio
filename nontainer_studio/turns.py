@@ -729,6 +729,11 @@ async def _one_turn(
             + [note for _, note in notes]
             + [delegates.WAKE_MESSAGE if woken else message]
         )
+        if registry is not None:
+            # A voice call that started or ended since the last turn, or
+            # a message that came by voice, changes what the agent is told
+            # and offered: the loop is rebuilt for it here, between runs.
+            await asyncio.to_thread(registry.fit_to_call, session)
         await _follow_run(session, session.driver.run(prompt), state)
         failures = 0
         while state.errored is not None and not state.cancelled:

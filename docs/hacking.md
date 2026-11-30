@@ -37,6 +37,7 @@ The server-side halves:
 | `nontainer_studio/prompts.py` | what the agent is told: the primer, frontend notes, tool and host-object text |
 | `nontainer_studio/web.py`, `media.py` | the `web` and `media` host objects |
 | `nontainer_studio/summaries.py` | the stateless second pass that names a session and describes an app |
+| `nontainer_studio/calls.py` | voice calls' server half: the call that is on, the `say` tool, the recap, and the routes that spend the services' keys |
 | `nontainer_studio/providers.py` | which model backends are available, model specs, thinking and context settings |
 | `nontainer_studio/dummy.py` | the scripted model the tests (and you) can drive by hand |
 
@@ -81,10 +82,20 @@ would rewrite a transcript the parent is still reading. Reading verbs,
 | `/api/apps/{token}/versions/{version}/branch` | POST | fork the origin session and rewind the child to this version's commit; 404 when the origin session is gone |
 | `/api/apps/{token}/versions/{version}` | DELETE | delete one version |
 | `/api/apps/{token}` | DELETE | unpublish: the versions, the database and the link stop working |
+| `/api/calls` | GET | the voice-call services and whether the server has each one's key, and the call that is on |
+| `/api/calls/live` | POST | start a GPT-Live session on the page's WebRTC offer (`{session, sdp}`), on the server's `OPENAI_API_KEY`; OpenAI's answer as it gave it |
+| `/api/calls/phonic/token` | POST | a Phonic session token, minted on the server's `PHONIC_API_KEY` |
+| `/api/sessions/{name}/call` | POST | **human** — start a call about this session (`{voice, service}`), move the call here, or renew its lease |
+| `/api/sessions/{name}/call` | DELETE | **human** — end the call about this session |
+| `/api/sessions/{name}/recap` | POST | **human** — a few spoken sentences on where the session stands, for a call's voice; `{lines}` is the end of the last call |
 | `/api/{path:path}` | any | the fallback: an app in the preview iframe using absolute URLs lands here and gets a CORS-readable teaching 404 |
 | `/preview/{name}` and `/preview/{name}/{path:path}` | any | the session's live `app/` tree, dispatched through its handlers |
 | `/apps/…` | any | published snapshots: read-only, concurrent, token-addressed, under the apps CSP |
 | `/static/…` | GET | the built frontend's assets |
+
+The call routes answer only the studio's own page (or a request from no
+page at all): a page on another site, or an app in the preview's
+sandboxed frame, gets 403, since two of them spend the services' keys.
 
 The app-side routes need no human-only rule: they are addressed by
 publication token, and moving a pointer, taking an app down or deleting a
@@ -115,6 +126,7 @@ event carries its sequence number as its cursor.
 | `title` | `title`, plus what was stored | the session was named or renamed |
 | `publish` | `token`, `version`, `title`, `url`, `head`, `tree` | a version exists. Emitted only after the fact, since it is a durable landmark you can restore to |
 | `truncate` | `to` | an edit or a restore cut the transcript. The log stays append-only; projections apply the cut |
+| `say` | `text` | the agent called `say` while a voice call was on: words for the call's voice to tell the person, already made speakable |
 
 ## Tests
 
@@ -138,6 +150,9 @@ No LLM key is needed anywhere in the suite.
 - `test_delegates.py`, `test_providers.py` and `test_summaries.py` cover
   the delegation loop, provider and spec handling, and the generated
   title and description.
+- `test_calls.py` covers voice calls' server half: the call, what it
+  changes for the agent, the recap, and the services' keys, with the
+  services answered by a mock transport.
 
 The dummy model reads its script out of the user message, so there is no
 side channel between the test process and the server:

@@ -25,6 +25,7 @@ from nontainer.errors import (
 )
 from nontainer.inbox import Inbox
 
+from .calls import CallContext
 from .config import _delegate_wakes
 
 log = logging.getLogger(__name__)
@@ -233,6 +234,12 @@ class Session:
     kept rather than re-derived. The second is False where the executor
     can neither run an injected command nor ferry a ``ws-*`` verb into a
     guest. What teaches the verb reads this."""
+
+    call_context: CallContext = field(default_factory=CallContext)
+    """What the loop was built with for calls: the voice on a call about
+    this session, and whether its conversation holds messages that came
+    by voice. A turn rebuilds the loop as it starts when these are out
+    of date (``CallsMixin.fit_to_call``)."""
 
     delegates: Any = None
     """This session's ``nontainer.sessions.Sessions`` — the job table

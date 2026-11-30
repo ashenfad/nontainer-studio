@@ -32,6 +32,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from .calls import call_routes
 from .session import ReservedSessionError, SweptSessionError
 from .sessions import Registry
 from .turns import (
@@ -1194,6 +1195,7 @@ def build_app(registry: Registry) -> Starlette:
                 methods=["DELETE"],
             ),
             Route("/api/apps/{token}", unpublish, methods=["DELETE"]),
+            *call_routes(registry, human_driven),
             # after every real /api route: absolute-path fetches from
             # preview'd apps get a CORS-readable teaching 404
             Route("/api/{path:path}", api_fallback, methods=preview_verbs),
