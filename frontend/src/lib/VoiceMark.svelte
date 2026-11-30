@@ -15,23 +15,33 @@
         if (!el) return
         /** @type {AudioContext | null} */
         let context = null
-        /** @type {AnalyserNode | null} */
-        let you = null
-        /** @type {AnalyserNode | null} */
-        let persona = null
+        /**
+         * What each side's level is read from: its stream, and the nodes
+         * reading it. A new call brings new streams (Call again, or a
+         * rewind starting the call over, the pane still in view), and
+         * the nodes follow them.
+         *
+         * @typedef {{ stream: MediaStream, source: MediaStreamAudioSourceNode, node: AnalyserNode }} Reading
+         * @type {{ you: Reading | null, persona: Reading | null }}
+         */
+        const reading = { you: null, persona: null }
         const samples = new Float32Array(512)
-        /** @param {MediaStream} stream */
-        const analyse = (stream) => {
+        /** @param {Reading | null} was @param {MediaStream | null | undefined} stream @returns {Reading | null} */
+        const follow = (was, stream) => {
+            if ((was?.stream ?? null) === (stream ?? null)) return was
+            was?.source.disconnect()
+            if (!stream) return null
             context ??= new AudioContext()
             const node = context.createAnalyser()
             node.fftSize = samples.length
-            context.createMediaStreamSource(stream).connect(node)
-            return node
+            const source = context.createMediaStreamSource(stream)
+            source.connect(node)
+            return { stream, source, node }
         }
-        /** How loud, from 0 to 1. @param {AnalyserNode | null} node */
-        const level = (node) => {
-            if (node === null) return 0
-            node.getFloatTimeDomainData(samples)
+        /** How loud, from 0 to 1. @param {Reading | null} read */
+        const level = (read) => {
+            if (read === null) return 0
+            read.node.getFloatTimeDomainData(samples)
             let sum = 0
             for (const v of samples) sum += v * v
             return Math.min(1, Math.sqrt(sum / samples.length) * 5)
@@ -40,13 +50,14 @@
         const tick = () => {
             const streams = call.streams()
             try {
-                if (you === null && streams?.you) you = analyse(streams.you)
-                if (persona === null && streams?.persona) persona = analyse(streams.persona)
+                reading.you = follow(reading.you, streams?.you)
+                reading.persona = follow(reading.persona, streams?.persona)
             } catch {
                 // a browser that won't read the call's audio: the mark keeps still
+                reading.you = reading.persona = null
             }
-            el.style.setProperty('--you', level(you).toFixed(3))
-            el.style.setProperty('--persona', level(persona).toFixed(3))
+            el.style.setProperty('--you', level(reading.you).toFixed(3))
+            el.style.setProperty('--persona', level(reading.persona).toFixed(3))
             el.classList.toggle('waiting', call.pending > 0)
             frame = requestAnimationFrame(tick)
         }

@@ -83,8 +83,14 @@
             active === call.session &&
             (call.active || call.lines.length > 0 || call.failure !== null || call.ended !== null),
     )
-    // Elsewhere, its chip in the top bar.
-    const callInHeader = $derived(call.active && !showCall)
+    // Elsewhere, its chip in the top bar: for a call that ended there too,
+    // so why it ended, its transcript and Call again stay in reach.
+    const callInHeader = $derived(
+        !showCall &&
+            !call.closed &&
+            call.session !== null &&
+            (call.active || call.lines.length > 0 || call.failure !== null || call.ended !== null),
+    )
 
     function onKeydown(e) {
         if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
@@ -340,11 +346,8 @@
             <span class="session-name">{title}</span>
         {/if}
         <span class="grow"></span>
-        {#if call.active}
-            {#if callInHeader}<CallChip looking={active} canMove={!delegate} onSwitch={switchTo} />{/if}
-        {:else}
-            <CallButton session={active} disabled={!!delegate} />
-        {/if}
+        {#if callInHeader}<CallChip looking={active} canMove={!delegate} onSwitch={switchTo} />{/if}
+        {#if !call.active}<CallButton session={active} disabled={!!delegate} />{/if}
         {#if rt && !rt.connected}
             <span class="offline" title="event feed reconnecting…">⟳</span>
         {/if}
