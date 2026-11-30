@@ -171,6 +171,19 @@ def unsayable(text: str) -> str | None:
     return None
 
 
+def heard_by_voice(events: list[dict]) -> bool:
+    """Whether a transcript shows a message that came by voice: one the
+    person sent, or one delivered mid-turn."""
+    from .session import _visible
+
+    opening = MARKER + "\n"
+    return any(
+        e.get("type") in ("user", "interject")
+        and str(e.get("text") or "").startswith(opening)
+        for _, e in _visible(events)
+    )
+
+
 def person_words(text: str) -> str:
     """What the person said in a message that came by voice, their
     lines joined; a typed message, as it is."""
@@ -217,7 +230,8 @@ class CallContext:
     """The voice on a call about the session now, or ``None``."""
     heard: bool = False
     """Whether the agent is told how a message that came by voice reads:
-    whenever the server can make calls (:func:`calls_offered`)."""
+    whenever the server can make calls (:func:`calls_offered`), and
+    whenever the conversation holds such a message, keys or not."""
 
 
 def calls_offered() -> bool:
@@ -349,13 +363,14 @@ class CallsMixin:
             voice=call.voice
             if call is not None and call.session == session.name
             else None,
-            heard=calls_offered(),
+            heard=calls_offered() or heard_by_voice(session.snapshot()),
         )
 
     def fit_to_call(self, session: Any) -> None:
         """Rebuild ``session``'s loop when what it knows of calls is out
-        of date: a call started or ended about it, or the server gained
-        or lost the keys calls need. Between turns only, as a model switch is: the rebuilt loop
+        of date: a call started or ended about it, the server gained or
+        lost the keys calls need, or a message came by voice. Between
+        turns only, as a model switch is: the rebuilt loop
         keeps the conversation. A rebuild that fails leaves the loop as
         it was, and the turn runs on it."""
         context = self.call_context(session)
@@ -533,11 +548,12 @@ def recap_input(registry: Any, session: Any, lines: list[tuple[str, str]]) -> st
 
 def fallback_summary(registry: Any, session: Any) -> str:
     """A recap without the model: the person's last request and the
-    agent's last words."""
+    agent's last words. A request is a message that started a turn or
+    one delivered during a turn, as a hand-off made mid-turn is."""
     visible = [e for _, e in registry._visible(session.snapshot())]
     for i in range(len(visible) - 1, -1, -1):
         event = visible[i]
-        if event.get("type") != "user":
+        if event.get("type") not in ("user", "interject"):
             continue
         asked = speakable(person_words(str(event.get("text") or "")))[:200]
         if not asked:

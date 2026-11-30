@@ -158,6 +158,17 @@ def test_where_calls_can_be_made_every_agent_reads_hand_offs(scripted, monkeypat
     assert "say" not in loops.tool_names(session)
 
 
+def test_a_conversation_that_heard_a_call_keeps_reading_it_right(scripted):
+    """With the keys gone, the hand-offs the conversation holds still
+    read as they did: the voice's lines are not the person's asking."""
+    client, registry = scripted
+    _run(client, "s1", f"{calls.MARKER}\nPerson: make a chart\nVoice: On it.")
+    session = registry.get("s1")
+    primer = loops.instructions(session)
+    assert "VOICE." in primer and "ON A CALL" not in primer
+    assert "say" not in loops.tool_names(session)
+
+
 def test_a_session_opened_where_calls_can_be_made_is_built_for_them(
     scripted, monkeypatch
 ):
@@ -433,6 +444,25 @@ def test_the_recap_reads_the_transcript_and_the_end_of_the_last_call(
     # the same head again: the summary kept, the model not asked
     client.post("/api/sessions/s1/recap", json={})
     assert len(seen) == 1
+
+
+def test_the_fallback_hears_a_hand_off_made_mid_turn(scripted):
+    """A hand-off that reached a running turn is an `interject`, and it
+    is the person's latest request all the same."""
+    client, registry = scripted
+    _run(client, "s1", "make a chart\n!text Made the chart.")
+    session = registry.get("s1")
+    session.publish(
+        {
+            "type": "interject",
+            "id": "n1",
+            "text": f"{calls.MARKER}\nPerson: make it blue",
+        }
+    )
+    session.publish({"type": "text", "delta": "Blue it is."})
+    text = client.post("/api/sessions/s1/recap", json={}).json()["text"]
+    assert 'The person last asked: "make it blue"' in text
+    assert 'the builder answered: "Blue it is."' in text
 
 
 def test_a_slow_or_failing_model_leaves_the_fallback(scripted, monkeypatch):

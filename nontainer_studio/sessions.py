@@ -832,7 +832,10 @@ class Registry(
         inbox = Inbox()
         loop = self._loop_of(name, ws)
         # No call is about a session that is only now opening; what it
-        # starts with is whether the server can make calls at all.
+        # starts with is whether the server can make calls at all. Its
+        # transcript loads after this, so one that holds a message that
+        # came by voice on a server without the keys is fitted at its
+        # first turn (``fit_to_call``).
         call = CallContext(heard=calls_offered())
         session = Session(
             name=name,
