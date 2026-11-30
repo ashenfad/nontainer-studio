@@ -13,7 +13,6 @@
     const shown = $derived(foldable && !unfolded ? lines.filter((line) => line.who === 'person') : lines)
 </script>
 
-<!-- one block of its own: the bubble it sits in keeps its text's line breaks -->
 <div class="spoken-message">
     <div class="label">
         By voice
@@ -50,14 +49,10 @@
 </div>
 
 <style>
-    .spoken-message {
-        white-space: normal;
-    }
     .spoken {
         display: flex;
         flex-direction: column;
         gap: 0.2rem;
-        white-space: normal;
         overflow-wrap: anywhere;
     }
     .spoken .voice {
@@ -74,7 +69,6 @@
         text-transform: uppercase;
         color: var(--text-muted);
         margin-bottom: 0.2rem;
-        white-space: normal;
     }
     /* the voice's side of the call, folded: quieter than the label it sits in */
     .fold {
