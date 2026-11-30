@@ -317,7 +317,7 @@ person, which lands on the session's feed as a `say` event. A turn
 running when the call starts picks it up at the next one. With either
 key set, every session's agent is told how a message that came by voice
 reads, since a call's first hand-off can reach a turn that began before
-the call did. A call is a
+the call did; so is any session whose conversation holds one. A call is a
 lease the page renews: a page closed mid-call ends it a minute later.
 Nothing about a call is kept; what lasts is what the conversation holds,
 the hand-offs (messages that start with `[via: voice call]`) and the
