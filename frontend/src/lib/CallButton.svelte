@@ -7,6 +7,7 @@
     import { call } from './call.svelte.js'
     import { SERVICES, servicesNow } from './call-services.js'
     import { voiceName } from './calls.js'
+    import PhoneIcon from './PhoneIcon.svelte'
 
     /** @type {{ session: string | null, disabled?: boolean }} */
     let { session, disabled = false } = $props()
@@ -90,7 +91,7 @@
         title={call.active ? 'A call is on' : why}
         aria-label="start a voice call"
         disabled={call.active || usable === undefined || disabled || session === null}
-        onclick={start}>☏</button
+        onclick={start}><PhoneIcon size={15} /></button
     >
     <button
         class="chrome-btn caret"
@@ -139,6 +140,8 @@
         align-items: center;
     }
     .chrome-btn {
+        display: inline-flex;
+        align-items: center;
         background: none;
         border: none;
         color: var(--text-muted);

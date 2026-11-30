@@ -136,6 +136,9 @@ export class Call {
     #bridge = null
     /** The service and voice of the call in progress. @type {Choice | null} */
     #choice = null
+    /** The service and voice of the last call, over or not: what Call
+     *  again calls on. @type {Choice | null} */
+    #lastChoice = null
     /** The session the person is looking at, by name. @type {string | null} */
     #looking = null
     /** The hold muted the microphone, so coming back unmutes it. */
@@ -235,6 +238,7 @@ export class Call {
         this.#channel = channel
         this.#latest = channel
         this.#choice = choice
+        this.#lastChoice = choice
         this.name = channel.name
         // the page's audio element plays this call, as it did the last
         this.#showTracks()
@@ -311,6 +315,19 @@ export class Call {
         } finally {
             if (this.#channel === channel) this.#over()
         }
+    }
+
+    /** Whether the last call can be made again: it is over, and its
+     *  session is known. */
+    get canCallAgain() {
+        return !this.active && this.session !== null && this.#lastChoice !== null
+    }
+
+    /** Calls again about the last call's session, on its service and
+     *  voice, from a click. */
+    again() {
+        const choice = this.#lastChoice
+        if (this.canCallAgain && this.session !== null && choice !== null) void this.start(this.session, choice)
     }
 
     /** Mutes the microphone, or unmutes it. */

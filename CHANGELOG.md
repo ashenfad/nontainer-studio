@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - **Voice calls.** Talk with a voice on GPT-Live or Phonic about the
-  session in view (☏ in the top bar): it passes what you ask to the agent
+  session in view (the phone in the top bar): it passes what you ask to the agent
   and tells you how the work goes, on the server's `OPENAI_API_KEY` and
   `PHONIC_API_KEY`.
 
