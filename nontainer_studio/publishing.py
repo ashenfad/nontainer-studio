@@ -546,12 +546,12 @@ class PublishingMixin:
             if session.ws.uncommitted:
                 session.ws.commit(info={"tool": "publish", "app": token})
             commit = session.ws.head
-            # nontainer serializes its publication registry under a
-            # per-path threading.Lock, plus an `flock` on
-            # `publications.lock` where fcntl exists so a second PROCESS
-            # cannot pick the same version number. The studio is one
-            # process and holds `_lock` across this whole
-            # read-decide-write, so there is nothing to add here.
+            # nontainer keeps its publication registry in the store and
+            # reserves a version there before touching its branch or
+            # tag, so a second process cannot pick the same version
+            # number. The studio is one process and holds `_lock` across
+            # this whole read-decide-write, so there is nothing to add
+            # here.
             #
             # The version lands without the pointer, which then moves
             # only once the manifest row naming it is on disk: every

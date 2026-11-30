@@ -69,6 +69,12 @@ risks a turn that spends it all thinking and ends before its tool call.
 | `NONTAINER_STUDIO_CSP` | derived | the content-security policy published apps carry; `none` drops it |
 | `NONTAINER_STUDIO_COMPACT_TOKENS` | per-model | the request size at which earlier turns are compacted into one summary; `off` never compacts |
 
+A store written by nontainer 0.16 or earlier is moved onto the current
+disk format the first time the studio opens it. The old files stay
+beside the new database, unread; once the moved store works, remove
+them with `python -m nontainer.store_upgrade ~/.nontainer-studio
+--remove-old`.
+
 `NONTAINER_STUDIO_COMPACT_TOKENS` overrides a budget otherwise computed
 per model: 60% of its context window, clamped to 32k–250k and kept under
 a window smaller than that, or 100k when the window is unknown. `0`,
@@ -140,8 +146,7 @@ runs agent code in the server process. An unrecognized value falls back
 to `process` rather than raising.
 
 `NONTAINER_STUDIO_EXECUTOR` steps off that model entirely, onto
-[dud](https://github.com/ashenfad/dud) (needs the `dud` extra and Python
-3.11+):
+[dud](https://github.com/ashenfad/dud) (needs the `dud` extra):
 
 | value | what runs the code | isolation |
 |---|---|---|
