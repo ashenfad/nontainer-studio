@@ -41,7 +41,11 @@ SEES without narrowing its branch — it still holds everything and may
 write anywhere. `inherit="fresh"` (the default) gives it a fresh
 conversation over those files; `"full"` continues the one at the fork
 point. `resume=<name>` gives a new task to a delegate you already have,
-conversation kept; it does one task at a time.
+conversation kept. One still working reads it at its next tool call's
+result, and its answer covers both; one that has answered starts a new
+run on it. An answer the parent had not read when the resume came is
+folded into the next one, and kept if that run is cancelled, so it is
+never lost.
 
 A delegate is a fork with an agent on it. `ask` forks the session under a
 name scoped to it (`analyst.sleepy-otter`), and the studio assembles that
@@ -160,7 +164,10 @@ own when it is asked again.
 A run the shutdown stopped (see below) reads `cancelled`, and a
 cancelled job delivers nothing. So the parent's next turn carries a note
 for it, once per stopped run, saying the task is outstanding and that
-`sessions ask` with `resume` carries it on. A run the studio was killed
+`sessions ask` with `resume` carries it on. A run that was carrying an
+answer the parent had not read is the exception: the job keeps that
+answer, and the next turn delivers it instead of the note, since it
+says the run after it was cancelled. A run the studio was killed
 in the middle of, with no shutdown to stop it, holds its job for a few
 minutes and then reads cut off (nontainer's `orphaned`), with an answer
 saying it stopped without answering.

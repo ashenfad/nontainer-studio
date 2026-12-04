@@ -1576,7 +1576,9 @@ class DelegationMixin:
         its stored ledger, reading `cancelled`. :meth:`stop_delegate_runs`
         writes down which run it stopped, and the next turn names it
         once. Read per run, as answers are, so a delegate resumed and
-        stopped again is named again.
+        stopped again is named again. A job whose cancel kept an earlier
+        answer is not named here: that answer is delivered, and says the
+        run after it was cancelled.
         """
         if session.delegates is None:
             return []
@@ -1589,6 +1591,7 @@ class DelegationMixin:
             job
             for job in jobs
             if job.status == "cancelled"
+            and not job.answer_kept
             and job.name in record
             and record[job.name].get("cut") == job.started
             and not record[job.name].get("undone")

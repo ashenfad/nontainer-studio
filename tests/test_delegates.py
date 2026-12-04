@@ -2075,7 +2075,7 @@ def test_a_delegate_from_before_a_restart_can_be_resumed(tmp_path):
         ):
             events = _turn(parent, _sessions_call(**call), registry)
             (said,) = _tool_results(events, "sessions")
-            assert said.startswith("delegated to boss.scout")
+            assert said.startswith("sent to boss.scout")
             _await_delegates(parent)
     finally:
         registry.close()
@@ -2161,7 +2161,7 @@ def test_a_resume_at_the_depth_cap_is_not_refused_as_a_fork(tmp_path):
             registry,
         )
         (said,) = _tool_results(events, "sessions")
-        assert said.startswith("delegated to boss.mid.leaf")
+        assert said.startswith("sent to boss.mid.leaf")
     finally:
         registry.close()
 
@@ -2430,6 +2430,55 @@ def test_a_delegate_the_shutdown_stopped_is_named_after_the_restart(tmp_path):
         reborn.close()
 
 
+def test_an_answer_a_shutdown_kept_arrives_after_the_restart(tmp_path, monkeypatch):
+    """A delegate resumed before its answer was read carries that answer
+    into its next run, and a cancel of that run keeps it (the job's
+    ``answer_kept``). After a shutdown cut the run, the parent's next
+    turn delivers the answer once, and no note about the cut beside it:
+    the answer says the run after it was cancelled."""
+    entered, hold = threading.Event(), threading.Event()
+
+    async def held_rerun(plan):
+        if hold.is_set() and any(u.startswith("[delegated by") for u in plan.users):
+            entered.set()
+            # on the turn's own loop, so the shutdown's cancel ends it
+            await asyncio.Event().wait()
+
+    loops.patch_reply(monkeypatch, held_rerun)
+    registry = _reborn(tmp_path)
+    try:
+        parent = registry.open("boss")
+        _turn(parent, ASK_ASYNC, registry)
+        _await_delegates(parent)
+        hold.set()
+        # the helper's own resume: a turn would collect the answer first
+        parent.delegates.ask("!text Again.", resume="boss.scout")
+        assert entered.wait(20), "the resumed run never started"
+    finally:
+        registry.close()
+    hold.clear()
+
+    reborn = _reborn(tmp_path)
+    try:
+        parent = reborn.open("boss")
+        [job] = parent.delegates.list()
+        assert job.status == "cancelled"
+        assert job.answer_kept
+
+        events = _turn(parent, "where are we?", reborn)
+        (delivered,) = [e for e in events if e["type"] == "delegate"]
+        assert delivered["name"] == "boss.scout"
+        assert "Found it." in delivered["text"]
+        assert "then cancelled" in delivered["text"]
+        assert "shut down" not in delivered["text"]
+        assert parent.answered_delegates() == []
+        assert not any(
+            e["type"] == "delegate" for e in _turn(parent, "!text ok", reborn)
+        )
+    finally:
+        reborn.close()
+
+
 def test_a_run_not_yet_recorded_is_listed_as_running(registry, monkeypatch):
     """The strip refreshes on the ask, which can come before the run has
     written its record, and an answer that waits for the human tells it
@@ -2597,6 +2646,58 @@ def test_an_answer_that_lands_mid_turn_is_delivered_once(
     assert parent.take_delegate_answers() == []
     assert [r["delegates"] for r in registry.list() if r["name"] == "boss"] == [0]
     assert not any(e["type"] == "delegate" for e in _turn(parent, "!text ok", registry))
+
+
+def test_a_follow_up_reaches_a_delegate_still_at_work(registry, tmp_path, monkeypatch):
+    """`ask` with `resume` on a delegate still working sends the task
+    into its run rather than refusing: the delegate reads it at its next
+    tool result, its own transcript shows it arriving there, and the one
+    answer it gives covers both."""
+    release = threading.Event()
+
+    async def held_scout(plan):
+        if plan.calls and plan.text.startswith("[delegated by"):
+            await asyncio.to_thread(release.wait, 30)
+
+    loops.patch_reply(monkeypatch, held_scout)
+    check = json.dumps({"code": "1"})
+    parent = registry.open("boss")
+    _turn(
+        parent,
+        _sessions_call(
+            action="ask", name="scout", task=f"!tool run_python {check}\n!text Checked."
+        ),
+        registry,
+    )
+    [job] = parent.delegates.list()
+    assert job.status == "running"
+
+    events = _turn(
+        parent,
+        _sessions_call(action="ask", resume="scout", task="also check the logs"),
+        registry,
+    )
+    (said,) = _tool_results(events, "sessions")
+    assert said.startswith("sent to boss.scout")
+    release.set()
+    _await_delegates(parent)
+
+    [job] = parent.delegates.list()
+    assert job.status == "answered"
+    assert [(ask.task, ask.state) for ask in job.asks] == [
+        ("also check the logs", "read")
+    ]
+    log = (tmp_path / "events" / "boss.scout.jsonl").read_text().splitlines()
+    child = [json.loads(line) for line in log]
+    kinds = [e["type"] for e in child]
+    (heard,) = [e for e in child if e["type"] == "interject"]
+    assert "also check the logs" in heard["text"]
+    # read with the tool call's result, ahead of the reply that answers
+    assert kinds.index("tool_start") < kinds.index("interject") < kinds.index("text")
+
+    events = _turn(parent, "what did the scout say?", registry)
+    (delivered,) = [e for e in events if e["type"] == "delegate"]
+    assert "Checked." in delivered["text"]
 
 
 # -- waking: answers that arrive while nobody is talking ----------------------
