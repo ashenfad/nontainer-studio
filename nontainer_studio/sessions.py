@@ -826,10 +826,12 @@ class Registry(
             # turn is the studio's (see DelegationMixin._answer_landed).
             on_answer=lambda job, answer: self._answer_landed(name),
         )
-        # Built here and handed to the toolkit rather than taken from
-        # it: a model switch rebuilds the toolkit, and a queue that
-        # moved with it would drop whatever was waiting.
-        inbox = Inbox()
+        # The queue is kept in the store too, so a message sent while a
+        # turn ran outlives a restart. One object per workspace, handed
+        # to the toolkit rather than taken from it: a model switch
+        # rebuilds the toolkit, and the object carries the delivery
+        # hook the driver sets.
+        inbox = ws.inbox()
         loop = self._loop_of(name, ws)
         # No call is about a session that is only now opening; what it
         # starts with is whether the server can make calls at all. Its
