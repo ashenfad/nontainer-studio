@@ -643,6 +643,31 @@ def test_a_message_sent_while_busy_is_queued_not_refused(studio):
         session.turn_lock.release()
 
 
+def test_a_queued_message_outlives_a_restart(studio, tmp_path):
+    """The queue is kept in the store, outside the session's branches:
+    a message sent while a turn ran is still waiting after the server
+    restarts, under the same id, for the rail to list and the next
+    turn to read."""
+    client, registry = studio
+    client.post("/api/sessions", json={"name": "s1"})
+    session = registry.get("s1")
+    session.turn_lock.acquire()  # simulate a running turn
+    session.in_turn = True
+    try:
+        r = client.post("/api/sessions/s1/chat", json={"message": "use a log scale"})
+        note_id = r.json()["queued"]
+    finally:
+        session.turn_lock.release()
+
+    reborn = sessions_mod.Registry(model_factory=lambda *a: None, store=tmp_path)
+    _fake(reborn)
+    try:
+        waiting = reborn.open("s1").inbox.pending()
+        assert [(n.id, n.text) for n in waiting] == [(note_id, "use a log scale")]
+    finally:
+        reborn.close()
+
+
 def test_an_idle_session_runs_the_message_instead_of_queueing_it(studio):
     client, registry = studio
     client.post("/api/sessions", json={"name": "s1"})

@@ -213,6 +213,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Breaking: requires Python 3.11 or later**, as nontainer does since 0.14.
 
+- **A message queued while a turn runs outlives a restart.** The queue
+  is the session's shared inbox in the store (nontainer 0.18), so it is
+  still waiting for the next turn when the studio starts again.
+
 - **Requires nontainer 0.18 and agex 0.13.1.** agex comes from PyPI
   now, not a pinned commit, and nontainer 0.18's closes wait for calls
   still in flight.

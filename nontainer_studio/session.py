@@ -336,6 +336,11 @@ class Session:
     instead of refusing — and it lives on the session rather than on
     the toolkit because the toolkit is rebuilt on every model switch
     while the queue must not be.
+
+    An open session's queue is the workspace's shared inbox
+    (``ws.inbox()``), kept in the store outside every branch, so a
+    message still waiting when the server stops is waiting when it
+    starts again. A rewind unsends nothing.
     """
 
     log_path: Path | None = None
