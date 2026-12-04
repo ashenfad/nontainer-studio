@@ -16,8 +16,10 @@ dependencies = [
     # closing a store or a delegate helper wait for calls still in
     # flight, where closing under them could crash the interpreter.
     # 0.18.1 lets a keep be taken back and a sweep spare jobs, which
-    # keeping the delegates' ledger in the store needs.
-    "nontainer[agno,apps]>=0.18.1",
+    # keeping the delegates' ledger in the store needs. 0.19 lets an ask
+    # reach a delegate that is still working, and stores inboxes and
+    # ledgers that 0.18 can't read.
+    "nontainer[agno,apps]>=0.19.0",
     # A turn that hits a provider error resumes in place through agno
     # 3's continue of an errored run; agno 2 has no such path, and the
     # nontainer extra alone only guarantees agno 2.1.
@@ -44,10 +46,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The agex loop (NONTAINER_STUDIO_LOOP=agex). 0.13.1 is the first release
-# with AgexTraces, which `ws-git worktree add --trace` reads agex runs
-# through.
-agex = ["agex>=0.13.1"]
+# The agex loop (NONTAINER_STUDIO_LOOP=agex). 0.14 is the first release
+# on nontainer 0.19, which the studio's own floor needs; it also has
+# AgexTraces (0.13.1), which `ws-git worktree add --trace` reads agex
+# runs through.
+agex = ["agex>=0.14.0"]
 dev = [
     "ruff",
     "pytest",
@@ -57,7 +60,7 @@ dev = [
     # the browser tests; run `uv run playwright install chromium` once
     "playwright",
     # the tests drive both loops
-    "agex>=0.13.1",
+    "agex>=0.14.0",
     # writes a store in the disk layout nontainer 0.16 and earlier kept
     "diskcache",
 ]

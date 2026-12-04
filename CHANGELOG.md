@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **A delegate still working can be given a follow-up.** `sessions ask`
+  with `resume` on a delegate that hasn't answered sends the task into
+  its run, where it used to be refused: the delegate reads it at its
+  next tool call's result and answers both together.
+
 - **Voice calls.** Talk with a voice on GPT-Live or Phonic about the
   session in view (the phone in the top bar): it passes what you ask to the agent
   and tells you how the work goes, on the server's `OPENAI_API_KEY` and
@@ -222,9 +227,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   arrives, a resume still continues it, and a keep or un-keep still
   holds.
 
-- **Requires nontainer 0.18 and agex 0.13.1.** agex comes from PyPI
-  now, not a pinned commit, and nontainer 0.18's closes wait for calls
-  still in flight.
+- **Requires nontainer 0.19 and agex 0.14.** agex comes from PyPI now,
+  not a pinned commit; nontainer 0.18's closes wait for calls still in
+  flight, and 0.19 lets an ask reach a delegate that is still working.
+
+- **Storage: nontainer 0.18 can't read the inboxes and ledgers this
+  version writes** once one holds a withdrawn message or a follow-up.
 
 - **Storage: a store from nontainer 0.16 or earlier moves onto kvgit
   0.5's disk format as the studio opens it.** The old files stay until
@@ -509,6 +517,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   still works as a spec.
 
 ### Fixed
+
+- **Resuming a delegate before its answer was read keeps that answer.**
+  It is folded into the delegate's next answer, and kept if that run is
+  cancelled, so the parent's next turn delivers it rather than losing
+  it.
 
 - **An `ask` that resumes a delegate is not refused at the depth cap.**
   A resume forks nothing, so a delegate at the cap can still give one

@@ -478,10 +478,13 @@ class Session:
     def answered_delegates(self) -> list:
         """Delegate jobs with an answer this session has not read yet.
 
-        A cancelled job is never among them: cancelling means the answer
-        is discarded when it arrives, so there is nothing to deliver and
-        nothing to keep waiting for. Neither is an EXPIRED one: a
-        delegate's branch is retained on an idle TTL, and a job whose
+        A cancelled job is among them only when its cancel kept an
+        earlier answer (``Job.answer_kept``): one that landed unread
+        before the delegate was resumed, and that the run the cancel
+        stopped was carrying. Otherwise cancelling means the answer is
+        discarded when it arrives, so there is nothing to deliver and
+        nothing to keep waiting for. An EXPIRED job is never among them:
+        a delegate's branch is retained on an idle TTL, and a job whose
         branch was swept has had its answer dropped with it — asking for
         it raises. Both are the same rule, which is that this lists what
         a turn could actually deliver, so it is also what the rail's
@@ -497,8 +500,7 @@ class Session:
         done = [
             job
             for job in self.delegates.list()
-            if job.status not in ("running", "cancelled", "expired")
-            and job.name not in self.undone_delegates
+            if _has_answer(job) and job.name not in self.undone_delegates
         ]
         unread = self._unshown(done)
         return [job for job in done if job.name in unread]
@@ -579,9 +581,9 @@ class Session:
                 # branch swept between the listing and here (an expired
                 # job raises `BranchExpired`, which is a `SessionsError`).
                 # Skip it: an unfinished job belongs on a later turn, and
-                # a cancelled or expired one is never asked for again —
-                # neither is listed as deliverable once its status says
-                # so.
+                # a cancelled one that kept no answer, or an expired one,
+                # is never asked for again — neither is listed as
+                # deliverable once its status says so.
                 continue
             out.append((job.name, answer))
         return out
@@ -604,6 +606,14 @@ def _wake(loop: asyncio.AbstractEventLoop, waiter: asyncio.Future) -> None:
 def _load_events(log_path: Path | None) -> list[dict]:
     """Reload a prior run's transcript tail."""
     return _read_log(log_path)[-MAX_EVENTS:]
+
+
+def _has_answer(job: Any) -> bool:
+    """Whether ``job`` holds an answer a turn could deliver: it finished
+    and its branch is still there, or a cancel kept an earlier answer."""
+    if job.status == "cancelled":
+        return job.answer_kept
+    return job.status not in ("running", "expired")
 
 
 def _deliveries(events: list) -> dict[str, list[tuple[Any, Any]]]:
