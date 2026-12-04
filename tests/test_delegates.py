@@ -1602,11 +1602,10 @@ def test_a_row_says_when_the_sweep_may_take_it(tmp_path):
         off.close()
 
 
-def test_un_keeping_is_the_manifest_and_it_outranks_the_live_job(tmp_path):
-    """nontainer has no un-keep: a job it flagged stays flagged for as
-    long as its session lives. So the record carries the later stamp
-    and every reader takes the human's answer from it — including the
-    sweep, once that job table is gone."""
+def test_un_keeping_takes_the_jobs_flag_back(tmp_path):
+    """A keep is the job's flag in the parent's stored ledger, and the
+    human's un-keep takes it back there: the rail, the record and the
+    sweep all read it off the job, and a restart keeps it."""
     registry = _tiny_ttl(tmp_path, hours=24)
     try:
         parent = registry.open("boss")
@@ -1617,22 +1616,36 @@ def test_un_keeping_is_the_manifest_and_it_outranks_the_live_job(tmp_path):
 
         row = registry.keep_delegate("boss", "boss.scout", False)
 
-        assert row["kept"] is False  # the live job still says True
-        assert parent.delegates.list()[0].kept is True
+        assert row["kept"] is False
+        assert parent.delegates.list()[0].kept is False
         assert registry.delegate_rows("boss")[0]["kept"] is False
-        # and a turn's snapshot does not put the flag back
         _turn(parent, "!text ok", registry)
         assert _record(registry, "boss.scout")["kept"] is False
     finally:
         registry.close()
 
-    # the record is all that is left after a restart, and it says no
     reborn = _tiny_ttl(tmp_path)  # sweeps at open
     try:
         assert "boss.scout" not in reborn._store.sessions()
         assert _record(reborn) == {}
     finally:
         reborn.close()
+
+
+def test_keeping_a_closed_sessions_delegate_flags_its_job(tmp_path):
+    """The flag is the job's even while the session that asked is
+    closed: the keep reaches its ledger through a helper built for the
+    call, so the session finds the delegate kept when it opens."""
+    _asked_before_a_restart(tmp_path)
+
+    registry = _tiny_ttl(tmp_path, hours=24)
+    try:
+        registry.keep_delegate("boss", "boss.scout", True)
+        assert "boss" not in registry._sessions
+        parent = registry.open("boss")
+        assert parent.delegates.list()[0].kept is True
+    finally:
+        registry.close()
 
 
 def test_a_kept_grandchild_holds_its_whole_subtree(registry, tmp_path):
@@ -1660,10 +1673,10 @@ def test_a_kept_grandchild_holds_its_whole_subtree(registry, tmp_path):
 
 def test_a_kept_grandchild_holds_a_live_parents_branch(tmp_path):
     """The subtree rule has to hold for a delegate whose job is still
-    in a live table, which is the case nontainer's own sweep decides.
-    It sweeps a whole table in one go and takes no exclusion list, so
-    the studio has to spare the root BEFORE that runs — after it, the
-    branch is gone and so is the record the subtree hangs off."""
+    in a live table, which is the case nontainer's own sweep decides:
+    the studio passes the root to it as one to spare, which is not a
+    keep, so freeing the grandchild frees the subtree at the next
+    sweep."""
     registry = _tiny_ttl(tmp_path)  # everything is idle the moment it lands
     try:
         parent = registry.open("boss")
@@ -1678,23 +1691,17 @@ def test_a_kept_grandchild_holds_a_live_parents_branch(tmp_path):
         assert "boss.scout" in registry._store.sessions()
         assert "boss.scout.finch" in registry._store.sessions()
         assert set(_record(registry)) == {"boss.scout", "boss.scout.finch"}
-        # and holding it back is not a keep: nobody asked for one, so
-        # the record still says nobody has, and the rail agrees
-        assert _record(registry, "boss.scout")["kept"] is None
+        # sparing it is not a keep: nobody asked for one, and the job,
+        # the record and the rail all say so
+        assert parent.delegates.list()[0].kept is False
+        assert not _record(registry, "boss.scout")["kept"]
         assert registry.delegate_rows("boss")[0]["kept"] is False
 
-        # freeing the grandchild frees the subtree — for the next run,
-        # since nontainer's flag cannot be taken off a live job
         registry.keep_delegate("boss.scout", "boss.scout.finch", False)
+        assert registry.sweep_delegates() == ["boss.scout", "boss.scout.finch"]
+        assert _record(registry) == {}
     finally:
         registry.close()
-
-    reborn = _tiny_ttl(tmp_path)  # sweeps at open, with no table left
-    try:
-        assert "boss.scout" not in reborn._store.sessions()
-        assert _record(reborn) == {}
-    finally:
-        reborn.close()
 
 
 def test_the_sweep_leaves_a_delegate_the_registry_holds_open(registry):
@@ -2017,7 +2024,7 @@ def _reborn(tmp_path):
 
 
 def _asked_before_a_restart(tmp_path):
-    """A parent with a delegate in the store and no job table left."""
+    """A parent whose delegate answered under a registry since closed."""
     registry = _reborn(tmp_path)
     try:
         parent = registry.open("boss")
@@ -2027,17 +2034,59 @@ def _asked_before_a_restart(tmp_path):
         registry.close()
 
 
+def _forget_jobs(tmp_path, session="boss"):
+    """Empty ``session``'s stored ledger, as a store from before the
+    studio stored its ledgers has it: the delegate is recorded and its
+    branch is there, and no job is."""
+    registry = _reborn(tmp_path)
+    try:
+        registry._store.ledger(session).change(
+            lambda rows, read: (rows.clear(), {}, set())
+        )
+    finally:
+        registry.close()
+
+
+def _asked_before_the_ledger(tmp_path):
+    """A parent with a delegate in the store and no job for it: one
+    asked before the studio stored its ledgers, since restarted."""
+    _asked_before_a_restart(tmp_path)
+    _forget_jobs(tmp_path)
+
+
 def _sessions_call(**call) -> str:
     """A scripted turn that makes one `sessions` call, then says ok."""
     return f"!tool sessions {json.dumps(call)}\n!text ok"
 
 
-def test_a_resume_of_a_delegate_from_before_a_restart_says_why_it_cant(tmp_path):
-    """A resume continues a job, and the restart took the job: nontainer
-    finds no job of the name and would say only that, which reads as a
-    delegate that never was. The tool says what became of it instead,
+def test_a_delegate_from_before_a_restart_can_be_resumed(tmp_path):
+    """Its job is in the parent's stored ledger, so a restart leaves a
+    delegate where it was: answered, and ready for its next task,
     whichever way the resume is spelled."""
     _asked_before_a_restart(tmp_path)
+
+    registry = _reborn(tmp_path)
+    try:
+        parent = registry.open("boss")
+        assert [job.name for job in parent.delegates.list()] == ["boss.scout"]
+        for call in (
+            {"action": "resume", "name": "scout", "task": "!text more"},
+            {"action": "ask", "resume": "boss.scout", "task": "!text again"},
+        ):
+            events = _turn(parent, _sessions_call(**call), registry)
+            (said,) = _tool_results(events, "sessions")
+            assert said.startswith("delegated to boss.scout")
+            _await_delegates(parent)
+    finally:
+        registry.close()
+
+
+def test_a_resume_of_a_delegate_with_no_job_says_why_it_cant(tmp_path):
+    """A delegate asked before the studio stored its ledgers has no job
+    to continue: nontainer finds none of the name and would say only
+    that, which reads as a delegate that never was. The tool says what
+    became of it instead, whichever way the resume is spelled."""
+    _asked_before_the_ledger(tmp_path)
 
     registry = _reborn(tmp_path)
     try:
@@ -2062,10 +2111,10 @@ def test_a_resume_of_a_delegate_from_before_a_restart_says_why_it_cant(tmp_path)
         registry.close()
 
 
-def test_a_resume_of_a_delegate_released_since_says_why_it_cant(registry):
-    """A delegate's session is closed when it answers, and its helper's
-    jobs with it, with no restart at all: asked again, a delegate that
-    had delegates of its own can't resume them, and is told why."""
+def test_a_delegate_resumes_its_own_delegate_after_answering(registry):
+    """A delegate's session is closed when it answers, and its helper
+    with it, with no restart at all. Its jobs are in its stored ledger,
+    so asked again, it can resume a delegate of its own."""
     parent = registry.open("boss")
     nested = _sessions_call(
         action="ask", name="leaf", task="!text leaf done", wait=True
@@ -2073,16 +2122,17 @@ def test_a_resume_of_a_delegate_released_since_says_why_it_cant(registry):
     _turn(parent, _sessions_call(action="ask", name="mid", task=nested, wait=True))
     assert "boss.mid.leaf" in registry._manifest()["delegates"]
 
-    again = _sessions_call(action="resume", name="leaf", task="!text more")
+    again = _sessions_call(action="resume", name="leaf", task="!text more", wait=True)
     _turn(parent, _sessions_call(action="resume", name="mid", task=again, wait=True))
     mid = registry.open("boss.mid")
     said = _tool_results(mid.snapshot(), "sessions")[-1]
-    assert said.startswith("sessions resume: `boss.mid.leaf` can't be resumed")
+    assert not said.startswith("sessions resume:")
+    assert "more" in said
 
 
 def test_a_resume_at_the_depth_cap_is_not_refused_as_a_fork(tmp_path):
     """An `ask` that resumes forks nothing, so the depth cap isn't its
-    answer: one whose job is gone says why it can't be resumed."""
+    answer: the delegate already there takes its next task."""
     before = _reborn(tmp_path)
     try:
         nested = _sessions_call(
@@ -2111,18 +2161,49 @@ def test_a_resume_at_the_depth_cap_is_not_refused_as_a_fork(tmp_path):
             registry,
         )
         (said,) = _tool_results(events, "sessions")
-        assert said.startswith("sessions resume: `boss.mid.leaf` can't be resumed")
+        assert said.startswith("delegated to boss.mid.leaf")
     finally:
         registry.close()
 
 
-def test_a_delegate_from_before_a_restart_is_named_on_the_next_turn(tmp_path):
-    """The job table is per process and the branch is in the store, so
-    a restart parts them: the answer is gone and the branch is not.
-    Nothing else would say so — the live helper lists no job, so
-    `sessions list` reads as though the delegate was never asked
-    for."""
+def test_a_delegates_answer_from_before_a_restart_arrives_on_the_next_turn(
+    tmp_path,
+):
+    """The answer is in the parent's stored ledger, so a restart loses
+    none of it: the next turn delivers it as if the studio had never
+    stopped, and only once."""
     _asked_before_a_restart(tmp_path)
+
+    registry = _reborn(tmp_path)
+    try:
+        parent = registry.open("boss")
+        events = _turn(parent, "where are we?", registry)
+        (note,) = [e for e in events if e["type"] == "delegate"]
+        assert note["name"] == "boss.scout"
+        assert note["status"] == "answered"
+        assert "Found it." in note["text"]
+        assert not any(
+            e["type"] == "delegate" for e in _turn(parent, "!text ok", registry)
+        )
+    finally:
+        registry.close()
+
+    again = _reborn(tmp_path)
+    try:
+        assert not any(
+            e["type"] == "delegate"
+            for e in _turn(again.open("boss"), "!text still ok", again)
+        )
+    finally:
+        again.close()
+
+
+def test_a_delegate_with_no_job_is_named_on_the_next_turn(tmp_path):
+    """A delegate asked before the studio stored its ledgers has no
+    job: the answer is gone and the branch is not. Nothing else would
+    say so — the helper lists no job, so `sessions list` reads as
+    though the delegate was never asked for."""
+    _asked_before_the_ledger(tmp_path)
 
     registry = _reborn(tmp_path)
     try:
@@ -2170,7 +2251,7 @@ def test_a_rewind_past_the_note_delivers_it_again(tmp_path):
     """An edit unsays the turn the note landed in, so the replacement
     turn has to carry it or the rewound conversation never hears of
     that delegate."""
-    _asked_before_a_restart(tmp_path)
+    _asked_before_the_ledger(tmp_path)
 
     registry = _reborn(tmp_path)
     try:
@@ -2196,7 +2277,7 @@ def test_the_note_stays_delivered_past_the_event_window(tmp_path, monkeypatch):
     """Memory holds the transcript's tail. A delivery that has aged
     out of it is still on disk, and that is where the check looks
     before it names the same delegate a second time."""
-    _asked_before_a_restart(tmp_path)
+    _asked_before_the_ledger(tmp_path)
 
     registry = _reborn(tmp_path)
     try:
@@ -2219,14 +2300,16 @@ def test_the_note_stays_delivered_past_the_event_window(tmp_path, monkeypatch):
 
 
 def test_a_swept_delegate_is_not_named(tmp_path):
-    """The note points at a branch. One the sweep has taken has no
-    branch and no record, so there is nothing to point at."""
+    """The sweep at open takes a closed session's delegate through that
+    session's ledger, so its job reads expired there: no branch, no
+    record, and no answer about a branch that is gone."""
     _asked_before_a_restart(tmp_path)
 
-    registry = _tiny_ttl(tmp_path)  # sweeps at open, with no table left
+    registry = _tiny_ttl(tmp_path)  # sweeps at open, before boss opens
     try:
         parent = registry.open("boss")
         assert "boss.scout" not in registry._store.sessions()
+        assert [job.status for job in parent.delegates.list()] == ["expired"]
         assert registry.orphaned_delegates(parent) == []
         assert not any(
             e["type"] == "delegate" for e in _turn(parent, "!text ok", registry)
@@ -2305,6 +2388,46 @@ def test_closing_the_registry_does_not_wait_out_a_delegates_turn(tmp_path):
     # and the job it belonged to resolved: stopped, as a cancel stops it
     [job] = parent.delegates.list()
     assert job.status == "cancelled"
+
+
+def test_a_delegate_the_shutdown_stopped_is_named_after_the_restart(tmp_path):
+    """A shutdown cancels a run, and a cancelled job delivers nothing,
+    so the parent would never hear that the task is outstanding. Its
+    next turn after the restart says so, once, and the job is still
+    there to resume."""
+    entered = threading.Event()
+    registry = sessions_mod.Registry(
+        **loops.replying(_blocks(entered)),
+        store=tmp_path,
+        default_model="dummy",
+    )
+    try:
+        parent = registry.open("boss")
+        # the helper's own ask: the parent's turn would block on this
+        # model too, and the record is what the studio's ask writes
+        parent.delegates.ask("a task it never ends", name="scout")
+        assert entered.wait(20), "the delegate's turn never started"
+        assert "boss.scout" in _record(registry)
+    finally:
+        registry.close()
+
+    reborn = _reborn(tmp_path)
+    try:
+        parent = reborn.open("boss")
+        [job] = parent.delegates.list()
+        assert job.status == "cancelled"
+
+        events = _turn(parent, "where are we?", reborn)
+        (note,) = [e for e in events if e["type"] == "delegate"]
+        assert note["name"] == "boss.scout"
+        assert note["status"] == "cancelled"
+        assert "shut down" in note["text"]
+        assert 'resume="boss.scout"' in note["text"]
+        assert not any(
+            e["type"] == "delegate" for e in _turn(parent, "!text ok", reborn)
+        )
+    finally:
+        reborn.close()
 
 
 def test_a_run_not_yet_recorded_is_listed_as_running(registry, monkeypatch):

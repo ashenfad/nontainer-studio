@@ -15,7 +15,9 @@ dependencies = [
     # store onto it, which the studio runs as it opens one. 0.18 makes
     # closing a store or a delegate helper wait for calls still in
     # flight, where closing under them could crash the interpreter.
-    "nontainer[agno,apps]>=0.18.0",
+    # 0.18.1 lets a keep be taken back and a sweep spare jobs, which
+    # keeping the delegates' ledger in the store needs.
+    "nontainer[agno,apps]>=0.18.1",
     # A turn that hits a provider error resumes in place through agno
     # 3's continue of an errored run; agno 2 has no such path, and the
     # nontainer extra alone only guarantees agno 2.1.

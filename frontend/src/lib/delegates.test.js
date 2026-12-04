@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { answerPreview, expiresIn, leaf, workedFor } from './delegates.js'
+import { answerPreview, expiresIn, leaf, said, workedFor } from './delegates.js'
 
 test("a delegate is called by the handle its parent gave it", () => {
     assert.equal(leaf('boss.scout', 'boss'), 'scout')
@@ -36,4 +36,11 @@ test('how long a delegate worked, when the row knows', () => {
     assert.equal(workedFor({ started: 100, finished: 100.3 }), null) // no time worth saying
     assert.equal(workedFor({ started: 100, finished: null }), null)
     assert.equal(workedFor(undefined), null)
+})
+
+test('what became of a delegate, in words', () => {
+    assert.equal(said('answered'), 'answered')
+    assert.equal(said('capped'), 'ran out of turns')
+    assert.equal(said('orphaned'), 'cut off')
+    assert.equal(said(undefined), 'answered')
 })
