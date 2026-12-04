@@ -213,8 +213,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Breaking: requires Python 3.11 or later**, as nontainer does since 0.14.
 
-- **Requires nontainer 0.17 and agex 0.13.1.** agex comes from PyPI
-  now, not a pinned commit.
+- **Requires nontainer 0.18 and agex 0.13.1.** agex comes from PyPI
+  now, not a pinned commit, and nontainer 0.18's closes wait for calls
+  still in flight.
 
 - **Storage: a store from nontainer 0.16 or earlier moves onto kvgit
   0.5's disk format as the studio opens it.** The old files stay until
