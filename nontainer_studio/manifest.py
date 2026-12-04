@@ -145,16 +145,20 @@ class ManifestMixin:
             out[child] = {
                 "parent": entry["parent"],
                 "touched": touched,
-                # Three answers, not two: `None` is nobody has said, and
-                # it is what lets the live job's flag speak for a
-                # delegate the studio was never told about (see
-                # `_freshest`). An older record that carries no `kept`
-                # at all is one of those.
+                # Three answers, not two: `None` is nobody has said. A
+                # job in the parent's ledger speaks first whenever there
+                # is one (see `_freshest`); this answers for a delegate
+                # no ledger holds. An older record that carries no
+                # `kept` at all is one of those.
                 "kept": kept if kept is None else bool(kept),
             }
             asked = entry.get("asked")
             if isinstance(asked, (int, float)) and not isinstance(asked, bool):
                 out[child]["asked"] = float(asked)
+            # the run a shutdown stopped, by its start (`cut_delegates`)
+            cut = entry.get("cut")
+            if isinstance(cut, (int, float)) and not isinstance(cut, bool):
+                out[child]["cut"] = float(cut)
             if entry.get("undone") is True:
                 out[child]["undone"] = True
             if isinstance(entry.get("from"), str) and entry["from"]:

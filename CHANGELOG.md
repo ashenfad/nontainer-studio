@@ -217,6 +217,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is the session's shared inbox in the store (nontainer 0.18), so it is
   still waiting for the next turn when the studio starts again.
 
+- **A delegate outlives a restart.** Its job is kept in the asking
+  session's ledger in the store (nontainer 0.18.1), so its answer still
+  arrives, a resume still continues it, and a keep or un-keep still
+  holds.
+
 - **Requires nontainer 0.18 and agex 0.13.1.** agex comes from PyPI
   now, not a pinned commit, and nontainer 0.18's closes wait for calls
   still in flight.
@@ -504,6 +509,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   still works as a spec.
 
 ### Fixed
+
+- **An `ask` that resumes a delegate is not refused at the depth cap.**
+  A resume forks nothing, so a delegate at the cap can still give one
+  of its own delegates its next task.
 
 - **A command that fails is a failed call on the agno loop too.** A
   command that exited non-zero, or python that raised, showed as a

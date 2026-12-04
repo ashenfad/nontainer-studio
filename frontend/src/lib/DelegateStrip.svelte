@@ -16,6 +16,7 @@
     import { loadDelegates } from './runtime.svelte.js'
     import { stepLine } from './activity.js'
     import { latestOnly } from './latest.js'
+    import { said } from './delegates.js'
 
     let { rt, name, onSwitch } = $props()
 
@@ -24,8 +25,9 @@
     let now = $state(Date.now() / 1000)
 
     // Statuses that carry an answer to deliver; a cancelled or swept job
-    // has none, so it never holds a card open waiting for one.
-    const DELIVERABLE = new Set(['answered', 'failed', 'capped'])
+    // has none, so it never holds a card open waiting for one. A run cut
+    // off by its process ending (`orphaned`) has one, saying so.
+    const DELIVERABLE = new Set(['answered', 'failed', 'capped', 'orphaned'])
     const out = $derived(
         rows.filter(
             (r) => r.status === 'running' || (r.known && !r.delivered && DELIVERABLE.has(r.status)),
@@ -40,6 +42,7 @@
         ['answered', 'answered'],
         ['failed', 'failed'],
         ['capped', 'out of turns'],
+        ['orphaned', 'cut off'],
     ]
     const counts = $derived(
         COUNTED.map(([status, word]) => [out.filter((r) => r.status === status).length, word])
@@ -101,7 +104,7 @@
 
     function doing(r) {
         if (r.status !== 'running') {
-            return r.status === 'capped' ? 'ran out of turns' : r.status
+            return said(r.status)
         }
         const step = r.step
         if (!step) return 'starting'
@@ -201,7 +204,8 @@
     .card.failed .dot {
         background: var(--error);
     }
-    .card.capped .dot {
+    .card.capped .dot,
+    .card.orphaned .dot {
         background: var(--warning);
     }
     .who {

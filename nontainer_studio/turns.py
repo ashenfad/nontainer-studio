@@ -703,6 +703,9 @@ async def _one_turn(
                 registry.orphaned_delegates(session) if registry is not None else []
             )
         ]
+        # And the ones the studio's shutdown stopped mid-run, whose jobs
+        # read cancelled and so deliver nothing of their own.
+        cut = registry.cut_delegates(session) if registry is not None else []
         for name, answer in answers:
             await session.emit(delegates.answer_event(name, answer))
         for name, note in notes:
@@ -718,6 +721,21 @@ async def _one_turn(
                     "text": note,
                 }
             )
+        cut_notes = [
+            delegates.cut_message(job.name, versioning=session.wsgit) for job in cut
+        ]
+        for job, note in zip(cut, cut_notes):
+            # `started` names the run the note is about, as an answer's
+            # does, so the transcript records it delivered for that run.
+            await session.emit(
+                {
+                    "type": "delegate",
+                    "name": job.name,
+                    "status": "cancelled",
+                    "text": note,
+                    "started": job.started,
+                }
+            )
         if answers:
             # Reading an answer is dealing with the delegate, and
             # nontainer moved its `touched` when this collected it.
@@ -727,6 +745,7 @@ async def _one_turn(
         prompt = "\n\n".join(
             [delegates.answer_message(n, a) for n, a in answers]
             + [note for _, note in notes]
+            + cut_notes
             + [delegates.WAKE_MESSAGE if woken else message]
         )
         if registry is not None:

@@ -149,16 +149,31 @@ never comes back — its reply is the summary.
 
 ## What a restart leaves behind
 
-The job table lives in the process and the branch lives in the store, so
-a restart keeps the record of who forked whom and the branch, and takes
-every uncollected answer with it.
+A session's delegate jobs are kept in its ledger in the store, beside
+its branch and outside it (nontainer's `store.ledger`), so a restart
+leaves each delegate where it was. An answer nobody had collected is
+delivered on the parent's next turn, `resume` continues the delegate,
+and a keep still holds. A delegate's own session closes when it answers
+and its jobs are kept the same way, so it can resume a delegate of its
+own when it is asked again.
 
-The parent's next turn carries one note per such delegate — into the
-transcript and into what the model is sent — saying the task is
-outstanding, that `ws-git diff` / `merge` / `checkout` still reach the
-branch, and that asking again is `sessions ask` rather than `resume`.
-Delivery is a fact of the transcript like every other, so a rewind past
-the note brings it back and a second restart does not repeat it.
+A run the shutdown stopped (see below) reads `cancelled`, and a
+cancelled job delivers nothing. So the parent's next turn carries a note
+for it, once per stopped run, saying the task is outstanding and that
+`sessions ask` with `resume` carries it on. A run the studio was killed
+in the middle of, with no shutdown to stop it, holds its job for a few
+minutes and then reads cut off (nontainer's `orphaned`), with an answer
+saying it stopped without answering.
+
+A delegate asked before the studio kept these ledgers has no job after a
+restart: the record of who forked whom and the branch are there, and the
+answer is gone. The parent's next turn carries one note per such
+delegate — into the transcript and into what the model is sent — saying
+the task is outstanding, that `ws-git diff` / `merge` / `checkout` still
+reach the branch, and that asking again is `sessions ask` rather than
+`resume`. Delivery is a fact of the transcript like every other, so a
+rewind past either note brings it back and a second restart does not
+repeat it.
 
 An edit that rewinds to a message from before a delegate was asked for
 unsays the delegate along with the turns after that message. Its answer
@@ -216,10 +231,15 @@ delegate and an age beside it.
 The sweep runs when the studio starts and hourly after that. nontainer
 supplies it and schedules nothing on purpose: a sweep on the way past an
 `ask` would make one delegate's retention depend on how often another is
-asked for. A delegate asked for before the last restart is in no job
-table, so the studio sweeps those off its own record of who forked whom —
-which is also where a `keep` is written down, since the job table it is
-flagged in does not survive a restart. `0` turns the whole thing off.
+asked for. The studio decides what to spare (a keep, a delegate open in
+the studio, one whose own delegates are kept or open) and each parent's
+ledger carries the sweep out, a closed session's included, so its job
+reads swept rather than holding an answer about a branch that is gone. A
+`keep` is the job's flag in that ledger, set by the agent's `sessions
+keep` and the human's toggle alike, so whichever came last stands. A
+delegate no ledger holds, asked before the studio kept them, is swept
+off the studio's own record of who forked whom. `0` turns the whole
+thing off.
 
 A swept delegate's name is refused rather than opened: the record still
 says whose delegate it was, so opening it fresh would hand back a blank

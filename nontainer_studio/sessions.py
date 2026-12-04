@@ -212,11 +212,6 @@ class Registry(
             if delegate_tool_calls is None
             else max(0, int(delegate_tool_calls))
         )
-        # Delegates the sweep flagged kept in nontainer's job table to
-        # spare a subtree, which is not a keep anybody asked for (see
-        # `_pin`). In memory only, because the flag it stands for is:
-        # both die with this process.
-        self._pinned: set[str] = set()
         # Where delegates run: every helper's runs are tasks on this
         # loop. The server's own while it serves (`serve_on`), so a
         # delegate's turns emit where the routes that follow them
@@ -825,6 +820,10 @@ class Registry(
             # nontainer says when an answer lands; whether that starts a
             # turn is the studio's (see DelegationMixin._answer_landed).
             on_answer=lambda job, answer: self._answer_landed(name),
+            # The jobs are kept in the store, so a delegate's answer, its
+            # keep and its resume outlive the session closing and the
+            # studio restarting.
+            ledger=ws.store.ledger(name),
         )
         # The queue is kept in the store too, so a message sent while a
         # turn ran outlives a restart. One object per workspace, handed
@@ -913,15 +912,16 @@ class Registry(
                 return _render_published(self.list_apps())
             if action == "others":
                 return _render_others(self.others(owner), time.time())
-            # A delegate whose job is gone (its asker's session closed
-            # since) can't be resumed, and saying only "no job named"
-            # reads as never having been. Before the depth cap: an `ask`
-            # that resumes forks nothing, so the cap isn't its answer.
+            # A delegate whose job is gone (one asked before the studio
+            # stored its ledgers) can't be resumed, and saying only "no
+            # job named" reads as never having been.
             target = resume or (name if action == "resume" else "")
             parted = self.parted_from_job(owner, delegates, target)
             if parted is not None:
                 return parted
-            if action == "ask" and self.at_depth_cap(owner):
+            # An `ask` that resumes forks nothing, so the cap isn't its
+            # answer.
+            if action == "ask" and not resume and self.at_depth_cap(owner):
                 # Before nontainer sees it: the fork is the expensive
                 # half, and a refusal the agent can read and act on
                 # beats a branch with an agent on it that nobody
@@ -1437,7 +1437,6 @@ class Registry(
                 manifest["titles"].pop(victim, None)
                 manifest["created"].pop(victim, None)
                 manifest["delegates"].pop(victim, None)
-                self._pinned.discard(victim)
                 self._save_manifest(manifest)
             if live is not None:
                 # before branch deletion: an open workspace holds its branch
