@@ -99,21 +99,25 @@ async def stop(session: Any) -> None:
     own turn the same way), the driver cancels the run, saying which
     delegates went with it, and the calls the turn started are killed
     until its turn ends, rather than waited out. Delegates and calls an
-    earlier turn left going go on: they are no part of this one."""
+    earlier turn left going go on: they are no part of this one.
+
+    The run is cancelled before its calls are killed: a killed call
+    returns at once, and a run not yet cancelled would read its result
+    and go on to its next step, ending as though nobody stopped it."""
     run_id = session.run_id
     calling = session.running_call is not None
     stopped = await asyncio.to_thread(_stop_delegates, session)
-    killed = await asyncio.to_thread(_stop_calls, session)
-    await asyncio.to_thread(_cancel_tasks, session)
-    if calling and not killed:
-        late = asyncio.create_task(_stop_late_call(session, session.turn_started))
-        _LATE_WATCHES.add(late)
-        late.add_done_callback(_LATE_WATCHES.discard)
     reason = STOPPED_BY_USER
     if stopped:
         reason += f", and with it {_naming(stopped)}"
         await session.emit({"type": "notice", "text": f"stopping {_naming(stopped)}"})
     await session.driver.cancel(run_id, reason)
+    await asyncio.to_thread(_stop_calls, session)
+    await asyncio.to_thread(_cancel_tasks, session)
+    if calling and not await asyncio.to_thread(_call_seen, session):
+        late = asyncio.create_task(_stop_late_call(session, session.turn_started))
+        _LATE_WATCHES.add(late)
+        late.add_done_callback(_LATE_WATCHES.discard)
     task = session.turn_task
     watch = session.stop_watch
     if task is not None and not task.done() and (watch is None or watch.done()):
@@ -179,15 +183,33 @@ def _stop_calls(session: Any, since: float | None = None) -> list[str]:
     return stopped
 
 
+def _call_seen(session: Any, since: float | None = None) -> bool:
+    """Whether the call of the tool running when a stop came has its row
+    yet: a call ``session``'s turn (the one running, or the one that
+    started at ``since``) started still runs, or was killed."""
+    table = session.call_table
+    if table is None:
+        return True
+    if since is None:
+        since = session.turn_started
+    try:
+        calls = table.calls()
+    except Exception:  # noqa: BLE001 - a table that can't be read is not watched
+        return True
+    return any(c.started >= since and (c.running or c.state == "killed") for c in calls)
+
+
 async def _stop_late_call(session: Any, since: float) -> None:
     """Kill the call of the tool a stop found begun with no call to
-    kill yet, once its row is written: a stopped turn on the agex loop
-    ends at once, and its tool would otherwise run out and land. Gives
-    up after :data:`LATE_CALL_WAIT`, and once a new turn starts, whose
-    calls are not the ones stopped."""
+    kill yet, once its row is written: its tool would otherwise run out
+    and land. Ends once that call is killed, here or by the loop's own
+    stop. Gives up after :data:`LATE_CALL_WAIT`, and once a new turn
+    starts, whose calls are not the ones stopped."""
     deadline = time.monotonic() + LATE_CALL_WAIT
     while time.monotonic() < deadline and session.turn_started == since:
         if await asyncio.to_thread(_stop_calls, session, since):
+            return
+        if await asyncio.to_thread(_call_seen, session, since):
             return
         await asyncio.sleep(LATE_CALL_POLL)
 
