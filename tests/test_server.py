@@ -7053,7 +7053,7 @@ def test_the_rules_that_bite_are_where_a_delegate_reads():
         "never under `app/`",
         "There is no `node`",
         "testdb",
-        "api.log",
+        "A 500 carries its handler's traceback",
         "ws-curl",
     ):
         assert rule in head, f"{rule!r} is not in the first 100 lines"
@@ -7297,9 +7297,8 @@ def test_the_skills_check_passes_on_the_reference_video(studio):
     assert len(shots) == 4  # three mid-scene, one on a boundary
     assert {s.get("grid") for s in shots} == {"scenes"}
     # ...which come back as ONE image, as wide as the 1920px stage
-    (grid,) = result.screenshots
-    png = session.ws.files.fs.read(grid)
-    assert int.from_bytes(png[16:20], "big") == 1920
+    (grid,) = result.captures
+    assert int.from_bytes(grid.png[16:20], "big") == 1920
     crossfade = next(
         r for r in result.results if "seek(3.25);" in r.action.get("eval", "")
     )
@@ -8410,17 +8409,29 @@ def test_a_stop_leaves_the_next_turn_alone(scripted, monkeypatch):
         naming.set()
 
 
+class _Blocks:
+    """A host object whose call blocks in the host, where a stop can't
+    cut it short, as a ``web`` or ``media`` call does (a sandboxed
+    ``time.sleep`` ends on a stop)."""
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+
 def test_a_stop_says_what_it_is_waiting_on(scripted, monkeypatch):
     """A single blocking call runs out though interrupted; the
     transcript says what the stop waits on rather than look ignored."""
     monkeypatch.setattr(turns, "STOP_NOTICE_AFTER", 0.3)
+    monkeypatch.setattr(
+        sessions_mod, "_agent_host_objects", lambda: {"blocks": _Blocks()}
+    )
     client, registry = scripted
     client.post("/api/sessions", json={"name": "s1"})
     session = registry.get("s1")
 
     started = client.post(
         "/api/sessions/s1/chat",
-        json={"message": '!tool run_python {"code": "import time; time.sleep(3)"}'},
+        json={"message": '!tool run_python {"code": "blocks.sleep(3)"}'},
     )
     _await(lambda: session.running_call is not None)
     assert client.post("/api/sessions/s1/cancel", json={}).status_code == 200

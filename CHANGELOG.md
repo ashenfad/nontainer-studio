@@ -227,6 +227,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   arrives, a resume still continues it, and a keep or un-keep still
   holds.
 
+- **Requires nontainer 0.20.** A person's message mid-turn reaches the
+  agent apart from tool results, and a stop ends a sandboxed
+  `time.sleep`; the app-building skill reads a handler's error from
+  `ws-curl` and `test_app`, since nothing writes `app/logs/api.log` now.
+
 - **Requires nontainer 0.19 and agex 0.14.** agex comes from PyPI now,
   not a pinned commit; nontainer 0.18's closes wait for calls still in
   flight, and 0.19 lets an ask reach a delegate that is still working.

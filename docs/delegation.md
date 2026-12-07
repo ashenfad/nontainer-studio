@@ -36,7 +36,9 @@ model sent. Refusals come back as text rather than as exceptions: "no job
 named x" is something a model can act on where a traceback is not.
 
 `ask` returns at once with the child's name; `wait=true` blocks instead,
-which is worth it only for short work. `paths` narrows what the delegate
+for when the next step needs the answer. A message from the person ends
+that wait early and leaves the delegate working: its answer then arrives
+as a note, as a detached one's does. `paths` narrows what the delegate
 SEES without narrowing its branch — it still holds everything and may
 write anywhere. `inherit="fresh"` (the default) gives it a fresh
 conversation over those files; `"full"` continues the one at the fork
@@ -80,11 +82,12 @@ merge of its own unresolved: its work is reported as left uncommitted
 and `ws-git merge` refuses it, so conflict markers never arrive
 unannounced.
 
-App logs and test_app screenshots (`app/logs`, `app/screenshots`) are
-never part of the work. They stay on the delegate's branch, out of
-`ws-git diff <name>` and the answer's list of changed paths, and a merge
-keeps the parent's own copies. So a delegate can check its scene with
-test_app after committing and still merge cleanly.
+test_app returns its screenshots and the app runtime keeps its handler
+logs out of the workspace, so a delegate can check its scene with
+test_app after committing and still merge cleanly. Older work's
+`app/logs` and `app/screenshots` are never part of it either: they stay
+on the delegate's branch, out of `ws-git diff <name>` and the answer's
+list of changed paths, and a merge keeps the parent's own copies.
 
 Without the verb, delegation is the degraded half of itself — the
 delegate's answer is all that ever comes back, and the honest thing to

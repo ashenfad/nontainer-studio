@@ -26,9 +26,10 @@ your report quotes them, and the README is filled in (**Done**).
   only there). For a browser check or trial write, copy the live data in
   with `testdb.reset(copy=True)`, then test_app `bind={"db": "testdb"}`
   or `ws-curl --bind db=testdb`. Never undo test writes on the live `db`.
-- A 500 means the traceback is in `/workspace/app/logs/api.log`: read it
-  before changing code. `ws-curl $APP_ORIGIN/api/x` tries an endpoint
-  without the page; never plain `curl`, which reaches the network.
+- A 500 carries its handler's traceback: `ws-curl $APP_ORIGIN/api/x`
+  prints it on stderr, and test_app lists it under the failed request.
+  Read it before changing code. `ws-curl` tries an endpoint without the
+  page; never plain `curl`, which reaches the network.
 <!--if:commands-->
 - The terminal is not bash: it is termish. Pipes, redirects, heredocs,
   `&&` and `||` work; loops, `$(…)`, `{ …; }` and subshells do not.
