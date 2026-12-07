@@ -357,6 +357,55 @@ def test_an_edit_stops_a_call_the_rewound_turn_left_running(scripted):
     assert not session.ws.files.fs.exists("/workspace/late.txt")
 
 
+class _Blocks:
+    """A host object whose call blocks in the host, where a stop can't
+    cut it short (a sandboxed ``time.sleep`` ends on a stop)."""
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+
+def test_a_stop_leaves_a_call_an_earlier_turn_left_running(scripted, monkeypatch):
+    """A call spoken over runs on after its turn. Stopping a later turn
+    kills that turn's own call, even one that keeps the stop waiting,
+    and the earlier one still ends on its own. Its report waits for the
+    person: a stopped session is not woken."""
+    monkeypatch.setattr(
+        sessions_mod, "_agent_host_objects", lambda: {"blocks": _Blocks()}
+    )
+    client, registry = scripted
+    client.post("/api/sessions", json={"name": "s1"})
+    session = registry.get("s1")
+    long_call = (
+        "!tool run_python "
+        + json.dumps({"code": "import time; time.sleep(8); print('slept well')"})
+        + "\n!text Started it."
+    )
+    started = client.post("/api/sessions/s1/chat", json={"message": long_call})
+    since = started.json()["since"]
+    _await(lambda: any(e["type"] == "tool_start" for e in _events(client, "s1", since)))
+    client.post("/api/sessions/s1/chat", json={"message": "how is it going?"})
+    _await(lambda: _dones(_events(client, "s1", since)) >= 1)
+    (earlier,) = [c for c in session.call_table.calls() if c.running]
+
+    again = client.post(
+        "/api/sessions/s1/chat",
+        json={"message": '!tool run_python {"code": "blocks.sleep(3)"}'},
+    )
+    after = again.json()["since"]
+    _await(lambda: len([c for c in session.call_table.calls() if c.running]) == 2)
+    assert client.post("/api/sessions/s1/cancel", json={}).status_code == 200
+    _await(lambda: _dones(_events(client, "s1", after)) >= 1)
+    (later,) = [c for c in session.call_table.calls() if c.id != earlier.id]
+    _await(lambda: session.call_table.get(later.id).state == "killed")
+
+    _await(lambda: not session.call_table.get(earlier.id).running)
+    assert session.call_table.get(earlier.id).state == "done"
+    _await(lambda: bool(session.reports()))
+    (report,) = session.reports()
+    assert "slept well" in report.text
+
+
 def test_a_stop_kills_a_call_whose_row_comes_after_it(registry, monkeypatch):
     """A tool begins before its call's row is written. A stop in between
     finds nothing to kill, so it looks again until the row appears, and
