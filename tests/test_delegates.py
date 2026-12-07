@@ -1019,16 +1019,19 @@ def test_others_says_how_long_ago_and_how_many_it_left_out():
 def test_every_other_action_is_nontainers_to_dispatch(registry, monkeypatch):
     """The studio owns the tool and one action; the rest arrive at
     `run_action` as the model sent them, over this session's own
-    helper."""
+    helper, with waking on: the studio wakes the session when work the
+    agent set going reports."""
+    import nontainer.sessions
+
     boss = registry.open("boss")
     seen = {}
-    dispatch = sessions_mod.run_action
+    dispatch = nontainer.sessions.run_action
 
     def spy(helper, action, **kwargs):
         seen["helper"], seen["action"], seen["kwargs"] = helper, action, kwargs
         return dispatch(helper, action, **kwargs)
 
-    monkeypatch.setattr(sessions_mod, "run_action", spy)
+    monkeypatch.setattr(nontainer.sessions, "run_action", spy)
     result = _tool_results(
         _turn(boss, '!tool sessions {"action": "list"}\n!text ok'), "sessions"
     )[0]
@@ -1044,6 +1047,7 @@ def test_every_other_action_is_nontainers_to_dispatch(registry, monkeypatch):
         "fork_from": "",
         "resume": "",
         "wait": False,
+        "wakes": True,
     }
 
 

@@ -307,6 +307,19 @@ WAKE_MESSAGE = (
 """What a turn that delegates' answers started is sent in the slot a
 person's message occupies, after the answers themselves."""
 
+REPORTS_WAKE_MESSAGE = (
+    "[the studio speaking, not the person at the keyboard: they have said "
+    "nothing new. This turn started because the reports above, on work you "
+    "left running, arrived after your last turn ended. Act on them as your "
+    "plan calls for: tell the person what came of the work they were "
+    "waiting on, and carry on with what it unblocks. If other calls or "
+    "delegates are still working, end the turn saying what you are waiting "
+    "for: each one wakes you again when it ends. If there is nothing to do, "
+    "end the turn.]"
+)
+"""What a turn that reports on the agent's own calls started is sent, in
+place of :data:`WAKE_MESSAGE`, when no delegate answer came with them."""
+
 
 def answer_run(answer: Answer) -> dict:
     """The run an answer came from, for its `delegate` event: when it
@@ -361,6 +374,15 @@ class ReadsAnswers:
     def result(self, name: str) -> Answer:
         answer = self._helper.result(name)
         self.answers.append(answer)
+        return answer
+
+    def _wait_until(self, name: str, stop: Any) -> Answer | None:
+        # How nontainer's dispatch waits for an ask with `wait` that a
+        # stop may cut short (the `sessions` tool always passes one): the
+        # answer, when it came before the stop.
+        answer = self._helper._wait_until(name, stop)
+        if answer is not None:
+            self.answers.append(answer)
         return answer
 
 
@@ -798,7 +820,7 @@ def _failed_text(text: str, error: str) -> str:
 #: Transcript events that end a run of the delegate's prose: what it
 #: wrote before one of these was narration on the way, not its answer.
 _BREAKS_PROSE = frozenset(
-    {"tool_start", "tool_end", "interject", "delegate", "compaction"}
+    {"tool_start", "tool_end", "interject", "report", "delegate", "compaction"}
 )
 
 
@@ -922,19 +944,22 @@ class DelegationMixin:
             log.warning("waking %s for an answer failed", parent, exc_info=True)
 
     def may_wake(self, session: Session) -> bool:
-        """Whether delegates' answers should start a turn on ``session``.
+        """Whether what came back while ``session`` was idle should start
+        a turn on it: delegates' answers, or reports on calls it left
+        running (``Session.reports``).
 
-        Yes when answers are waiting to be delivered, the session's last
-        turn was not stopped or errored, the wake budget the human last
-        refilled is not spent, and the session is one a human started.
-        A delegate is excluded: its runner already drives its turns to a
-        reply, and a turn woken under it would run outside that budget.
-        Cheap checks first: this is asked of every live session about
-        once a second.
+        Yes when one of those is waiting to be delivered, the session's
+        last turn was not stopped or errored, the wake budget the human
+        last refilled is not spent, and the session is one a human
+        started. A delegate is excluded: its runner already drives its
+        turns to a reply, and a turn woken under it would run outside
+        that budget. Cheap checks first: this is asked of every live
+        session about once a second.
         """
         if not session.wake_ok or session.wakes_left <= 0:
             return False
-        if session.delegates is None or not session.answered_delegates():
+        answered = session.delegates is not None and session.answered_delegates()
+        if not answered and not session.reports():
             return False
         return not self.is_delegate(session.name)
 

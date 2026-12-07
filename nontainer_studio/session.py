@@ -23,7 +23,7 @@ from nontainer.errors import (
     SessionIdError,
     SessionsError,
 )
-from nontainer.inbox import Inbox
+from nontainer.inbox import Inbox, Note
 
 from .calls import CallContext
 from .config import _delegate_wakes
@@ -342,6 +342,28 @@ class Session:
     message still waiting when the server stops is waiting when it
     starts again. A rewind unsends nothing.
     """
+
+    call_table: Any = None
+    """The calls the session's tools run (``nontainer.calltable``): what
+    the agent's ``ws-ps`` lists and kills, and what the stop button
+    kills. A call the person spoke over came back still running and
+    runs on here; how it ended is a note in :attr:`inbox`."""
+
+    report_watch: asyncio.Task | None = field(default=None, repr=False)
+    """While the session is idle with calls it left running, the task
+    that starts a turn when one of them reports (``turns``)."""
+
+    def reports(self) -> list[Note]:
+        """The notes waiting in the inbox that the person did not send:
+        the workspace reporting on the agent's calls (one that ended
+        after it came back, one that was lost). They start a woken turn,
+        as delegates' answers do."""
+        return [note for note in self.inbox.pending() if note.kind != "principal"]
+
+    def calls_running(self) -> bool:
+        """Whether a call this session's tools started still runs."""
+        table = self.call_table
+        return table is not None and any(call.running for call in table.calls())
 
     log_path: Path | None = None
     """Durable transcript: the COMPACTED event stream, appended at

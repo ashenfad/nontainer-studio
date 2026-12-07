@@ -78,6 +78,35 @@ class DriverSpec:
     """A ``nontainer.compaction.Policy``, or ``None`` for never."""
     tool_calls: int | None
     """The tool calls a turn may spend, or ``None`` for no cap."""
+    call_table: Any = None
+    """The session's ``CallTable``: the calls its tools run, which
+    ``ws-ps`` reads and the stop button kills. The session holds it, so
+    a model switch's rebuild keeps the calls a turn left running."""
+    detach: bool | float = False
+    """Whether a call may come back still running when the person
+    speaks while it runs, its end arriving as a note later: nontainer's
+    ``Toolset(detach=)``, ``True`` for its grace window or a number of
+    seconds for another."""
+
+
+def call_options(spec: DriverSpec) -> dict[str, Any]:
+    """How a session's tools run their calls, the same on either loop.
+
+    Each ``terminal``, ``run_python`` and ``test_app`` call runs on a
+    fork of the session and lands its change when it ends, so the
+    workspace is held only to start and to land one. With ``detach``, a
+    call the person speaks over comes back still running and the agent
+    answers them at once; the call's end arrives as a note in the
+    inbox. ``wakes`` tells the agent to end its turn rather than wait
+    on work that goes on after a call returns: the studio starts a turn
+    when that work reports (``turns``)."""
+    return {
+        "inbox": spec.inbox,
+        "calls": "fork",
+        "call_table": spec.call_table,
+        "detach": spec.detach,
+        "wakes": True,
+    }
 
 
 class TurnDriver(Protocol):
@@ -382,7 +411,11 @@ class AgexDriver:
                 "__WS__", "" if ws.root == "/" else ws.root
             )
         toolset = Toolset(
-            ws, apps=spec.runtime, python_primer=primer, vision=spec.vision
+            ws,
+            apps=spec.runtime,
+            python_primer=primer,
+            vision=spec.vision,
+            **call_options(spec),
         )
         tools = []
         if spec.sessions_tool is not None:

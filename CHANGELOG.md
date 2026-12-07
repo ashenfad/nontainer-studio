@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **A message gets an answer while a long tool call runs.** The call
+  comes back still running, and its report starts a turn when it ends
+  if the session is idle by then (`NONTAINER_STUDIO_DETACH`).
+
 - **A delegate still working can be given a follow-up.** `sessions ask`
   with `resume` on a delegate that hasn't answered sends the task into
   its run, where it used to be refused: the delegate reads it at its

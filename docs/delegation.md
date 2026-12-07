@@ -134,8 +134,12 @@ and never polls.
   Answers that land together start one turn.
 - **A stopped or errored turn turns waking off** until the human sends a
   message. A turn they stopped stays stopped.
+- **A call that came back early wakes the session the same way.** Its
+  report (see [design](design.md#words-for-an-agent-that-is-already-working))
+  starts a turn that opens with a `wake` event, the model is told the
+  reports are about work it left running, and it spends the same budget.
 - **The budget is `NONTAINER_STUDIO_DELEGATE_WAKES`,** 10 by default:
-  how many turns answers may start before the human speaks again. A
+  how many turns answers and reports may start before the human speaks again. A
   woken turn can delegate again, and that answer wakes it again with
   nobody in the loop, so this bounds it. Every message the human sends
   refills it. When it runs out, the transcript says so once, and the

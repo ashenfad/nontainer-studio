@@ -72,6 +72,16 @@
     // The composer prepends "[attached: /a, /b]" for the AGENT's
     // benefit; humans get chips. Split it back out for display.
     // the size a compaction marker's tooltip gives: "~84k → ~3k tokens"
+    // "Call t3 (terminal: python slow.py) finished after 15s." — the
+    // note's first sentence, without the "Its result:" that leads into
+    // the body. Another kind of report shows its first line, labelled.
+    function reportLine(msg) {
+        const first = (msg.text.split('\n')[0] ?? '').replace(/\s*Its result:\s*$/, '')
+        const label = msg.label && msg.label !== 'ws-ps' ? `${msg.label}: ` : ''
+        const images = msg.images ? ` · ${msg.images} ${msg.images === 1 ? 'image' : 'images'}` : ''
+        return `${label}${first}${images}`
+    }
+
     function tokensLine(msg) {
         const k = (n) => (n >= 1000 ? `~${Math.round(n / 1000)}k` : `~${n}`)
         return msg.before ? `${k(msg.before)} → ${k(msg.after ?? 0)} tokens in context` : ''
@@ -316,6 +326,13 @@
                     summarized for the agent
                 </summary>
                 <div class="compaction-summary"><Markdown text={msg.summary} /></div>
+            </details>
+        {:else if msg.role === 'report'}
+            <!-- A call the agent left running reporting how it ended: one
+                 line, unfolding to the result the agent read. -->
+            <details class="report">
+                <summary>{reportLine(msg)}</summary>
+                <pre class="report-text">{msg.text}</pre>
             </details>
         {:else if msg.role === 'notice'}
             <div class="notice">{msg.text}</div>
@@ -617,6 +634,41 @@
         background: var(--surface);
         color: var(--text);
         font-size: 0.8rem;
+    }
+    .report {
+        align-self: center;
+        max-width: min(44rem, 100%);
+        margin: 0.3rem 0;
+        font-size: 0.72rem;
+        color: var(--text-muted);
+    }
+    .report summary {
+        cursor: pointer;
+        list-style: none;
+        text-align: center;
+        background: rgba(255, 255, 255, 0.04);
+        border-radius: 999px;
+        padding: 0.2rem 0.8rem;
+    }
+    .report summary::-webkit-details-marker {
+        display: none;
+    }
+    .report summary::before {
+        content: '▸ ';
+    }
+    .report[open] summary::before {
+        content: '▾ ';
+    }
+    .report-text {
+        margin-top: 0.4rem;
+        padding: 0.6rem 0.9rem;
+        border: 1px solid var(--border);
+        border-radius: 0.5rem;
+        background: var(--surface);
+        color: var(--text);
+        font-size: 0.75rem;
+        white-space: pre-wrap;
+        overflow-x: auto;
     }
     .notice {
         align-self: center;
