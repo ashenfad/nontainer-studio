@@ -2635,7 +2635,7 @@ def test_an_answer_that_lands_mid_turn_is_delivered_once(
         if event["type"] == "tool_end":
             assert "---- inbox ----" not in event["result"]
     # the model read it where the transcript says it arrived
-    carried = [r for r in loops.tool_results(parent) if "---- inbox ----" in r]
+    carried = loops.notes_read(parent)
     assert len(carried) == 1
     assert "Found it." in carried[0]
     assert "the delegation mechanism speaking" in carried[0]

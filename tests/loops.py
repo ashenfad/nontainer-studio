@@ -222,6 +222,27 @@ def stored_runs(session: Any) -> list[SimpleNamespace]:
     ]
 
 
+def notes_read(session: Any) -> list[str]:
+    """Every round's notes the session's conversation carried to the
+    model, as text. agno keeps them on the tool result they came with
+    (its model is sent them after the round's results); agex keeps them
+    in a user message after the round's tool results."""
+    found = []
+    for run in stored_runs(session):
+        after_tools = False
+        for m in run.messages:
+            if m.role == "tool":
+                after_tools = True
+                if session.loop != "agex" and "---- inbox ----" in m.content:
+                    found.append(m.content)
+            elif m.role == "user":
+                if after_tools and session.loop == "agex":
+                    found.append(m.content)
+            else:
+                after_tools = False
+    return found
+
+
 def _agex_text(message: Any) -> str:
     texts = []
     for part in message.parts:

@@ -38,9 +38,9 @@ class Scripts:
         self.steps: dict[str, list[ModelStep]] = {}
 
     def provider(self, spec: str) -> ScriptedProvider:
-        def next_step(sent: list[str]) -> ModelStep:
+        def next_step(sent: list[tuple[str, str]]) -> ModelStep:
             for name, queue in self.steps.items():
-                if queue and any(name in text for text in sent[:2]):
+                if queue and any(name in text for _, text in sent[:2]):
                     return queue.pop(0)
             return says("(no script)")
 

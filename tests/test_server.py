@@ -7924,8 +7924,8 @@ def _stored_messages(registry, name: str) -> list:
 
 def test_a_note_queued_mid_turn_rides_out_with_the_next_tool_result(scripted):
     """The whole point, on the real stack: a message queued while a
-    tool is running reaches the MODEL appended to that tool's result,
-    and reaches the TRANSCRIPT as its own event — never inside the tool
+    tool is running reaches the MODEL with that tool's result, and
+    reaches the TRANSCRIPT as its own event — never inside the tool
     box, which shows what the tool said."""
     client, registry = scripted
     client.post("/api/sessions", json={"name": "s1"})
@@ -7961,11 +7961,11 @@ def test_a_note_queued_mid_turn_rides_out_with_the_next_tool_result(scripted):
         if event["type"] == "tool_end":
             assert "---- inbox ----" not in event["result"]
 
-    # the model, though, read it: it is in the stored tool message
-    tools = [m for m in _stored_messages(registry, "s1") if m.role == "tool"]
-    carried = [m for m in tools if "switch the chart to a log scale" in str(m.content)]
+    # the model, though, read it, once, with that round's results
+    carried = [
+        n for n in loops.notes_read(session) if "switch the chart to a log scale" in n
+    ]
     assert len(carried) == 1
-    assert "---- inbox ----" in str(carried[0].content)
 
     # delivered once, and nothing is left waiting
     assert session.inbox.pending() == []
@@ -8543,7 +8543,10 @@ def test_a_note_delivered_before_a_provider_error_is_not_delivered_again(
         for m in _stored_messages(registry, "s1")
         if "switch the chart to a log scale" in str(m.content)
     ]
-    assert len(carried) == 1 and carried[0].role == "tool"
+    assert len(carried) == 1
+    assert [n for n in loops.notes_read(session) if "log scale" in n] == [
+        carried[0].content
+    ]
     assert session.inbox.pending() == []
     assert session.inbox.delivered() == []
 
