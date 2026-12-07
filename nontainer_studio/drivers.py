@@ -15,6 +15,7 @@ it is: :class:`AgnoDriver` is agno's, :class:`AgexDriver` agex's.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import logging
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -23,7 +24,7 @@ from typing import Any, Protocol
 
 from agno.run.cancel import ais_cancelled
 from nontainer.adapters.agno import agno_images, cut_off, keep_aborted_run, tool_failed
-from nontainer.inbox import Inbox, Note, split
+from nontainer.inbox import Inbox, Note, note_images, split
 from nontainer.turns import (
     Compacted,
     Delivered,
@@ -399,6 +400,17 @@ class _AgnoEvents:
         return RunEnded(status="completed")
 
 
+def _agex_images(notes: Sequence[Note]) -> list[Any]:
+    """The images the notes carry, as agex ``Image`` parts, in the order
+    their rendered text names them."""
+    from agex.record import Image
+
+    return [
+        Image(data=base64.b64encode(image.png).decode("ascii"), media_type="image/png")
+        for image in note_images(notes)
+    ]
+
+
 class AgexDriver:
     """An agex session as a :class:`TurnDriver`.
 
@@ -461,13 +473,10 @@ class AgexDriver:
             tools=tools,
         )
         self._cancelled: set[str] = set()
-        # agex 0.15 opens a turn on text alone
-        self.prompt_images = False
+        self.prompt_images = spec.vision
 
     def run(self, prompt: str, notes: Sequence[Note] = ()) -> AsyncIterator[TurnEvent]:
-        # agex takes a prompt as text alone (prompt_images), so the
-        # notes' images were named as left out when it was rendered.
-        return self._follow(self.session.stream(prompt))
+        return self._follow(self.session.stream(prompt, images=_agex_images(notes)))
 
     def resume(self, run_id: str) -> AsyncIterator[TurnEvent]:
         # agex continues the last turn, which is the interrupted one

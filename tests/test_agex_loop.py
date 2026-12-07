@@ -5,11 +5,14 @@ and which loop a session runs on.
 The model is agex's scripted provider, through the registry's
 ``agex_model`` hook; everything below it is real."""
 
+import asyncio
+import base64
 import json
 import time
 
 import pytest
 from nontainer.conformance.corpus import ModelStep, ToolCall, calls, says, writes
+from nontainer.inbox import NoteImage
 from starlette.testclient import TestClient
 
 pytest.importorskip("agex")
@@ -36,6 +39,7 @@ class Scripts:
 
     def __init__(self) -> None:
         self.steps: dict[str, list[ModelStep]] = {}
+        self.made: list[ScriptedProvider] = []
 
     def provider(self, spec: str) -> ScriptedProvider:
         def next_step(sent: list[tuple[str, str]]) -> ModelStep:
@@ -44,7 +48,9 @@ class Scripts:
                     return queue.pop(0)
             return says("(no script)")
 
-        return ScriptedProvider(next_step)
+        made = ScriptedProvider(next_step)
+        self.made.append(made)
+        return made
 
 
 @pytest.fixture
@@ -552,5 +558,51 @@ def test_a_session_reads_either_loops_conversation_as_a_trace(tmp_path, monkeypa
             assert "written by agex" in result.content
             # the human's upload is the human's in the run's changes
             assert " upload\n\n- A uploads/data.csv" in result.content
+    finally:
+        registry.close()
+
+
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+
+
+def test_a_woken_turn_sends_the_images_its_reports_carry(tmp_path):
+    """A detached test_app call that ends while the session is idle
+    reports with its captures, and the woken turn sends them with its
+    message to a model that takes images, as on the agno loop."""
+    scripts = Scripts()
+    registry = sessions_mod.Registry(
+        model_factory=lambda *a: None,
+        store=tmp_path,
+        default_model=MODEL,
+        agex_model=scripts.provider,
+    )
+    registry.retitle = lambda session: None
+    try:
+        session = registry.open("s1")
+        assert isinstance(session.driver, AgexDriver)
+        session.inbox.put(
+            "Call t2 (test_app: /) finished after 4 s. Its result:\n1 capture",
+            kind="mechanism",
+            label="ws-ps",
+            images=[NoteImage(png=PNG, label="capture-1.png")],
+        )
+        session.turn_lock.acquire()
+        asyncio.run(turns._run_turn(session, None, registry))
+
+        (provider,) = [made for made in scripts.made if made.seen]
+        opening = provider.seen[0][-1]
+        contents = [
+            item
+            for part in opening.parts
+            for item in (part.content if isinstance(part.content, list) else [])
+        ]
+        texts = [item for item in contents if isinstance(item, str)]
+        images = [item for item in contents if not isinstance(item, str)]
+        assert any("1 capture" in text for text in texts)
+        assert [(image.data, image.media_type) for image in images] == [
+            (PNG, "image/png")
+        ]
     finally:
         registry.close()
