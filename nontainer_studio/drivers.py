@@ -17,12 +17,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from agno.run.cancel import ais_cancelled
-from nontainer.adapters.agno import cut_off, keep_aborted_run, tool_failed
+from nontainer.adapters.agno import agno_images, cut_off, keep_aborted_run, tool_failed
 from nontainer.inbox import Inbox, Note, split
 from nontainer.turns import (
     Compacted,
@@ -118,8 +118,16 @@ class TurnDriver(Protocol):
     cancelling the task that reads the stream stops it otherwise.
     """
 
-    def run(self, prompt: str) -> AsyncIterator[TurnEvent]:
-        """A new run, opening with ``prompt``."""
+    prompt_images: bool
+    """Whether :meth:`run` sends the images of the notes it is given
+    with its prompt: the model sees images, and the loop can carry them
+    on a prompt."""
+
+    def run(self, prompt: str, notes: Sequence[Note] = ()) -> AsyncIterator[TurnEvent]:
+        """A new run, opening with ``prompt``. ``notes`` are notes the
+        prompt carries, rendered into it already: their images go with
+        it when :attr:`prompt_images` says they can, in the order the
+        prompt names them."""
         ...
 
     def resume(self, run_id: str) -> AsyncIterator[TurnEvent]:
@@ -154,9 +162,18 @@ class AgnoDriver:
     a fold before the model call it is for.
     """
 
-    def __init__(self, agent: Any, inbox: Inbox, session: str, ws: Any = None) -> None:
+    def __init__(
+        self,
+        agent: Any,
+        inbox: Inbox,
+        session: str,
+        ws: Any = None,
+        *,
+        vision: bool = False,
+    ) -> None:
         self.agent = agent
         self.session = session
+        self.prompt_images = vision
         # the workspace the agent's toolkit works in, whose log says how
         # each of its calls came out (see _AgnoEvents)
         self.ws = ws
@@ -167,9 +184,14 @@ class AgnoDriver:
 
     # -- the driver ---------------------------------------------------------
 
-    def run(self, prompt: str) -> AsyncIterator[TurnEvent]:
+    def run(self, prompt: str, notes: Sequence[Note] = ()) -> AsyncIterator[TurnEvent]:
+        media = {}
+        if notes and self.prompt_images:
+            images = agno_images(notes)
+            if images:
+                media["images"] = images
         return self._drive(
-            lambda: self.agent.arun(prompt, stream=True, stream_events=True)
+            lambda: self.agent.arun(prompt, stream=True, stream_events=True, **media)
         )
 
     def resume(self, run_id: str) -> AsyncIterator[TurnEvent]:
@@ -439,8 +461,12 @@ class AgexDriver:
             tools=tools,
         )
         self._cancelled: set[str] = set()
+        # agex 0.15 opens a turn on text alone
+        self.prompt_images = False
 
-    def run(self, prompt: str) -> AsyncIterator[TurnEvent]:
+    def run(self, prompt: str, notes: Sequence[Note] = ()) -> AsyncIterator[TurnEvent]:
+        # agex takes a prompt as text alone (prompt_images), so the
+        # notes' images were named as left out when it was rendered.
         return self._follow(self.session.stream(prompt))
 
     def resume(self, run_id: str) -> AsyncIterator[TurnEvent]:

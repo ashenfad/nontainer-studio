@@ -62,8 +62,9 @@ whatever it deletes.
 async def _sweep_delegates_forever(
     registry: Registry, every: float = DELEGATE_SWEEP_EVERY
 ) -> None:
-    """Run the retention sweep on a timer for as long as the server is
-    up. The registry sweeps once at open, so this sleeps first.
+    """Run the retention sweeps on a timer for as long as the server is
+    up: delegates' branches, and the scratch sessions of calls that were
+    kept or lost. The registry sweeps once at open, so this sleeps first.
 
     Nothing may escape the loop: a pass that fails — a branch held
     open, a manifest half-written — costs that pass and not the
@@ -76,6 +77,10 @@ async def _sweep_delegates_forever(
             await anyio.to_thread.run_sync(registry.sweep_delegates)
         except Exception as e:  # noqa: BLE001 - the schedule outlives a bad pass
             log.warning("delegate sweep failed: %s", e)
+        try:
+            await anyio.to_thread.run_sync(registry.sweep_calls)
+        except Exception as e:  # noqa: BLE001 - the schedule outlives a bad pass
+            log.warning("call sweep failed: %s", e)
 
 
 #: The snapshots the request being served has acquired, so the wrapper

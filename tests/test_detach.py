@@ -3,11 +3,16 @@ fork of the session, a call the person speaks over comes back still
 running so the agent can answer them, and how it ended reaches the
 agent as a report that wakes the session if it is idle by then."""
 
+import asyncio
 import json
+import struct
+import threading
 import time
+import zlib
+from types import SimpleNamespace
 
 import pytest
-from nontainer.inbox import WAKE_HINT
+from nontainer.inbox import WAKE_HINT, NoteImage
 from nontainer.turns import DeliveredNote
 from starlette.testclient import TestClient
 
@@ -223,6 +228,186 @@ def test_a_stop_kills_the_calls_its_turn_left_running(registry):
     assert not earlier.killed
     for live in (earlier, this_turn):
         live.release()
+
+
+def _listen(session, registry, monkeypatch) -> list:
+    """Run the idle session's listener to its end; the wakes it asked for."""
+    woken = []
+
+    async def wake(session, registry):
+        woken.append(session.name)
+        return True
+
+    monkeypatch.setattr(turns, "_maybe_wake", wake)
+    asyncio.run(turns._wake_on_reports(session, registry))
+    return woken
+
+
+def test_an_end_note_after_the_call_stops_running_still_wakes(registry, monkeypatch):
+    """nontainer records a call's end before it puts the note saying so:
+    the listener that finds no call running listens a moment more."""
+    session = registry.open("s1")
+
+    def ended_just_now():
+        threading.Timer(
+            0.3,
+            lambda: session.inbox.put(
+                "Call t1 (terminal: make) finished after 9 s.",
+                kind="mechanism",
+                label="ws-ps",
+            ),
+        ).start()
+        return False
+
+    session.calls_running = ended_just_now
+    assert _listen(session, registry, monkeypatch) == ["s1"]
+
+
+def test_a_lost_call_s_note_wakes_the_session(registry, monkeypatch):
+    """Reading the call table is what marks a call lost and puts the
+    note about it, so the listener looks for reports after reading."""
+    session = registry.open("s1")
+
+    def read_table():
+        session.inbox.put("Call t1 (terminal: make) was lost.", kind="mechanism")
+        return False
+
+    session.calls_running = read_table
+    assert _listen(session, registry, monkeypatch) == ["s1"]
+
+
+def test_with_nothing_to_report_the_listener_ends(registry, monkeypatch):
+    """No call running and nothing coming: it ends after the grace."""
+    monkeypatch.setattr(turns, "END_NOTE_GRACE", 0.2)
+    session = registry.open("s1")
+    session.calls_running = lambda: False
+    started = time.monotonic()
+    assert _listen(session, registry, monkeypatch) == []
+    assert time.monotonic() - started < 2
+
+
+def test_a_session_opened_with_calls_still_running_listens_for_them(tmp_path):
+    """A server that stopped while a call ran leaves its row running.
+    The session opened afterwards listens, so the note nontainer puts
+    once it marks the call lost wakes it, with nobody having written."""
+    from nontainer_studio.dummy import DummyModel
+
+    def studio():
+        return sessions_mod.Registry(
+            model_factory=lambda spec=None: DummyModel(),
+            store=tmp_path,
+            default_model="dummy",
+        )
+
+    first = studio()
+    first.open("s1")
+    first.close()
+
+    registry = studio()
+    try:
+        with TestClient(server.build_app(registry)) as client:
+            stopped_server = registry._store.calls("s1")
+            live = stopped_server.start("terminal", "python train.py")
+            session = registry.open("s1")
+            _await(lambda: session.report_watch is not None)
+            session.inbox.put(
+                "Call t1 (terminal: python train.py) was lost.",
+                kind="mechanism",
+                label="ws-ps",
+            )
+            _await(lambda: _dones(_events(client, "s1")) >= 1)
+            kinds = [e["type"] for e in _events(client, "s1")]
+            assert kinds[:2] == ["wake", "report"]
+            assert "user" not in kinds
+            live.finish("done", output="")
+    finally:
+        registry.close()
+
+
+def test_the_retention_sweep_takes_kept_and_lost_calls_work(registry):
+    """A kept call's scratch session (its change no longer applied)
+    holds work the agent was told about; once it is older than the
+    delegate TTL the sweep deletes it. A running call's goes on."""
+    session = registry.open("s1")
+    store = registry._store
+    table = session.call_table
+    kept = table.start("terminal", "make")
+    store.scratch(f"s1@{session.ws.head}", "s1.call-aaaaaa").close()
+    kept.finish("kept", output="conflict", error=True, kept="s1.call-aaaaaa")
+    running = table.start("terminal", "python train.py")
+
+    assert registry.sweep_calls() == []  # inside the TTL
+    registry.delegate_ttl_hours = 1e-6
+    time.sleep(0.01)
+    assert registry.sweep_calls() == ["s1.call-aaaaaa"]
+    assert not store.exists("s1.call-aaaaaa")
+    assert {c.id: c.state for c in table.calls()} == {
+        kept.id: "kept",
+        running.id: "running",
+    }
+    registry.delegate_ttl_hours = 0
+    assert registry.sweep_calls() == []  # 0 keeps everything
+    running.finish("done")
+
+
+def _png() -> bytes:
+    """A 1x1 PNG."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00"))
+        + chunk(b"IEND", b"")
+    )
+
+
+class _Seeing:
+    """An agno agent that keeps what each run opened with."""
+
+    def __init__(self) -> None:
+        self.runs: list[tuple[str, object]] = []
+
+    async def arun(self, message, stream=True, stream_events=True, images=None):
+        self.runs.append((message, images))
+        yield SimpleNamespace(event="RunContent", content="seen it", run_id="run-1")
+        yield SimpleNamespace(event="RunCompleted")
+
+
+@pytest.mark.parametrize("vision", [True, False])
+def test_a_woken_turn_sends_the_images_its_reports_carry(registry, vision):
+    """A detached test_app call that ends while the session is idle
+    reports with its captures, which the woken turn sends with its
+    message to a model that sees images; one that doesn't is told they
+    were left out."""
+    from nontainer_studio.drivers import AgnoDriver
+
+    registry.retitle = lambda session: None
+    session = registry.open("s1")
+    agent = _Seeing()
+    session.driver = AgnoDriver(agent, session.inbox, "s1", vision=vision)
+    session.inbox.put(
+        "Call t2 (test_app: /) finished after 4 s. Its result:\n1 capture",
+        kind="mechanism",
+        label="ws-ps",
+        images=[NoteImage(png=_png(), label="capture-1.png")],
+    )
+    session.turn_lock.acquire()
+    asyncio.run(turns._run_turn(session, None, registry))
+
+    ((message, images),) = agent.runs
+    assert "1 capture" in message
+    assert delegates.REPORTS_WAKE_MESSAGE in message
+    if vision:
+        (image,) = images
+        assert image.content == _png()
+    else:
+        assert images is None
+        assert "left out" in message
 
 
 def test_reports_alone_wake_with_a_message_about_them():
