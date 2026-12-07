@@ -688,11 +688,24 @@ class Registry(
         if table is None:
             return []
         try:
-            calls = [call for call in table.calls() if call.started >= since]
+            kept = table.calls()
         except Exception as e:  # noqa: BLE001 - an unreadable table unsays nothing
             log.info("calls: %s's call table could not be read (%s)", session.name, e)
             return []
-        session.unsaid_calls.update(call.id for call in calls)
+        calls = [call for call in kept if call.started >= since]
+        if calls:
+            # Kept in the manifest too, so a call that outlives a restart
+            # (its kill not yet felt) is still unsaid when it reports.
+            # An id the table no longer keeps can report nothing more.
+            known = {call.id for call in kept}
+            with self._lock:
+                manifest = self._manifest()
+                unsaid = set(manifest["unsaid_calls"].get(session.name, ()))
+                unsaid = (unsaid | session.unsaid_calls) & known
+                unsaid.update(call.id for call in calls)
+                manifest["unsaid_calls"][session.name] = sorted(unsaid)
+                self._save_manifest(manifest)
+            session.unsaid_calls = unsaid
         running = [call for call in calls if call.running]
         for call in running:
             try:
@@ -736,7 +749,10 @@ class Registry(
         ):
             return
         try:
-            waiting = bool(session.reports()) or session.calls_running()
+            # Reading the table comes first: it is what puts the note
+            # about a call whose lease lapsed while the server was down.
+            running = session.calls_running()
+            waiting = running or bool(session.reports())
         except Exception as e:  # noqa: BLE001 - the next turn listens again
             log.info("open %s: its calls could not be read (%s)", session.name, e)
             return
@@ -989,11 +1005,13 @@ class Registry(
             log_path=log_dir / f"{name}.jsonl",
         )
         # What an edit unsaid stays unsaid across a restart.
+        manifest = self._manifest()
         session.undone_delegates = {
             child
-            for child, entry in self._manifest()["delegates"].items()
+            for child, entry in manifest["delegates"].items()
             if entry["parent"] == name and entry.get("undone")
         }
+        session.unsaid_calls = set(manifest["unsaid_calls"].get(name, ()))
         return session
 
     _load_events = staticmethod(_load_events)
@@ -1634,6 +1652,7 @@ class Registry(
                 # it) would inherit a dead session's name and birthday
                 manifest["titles"].pop(victim, None)
                 manifest["created"].pop(victim, None)
+                manifest["unsaid_calls"].pop(victim, None)
                 manifest["delegates"].pop(victim, None)
                 self._save_manifest(manifest)
             if live is not None:

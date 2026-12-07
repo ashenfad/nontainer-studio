@@ -537,6 +537,73 @@ def test_a_session_opened_with_calls_still_running_listens_for_them(tmp_path):
         registry.close()
 
 
+def test_opening_reads_the_table_before_looking_for_reports(registry, monkeypatch):
+    """Reading the call table at open is what puts the note about a call
+    whose lease lapsed while the server was down, and leaves no call
+    running: the note found then is listened for all the same."""
+    session = registry.open("s1")
+
+    def read_table():
+        session.inbox.put(
+            "Call t1 (terminal: python train.py) was lost.",
+            id="call-t1-lost",
+            kind="mechanism",
+            label="ws-ps",
+        )
+        return False
+
+    session.calls_running = read_table
+    scheduled = []
+    monkeypatch.setattr(
+        registry,
+        "_loop",
+        SimpleNamespace(call_soon_threadsafe=lambda fn, *args: scheduled.append(fn)),
+    )
+    registry._listen_for_reports(session)
+    assert scheduled == [turns.watch_reports]
+
+
+def test_what_an_edit_unsaid_stays_unsaid_across_a_restart(tmp_path, monkeypatch):
+    """A call that ignores its kill for longer than the edit waits may
+    outlive a restart, and nontainer then reports it lost: that report
+    is withdrawn too, not delivered to the new conversation."""
+    from nontainer_studio.dummy import DummyModel
+
+    monkeypatch.setattr(sessions_mod, "UNSAY_WAIT", 0.1)
+
+    def studio():
+        return sessions_mod.Registry(
+            model_factory=lambda spec=None: DummyModel(),
+            store=tmp_path,
+            default_model="dummy",
+        )
+
+    first = studio()
+    session = first.open("s1")
+    since = time.time()
+    time.sleep(0.01)
+    stuck = session.call_table.start("web", "fetch https://example.com/slow")
+    assert first.unsay_calls_since(session, since) == [stuck.id]
+    stuck.release()
+    first.close()
+
+    registry = studio()
+    try:
+        session = registry.open("s1")
+        assert session.unsaid_calls == {stuck.id}
+        session.inbox.put(
+            f"Call {stuck.id} (web) was lost.",
+            id=f"call-{stuck.id}-lost",
+            kind="mechanism",
+            label="ws-ps",
+        )
+        assert session.reports() == []
+        _, _, reports = turns._take_waiting(session)
+        assert reports == []
+    finally:
+        registry.close()
+
+
 def test_the_retention_sweep_takes_kept_and_lost_calls_work(registry):
     """A kept call's scratch session (its change no longer applied)
     holds work the agent was told about; once it is older than the
