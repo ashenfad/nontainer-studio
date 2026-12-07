@@ -442,6 +442,42 @@ def test_a_stop_kills_a_call_whose_row_comes_after_it(registry, monkeypatch):
     assert not fresh.killed
     fresh.release()
 
+    # the loop's own stop got there first: nothing left to watch for
+    session.turn_started = time.time()
+
+    async def loop_kills_it():
+        watch = asyncio.create_task(
+            turns._stop_late_call(session, session.turn_started)
+        )
+        await asyncio.sleep(0.05)
+        theirs = table.start("run_python", "import time; time.sleep(60)")
+        table.kill(theirs.id)
+        started = time.monotonic()
+        await asyncio.wait_for(watch, timeout=5)
+        return theirs, time.monotonic() - started
+
+    theirs, took = asyncio.run(loop_kills_it())
+    assert took < 1
+    theirs.release()
+
+
+def test_a_stop_cancels_the_run_before_it_kills_the_calls(registry, monkeypatch):
+    """A killed call returns at once: the run must be cancelled by then,
+    or it reads the result and goes on as though nobody stopped it."""
+    session = registry.open("s1")
+    order = []
+
+    class Driver:
+        async def cancel(self, run_id, reason):
+            order.append("cancel")
+
+    session.driver = Driver()
+    monkeypatch.setattr(
+        turns, "_stop_calls", lambda session, since=None: order.append("kill") or []
+    )
+    asyncio.run(turns.stop(session))
+    assert order == ["cancel", "kill"]
+
 
 def _listen(session, registry, monkeypatch) -> list:
     """Run the idle session's listener to its end; the wakes it asked for."""
