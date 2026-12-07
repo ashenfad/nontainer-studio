@@ -1693,11 +1693,9 @@ class Registry(
         # The answers the cut turns delivered are owed to the replacement
         # turn, unless the cut also unsaid the ask (see ``redeliver``).
         session.redeliver(
-            {
-                e["name"]
-                for s, e in self._visible(session.snapshot())
-                if s >= seq and e.get("type") == "delegate" and e.get("name")
-            },
+            (e["name"], e.get("started"))
+            for s, e in self._visible(session.snapshot())
+            if s >= seq and e.get("type") == "delegate" and e.get("name")
         )
         session.ws.checkout(head)
         # Best-effort within the event window: revert to the last name
