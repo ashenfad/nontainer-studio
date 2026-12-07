@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -27,6 +28,16 @@ from nontainer.inbox import Inbox, Note
 
 from .calls import CallContext
 from .config import _delegate_wakes
+
+_CALL_NOTE = re.compile(r"^call-([^-]+)-(?:end\..*|lost)$")
+"""The id nontainer gives the note about a call: ``call-<id>-end.<owner>``
+for one that came back early and has ended, ``call-<id>-lost`` for one
+whose process died."""
+
+END_NOTE_GRACE = 2.0
+"""Seconds to wait, once a call has ended, for the note saying how it
+ended: nontainer records a call's end in the call table before it puts
+that note in the inbox."""
 
 log = logging.getLogger(__name__)
 
@@ -353,12 +364,41 @@ class Session:
     """While the session is idle with calls it left running, the task
     that starts a turn when one of them reports (``turns``)."""
 
+    unsaid_calls: set[str] = field(default_factory=set, repr=False)
+    """Calls an edit or a restore unsaid (killed, as part of the
+    conversation it rewound past): what they report is withdrawn, not
+    delivered."""
+
     def reports(self) -> list[Note]:
         """The notes waiting in the inbox that the person did not send:
         the workspace reporting on the agent's calls (one that ended
         after it came back, one that was lost). They start a woken turn,
-        as delegates' answers do."""
-        return [note for note in self.inbox.pending() if note.kind != "principal"]
+        as delegates' answers do. Reports on calls an edit unsaid are
+        left out (:meth:`drop_unsaid_reports` withdraws them)."""
+        return [
+            note
+            for note in self.inbox.pending()
+            if note.kind != "principal" and not self._unsaid(note)
+        ]
+
+    def drop_unsaid_reports(self) -> set[str]:
+        """Withdraw the waiting reports on calls an edit or a restore
+        unsaid, so nothing delivers them; the ids of the calls they were
+        about."""
+        dropped: set[str] = set()
+        if not self.unsaid_calls:
+            return dropped
+        for note in self.inbox.pending():
+            match = _CALL_NOTE.match(note.id)
+            if match is None or match.group(1) not in self.unsaid_calls:
+                continue
+            if self.inbox.withdraw(note.id):
+                dropped.add(match.group(1))
+        return dropped
+
+    def _unsaid(self, note: Note) -> bool:
+        match = _CALL_NOTE.match(note.id)
+        return match is not None and match.group(1) in self.unsaid_calls
 
     def calls_running(self) -> bool:
         """Whether a call this session's tools started still runs."""

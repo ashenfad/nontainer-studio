@@ -39,6 +39,7 @@ from nontainer.turns import (
 from . import delegates
 from .config import _delegate_wakes, cancel_world_tasks, tasks_enabled
 from .drivers import STOPPED_BY_USER
+from .session import END_NOTE_GRACE
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +73,18 @@ INTERRUPT_EVERY = 0.25
 first can miss a call that has not reached its sandbox yet; a later
 one stops it once it gets there."""
 
+LATE_CALL_WAIT = 5.0
+"""Seconds a stop keeps looking for the call of a tool that had begun
+when it came: the tool starts before its call's row is written, and a
+stop in between finds no call to kill."""
+
+LATE_CALL_POLL = 0.1
+"""Seconds between those looks."""
+
+_LATE_WATCHES: set[asyncio.Task] = set()
+"""The looks for late calls under way, held so none is collected while
+it runs."""
+
 STOP_NOTICE_AFTER = 2.0
 """Seconds a stop waits on a running call before the transcript says
 what it is waiting on. An interrupted call stops well inside this; one
@@ -89,9 +102,14 @@ async def stop(session: Any) -> None:
     waited out. Delegates asked for by an earlier turn go on: they are
     no part of this one."""
     run_id = session.run_id
+    calling = session.running_call is not None
     stopped = await asyncio.to_thread(_stop_delegates, session)
-    await asyncio.to_thread(_stop_calls, session)
+    killed = await asyncio.to_thread(_stop_calls, session)
     await asyncio.to_thread(_cancel_tasks, session)
+    if calling and not killed:
+        late = asyncio.create_task(_stop_late_call(session, session.turn_started))
+        _LATE_WATCHES.add(late)
+        late.add_done_callback(_LATE_WATCHES.discard)
     reason = STOPPED_BY_USER
     if stopped:
         reason += f", and with it {_naming(stopped)}"
@@ -128,32 +146,51 @@ def _stop_delegates(session: Any) -> list[str]:
     return sorted(stopped)
 
 
-def _turn_calls(session: Any) -> list[Any]:
+def _turn_calls(session: Any, since: float | None = None) -> list[Any]:
     """The calls ``session``'s turn started that still run: the one the
-    turn is waiting on, and any that came back early and ran on."""
+    turn is waiting on, and any that came back early and ran on. The
+    turn is the one running, or the one that started at ``since``, whose
+    calls end where a turn started after it begins."""
     table = session.call_table
     if table is None:
         return []
+    if since is None:
+        since = session.turn_started
     try:
         calls = table.calls()
     except Exception:  # noqa: BLE001 - a table that can't be read stops nothing
         log.info("calls: %s's call table could not be read", session.name)
         return []
-    return [c for c in calls if c.running and c.started >= session.turn_started]
+    until = session.turn_started if session.turn_started > since else float("inf")
+    return [c for c in calls if c.running and since <= c.started < until]
 
 
-def _stop_calls(session: Any) -> list[str]:
-    """Kill the calls ``session``'s turn started that still run. A
-    killed call lands nothing on the session. Calls an earlier turn left
-    running go on, as its delegates do. Their ids."""
+def _stop_calls(session: Any, since: float | None = None) -> list[str]:
+    """Kill the calls ``session``'s turn started (the one running, or
+    the one that started at ``since``) that still run. A killed call
+    lands nothing on the session. Calls an earlier turn left running go
+    on, as its delegates do. Their ids."""
     stopped = []
-    for call in _turn_calls(session):
+    for call in _turn_calls(session, since):
         try:
             if session.call_table.kill(call.id):
                 stopped.append(call.id)
         except Exception as e:  # noqa: BLE001 - the rest still stop
             log.info("calls: %s could not be stopped (%s)", call.id, e)
     return stopped
+
+
+async def _stop_late_call(session: Any, since: float) -> None:
+    """Kill the call of the tool a stop found begun with no call to
+    kill yet, once its row is written: a stopped turn on the agex loop
+    ends at once, and its tool would otherwise run out and land. Gives
+    up after :data:`LATE_CALL_WAIT`, and once a new turn starts, whose
+    calls are not the ones stopped."""
+    deadline = time.monotonic() + LATE_CALL_WAIT
+    while time.monotonic() < deadline and session.turn_started == since:
+        if await asyncio.to_thread(_stop_calls, session, since):
+            return
+        await asyncio.sleep(LATE_CALL_POLL)
 
 
 def _cancel_tasks(session: Any) -> None:
@@ -567,6 +604,8 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
     from_queue: list[str] = []
     reports: list[Note] = []
     try:
+        if message is not None:
+            reports = _take_reports(session)
         while True:
             if message is None:
                 message, from_queue, reports = _take_waiting(session)
@@ -659,11 +698,6 @@ REPORTS_POLL = 5.0
 at whether any of them still runs: a call killed from elsewhere may end
 without a report."""
 
-END_NOTE_GRACE = 2.0
-"""Seconds to listen on once no call runs, for the note saying how the
-last one ended: nontainer records a call's end in the call table before
-it puts that note in the inbox."""
-
 
 def watch_reports(session: Any, registry: Any) -> None:
     """Listen for reports on ``session``'s calls once it is idle, unless
@@ -690,7 +724,8 @@ async def _wake_on_reports(session: Any, registry: Any) -> None:
     within :data:`END_NOTE_GRACE`. Reading the call table is what finds
     a lost call (one whose process died) and puts the note about it, so
     reports are looked for again after each read. A reservation holding
-    the session (a publish, a restore) is waited out."""
+    the session (a publish, a restore) is waited out. A report on a call
+    an edit unsaid is withdrawn, not woken for."""
     try:
         while True:
             if session.in_turn:
@@ -698,6 +733,7 @@ async def _wake_on_reports(session: Any, registry: Any) -> None:
             if session.turn_lock.locked():
                 await asyncio.sleep(RESERVED_RETRY)
                 continue
+            session.drop_unsaid_reports()
             if session.reports():
                 if await _maybe_wake(session, registry) or session.in_turn:
                     return
@@ -777,6 +813,7 @@ def _take_waiting(session: Any) -> "tuple[str | None, list[str], list[Note]]":
     A drained note is delivered-but-unsettled, which the turn's pre hook
     would put back in the queue. These are not going to a tool result —
     they ARE the turn's message — so the delivery is closed here."""
+    session.drop_unsaid_reports()
     taken = session.inbox.drain()
     if taken:
         session.inbox.settle()
@@ -784,6 +821,24 @@ def _take_waiting(session: Any) -> "tuple[str | None, list[str], list[Note]]":
     reports = [note for note in taken if note.kind != "principal"]
     message = "\n\n".join(note.text for note in said) if said else None
     return message, [note.id for note in said], reports
+
+
+def _take_reports(session: Any) -> "list[Note]":
+    """The reports waiting in ``session``'s inbox, taken for a turn the
+    person starts: they go to the model ahead of the person's message,
+    as a woken turn's do. A report waits when waking was off or spent,
+    and a turn that called no tool would otherwise leave it waiting.
+    What the person queued stays queued, for the turn's tool results
+    or the chain after it."""
+    session.drop_unsaid_reports()
+    if not session.reports():
+        return []
+    taken = session.inbox.drain()
+    said = [note for note in taken if note.kind == "principal"]
+    if said:
+        session.inbox.restore(said)
+    session.inbox.settle()
+    return [note for note in taken if note.kind != "principal"]
 
 
 async def _one_turn(
