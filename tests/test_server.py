@@ -7922,11 +7922,15 @@ def _stored_messages(registry, name: str) -> list:
     return [m for run in _stored_runs(registry, name) for m in run.messages]
 
 
-def test_a_note_queued_mid_turn_rides_out_with_the_next_tool_result(scripted):
+def test_a_note_queued_mid_turn_rides_out_with_the_next_tool_result(
+    scripted, monkeypatch
+):
     """The whole point, on the real stack: a message queued while a
     tool is running reaches the MODEL with that tool's result, and
     reaches the TRANSCRIPT as its own event — never inside the tool
-    box, which shows what the tool said."""
+    box, which shows what the tool said. (With detaching off: a call
+    the person speaks over comes back early otherwise, test_detach.)"""
+    monkeypatch.setenv("NONTAINER_STUDIO_DETACH", "off")
     client, registry = scripted
     client.post("/api/sessions", json={"name": "s1"})
     session = registry.get("s1")
@@ -8420,7 +8424,12 @@ class _Blocks:
 
 def test_a_stop_says_what_it_is_waiting_on(scripted, monkeypatch):
     """A single blocking call runs out though interrupted; the
-    transcript says what the stop waits on rather than look ignored."""
+    transcript says what the stop waits on rather than look ignored.
+
+    On agex there is nothing to wait on: agex lets go of a stopped turn
+    once the workspace is free, and a call on a fork holds it only to
+    start and to land. The turn stops at once, and the call, killed,
+    lands nothing when it runs out."""
     monkeypatch.setattr(turns, "STOP_NOTICE_AFTER", 0.3)
     monkeypatch.setattr(
         sessions_mod, "_agent_host_objects", lambda: {"blocks": _Blocks()}
@@ -8437,6 +8446,11 @@ def test_a_stop_says_what_it_is_waiting_on(scripted, monkeypatch):
     assert client.post("/api/sessions/s1/cancel", json={}).status_code == 200
     events = _collect_until_done(client, "s1", since=started.json()["since"])
 
+    if session.loop == "agex":
+        assert _notices(events) == ["turn stopped"]
+        (call,) = session.call_table.calls()
+        assert call.kill_requested
+        return
     waiting, stopped = _notices(events)
     assert re.fullmatch(
         r"stopping after the running call finishes \(run_python, \ds so far\)",
@@ -8514,11 +8528,13 @@ def test_a_host_write_during_the_turn_survives_a_provider_error(scripted):
 
 
 def test_a_note_delivered_before_a_provider_error_is_not_delivered_again(
-    scripted,
+    scripted, monkeypatch
 ):
     """The resumed run keeps the tool result the note rode out on, so
     the model read it once and is not handed it again — not on the
-    resume, and not as a follow-up turn."""
+    resume, and not as a follow-up turn. (With detaching off, so the
+    note rides out on the call's own result.)"""
+    monkeypatch.setenv("NONTAINER_STUDIO_DETACH", "off")
     client, registry = scripted
     client.post("/api/sessions", json={"name": "s1"})
     session = registry.get("s1")

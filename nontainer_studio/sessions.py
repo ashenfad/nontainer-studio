@@ -53,6 +53,7 @@ from nontainer import (
 )
 from nontainer.adapters.agno import WorkspaceTools
 from nontainer.adapters.agno_db import KvgitStoreDb
+from nontainer.adapters.tools import Toolset
 from nontainer.apps import AppRuntime, AppsConfig, enable_apps
 from nontainer.inbox import Inbox
 from nontainer.sessions import Sessions, run_action
@@ -72,15 +73,17 @@ from .config import (
     _view_workers,
     _ws_kwargs,
     apps_config,
+    detach_setting,
     executor_runs_commands,
     loop_choice,
     sessions_tool_enabled,
     tasks_enabled,
     trace_sources,
+    tracked_tasks,
     wsgit_enabled,
 )
 from .delegates import DELEGATE_TURNS, DelegationMixin, ReadsAnswers, StudioRunner
-from .drivers import DriverSpec
+from .drivers import DriverSpec, call_options
 from .manifest import ManifestMixin
 from .prompts import (
     SESSIONS_TOOL_DESCRIPTION,
@@ -769,7 +772,7 @@ class Registry(
             settings=Settings(thinking=_effort(), extra=agex_extra(model)),
         )
         return {
-            "agex": agent_tasks(helper, scratch=True),
+            "agex": tracked_tasks(agent_tasks(helper, scratch=True)),
             "agex_stand_in": stand_in_tasks(),
         }
 
@@ -831,6 +834,12 @@ class Registry(
         # rebuilds the toolkit, and the object carries the delivery
         # hook the driver sets.
         inbox = ws.inbox()
+        # The calls its tools run, kept in the store beside the queue: a
+        # call still running when the server stops is found lost when
+        # the session next runs one, and the agent is told in a note.
+        # Held by the session for the queue's reason: a call a turn left
+        # running outlives a model switch's rebuild.
+        call_table = ws.store.calls(ws.session)
         loop = self._loop_of(name, ws)
         # No call is about a session that is only now opening; what it
         # starts with is whether the server can make calls at all. Its
@@ -850,6 +859,7 @@ class Registry(
                 delegates,
                 wsgit=wsgit,
                 inbox=inbox,
+                call_table=call_table,
                 loop=loop,
                 call=call,
             ),
@@ -861,6 +871,7 @@ class Registry(
             wsgit=wsgit,
             delegates=delegates,
             inbox=inbox,
+            call_table=call_table,
             log_path=log_dir / f"{name}.jsonl",
         )
         # What an edit unsaid stays unsaid across a restart.
@@ -934,7 +945,8 @@ class Registry(
             # call's result, and the transcript has to say so.
             reads = action in ("ask", "resume", "result")
             helper = ReadsAnswers(delegates) if reads else delegates
-            out = run_action(
+            out = self._dispatch_sessions(
+                owner,
                 helper,
                 action,
                 task=task,
@@ -953,6 +965,30 @@ class Registry(
         sessions_tool.__doc__ = SESSIONS_TOOL_DESCRIPTION
         return sessions_tool
 
+    def _dispatch_sessions(
+        self, owner: str, helper: Any, action: str, **arguments: Any
+    ) -> str:
+        """nontainer's dispatch of a ``sessions`` action, over ``helper``,
+        as ``owner``'s toolset would run it: an ask with ``wait`` is a
+        row in the session's call table while it waits, which ``ws-ps``
+        lists and kills and the stop button ends, and a message from the
+        person ends it early; an ask sent off without a wait tells the
+        agent to end its turn, since its answer wakes the session.
+
+        The toolset is built for the call rather than kept: ``helper``
+        may be the one that notes the answers it hands back."""
+        session = self.get(owner)
+        if session is None:
+            return run_action(helper, action, wakes=True, **arguments)
+        toolset = Toolset(
+            session.ws,
+            inbox=session.inbox,
+            call_table=session.call_table,
+            wakes=True,
+        )
+        toolset.sessions = helper
+        return toolset.sessions_action(action, **arguments).text
+
     def _driver_spec(
         self,
         name: str,
@@ -963,6 +999,7 @@ class Registry(
         *,
         wsgit: bool = False,
         inbox: Inbox | None = None,
+        call_table: Any = None,
         call: CallContext = CallContext(),
     ) -> DriverSpec:
         """What this session's loop is built from, whichever loop it is:
@@ -986,7 +1023,8 @@ class Registry(
         # it may spend are capped. Whether this session is a delegate is
         # the record the studio wrote when it opened one, which is
         # written before the open that builds this.
-        tool_calls = self.delegate_tool_calls if self.is_delegate(name) else 0
+        delegate = self.is_delegate(name)
+        tool_calls = self.delegate_tool_calls if delegate else 0
         return DriverSpec(
             session=name,
             ws=ws,
@@ -1020,6 +1058,12 @@ class Registry(
             say=self._say(name, call.voice) if call.voice is not None else None,
             compaction=providers.compaction_policy(spec_model),
             tool_calls=tool_calls or None,
+            call_table=call_table,
+            # A delegate's calls never come back early. Its runner takes
+            # the turn that ends as its answer, so a call still running
+            # then would report to a delegate nobody wakes, and the
+            # parent would read an answer written before the work ended.
+            detach=False if delegate else detach_setting(),
         )
 
     def _build_driver(
@@ -1032,6 +1076,7 @@ class Registry(
         *,
         wsgit: bool = False,
         inbox: Inbox,
+        call_table: Any = None,
         loop: str = "agno",
         call: CallContext = CallContext(),
     ) -> Any:
@@ -1043,11 +1088,27 @@ class Registry(
 
         if loop == "agex":
             spec = self._driver_spec(
-                name, ws, runtime, model, delegates, wsgit=wsgit, inbox=inbox, call=call
+                name,
+                ws,
+                runtime,
+                model,
+                delegates,
+                wsgit=wsgit,
+                inbox=inbox,
+                call_table=call_table,
+                call=call,
             )
             return AgexDriver(spec, self._agex_model(spec.model))
         agent = self._build_agent(
-            name, ws, runtime, model, delegates, wsgit=wsgit, inbox=inbox, call=call
+            name,
+            ws,
+            runtime,
+            model,
+            delegates,
+            wsgit=wsgit,
+            inbox=inbox,
+            call_table=call_table,
+            call=call,
         )
         return AgnoDriver(agent, inbox, name, ws)
 
@@ -1076,6 +1137,7 @@ class Registry(
         *,
         wsgit: bool = False,
         inbox: Inbox | None = None,
+        call_table: Any = None,
         call: CallContext = CallContext(),
     ) -> Any:
         """``wsgit`` is whether the ``ws-git`` verb was installed on this
@@ -1086,11 +1148,20 @@ class Registry(
 
         ``inbox`` is the session's queue of mid-run messages; the
         toolkit is given it rather than minting its own so the queue
-        survives the rebuild a model switch does."""
+        survives the rebuild a model switch does, as ``call_table`` is
+        the session's calls (see ``drivers.call_options``)."""
         from agno.agent import Agent
 
         spec = self._driver_spec(
-            name, ws, runtime, model, delegates, wsgit=wsgit, inbox=inbox, call=call
+            name,
+            ws,
+            runtime,
+            model,
+            delegates,
+            wsgit=wsgit,
+            inbox=inbox,
+            call_table=call_table,
+            call=call,
         )
         toolkit = WorkspaceTools(
             ws,
@@ -1111,7 +1182,7 @@ class Registry(
             # `user` event includes the conversation.
             session_db=self.db,
             vision=spec.vision,  # see _driver_spec
-            inbox=inbox,
+            **call_options(spec),
         )
         # Assigned rather than passed as `sessions=`: the toolkit reads
         # this to take delegate answers at a tool result — the answer
@@ -1473,6 +1544,7 @@ class Registry(
             session.delegates,
             wsgit=session.wsgit,
             inbox=session.inbox,
+            call_table=session.call_table,
             loop=session.loop,
             call=session.call_context,
         )

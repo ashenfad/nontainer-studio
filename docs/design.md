@@ -139,11 +139,26 @@ answer standing.
 
 The composer stays open while a turn runs. A message sent then is
 QUEUED — the server answers 202 and holds it on the session — and the
-agent reads it appended to its next tool result, framed as coming from
-you rather than as the tool's output. Nothing is interrupted, and nothing
-it has already read is rewritten. The transcript shows the message where
-it landed, mid-turn, with no edit handle, because the turn it arrived in
-began before you said it.
+agent reads it with its next tool results, in a message of its own after
+them, framed as coming from you rather than from any tool. Nothing is
+interrupted, and nothing it has already read is rewritten. The transcript
+shows the message where it landed, mid-turn, with no edit handle, because
+the turn it arrived in began before you said it.
+
+A long tool call doesn't hold your message back. Each call the agent's
+tools run goes on a fork of the session and lands its change when it
+ends. One still running 1.5 seconds after you spoke
+(`NONTAINER_STUDIO_DETACH`) comes back early, saying it still runs, and
+the agent answers you at once. The call goes on, and when it ends the
+agent gets a report: how long it ran and what it returned. A report that
+lands while the agent works reaches it with its next tool results, and
+one that lands after the turn ended starts a turn of its own, as a
+delegate's answer does ([delegation](delegation.md#waking-the-parent)).
+The transcript shows each as a `report`, one line you can open. Stopping
+a turn kills the calls it left running, so nothing they change lands;
+calls an earlier turn left running go on. A delegate's calls never come
+back early: its runner takes the turn that ends as its answer, and an
+answer written before the work ended would be wrong.
 
 A run that finishes with something still queued starts a follow-up turn
 with it, as an ordinary message you can edit. A turn you STOPPED is the

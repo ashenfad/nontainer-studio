@@ -133,6 +133,7 @@ which is empty.
 | `NONTAINER_STUDIO_VM_WARM` | `1` | VMs to pre-boot at startup under `dud-vm` |
 | `NONTAINER_STUDIO_VM_MEDIUM` | `auto` | the guest rootfs medium under `dud-vm` |
 | `NONTAINER_STUDIO_VIEW_WORKERS` | `0` | app-handler workers kept warm per view |
+| `NONTAINER_STUDIO_DETACH` | nontainer's 1.5 | seconds a message waits before a tool call it arrived during comes back still running; `0` or `off` makes it wait for the call to end |
 | `DUD_VM_MAX_TOTAL` | `4` | dud's cap on running VMs; the studio only supplies the default |
 | `DUD_KERNEL` | `~/.dud/kernels/<arch>` | dud's kernel lookup; the studio never reads it |
 
@@ -347,7 +348,7 @@ agent's `say` calls.
 | `NONTAINER_STUDIO_DELEGATE_TTL` | `24` | hours a delegate's branch is kept after anyone last dealt with it; `0` turns the sweep off |
 | `NONTAINER_STUDIO_DELEGATE_DEPTH` | `2` | how deep delegation may nest, in hops from the session a human started; `0` turns the cap off |
 | `NONTAINER_STUDIO_DELEGATE_TOOL_CALLS` | `60` | tool calls one delegate turn may spend; `0` turns the cap off |
-| `NONTAINER_STUDIO_DELEGATE_WAKES` | `10` | turns delegates' answers may start on an idle session before the human writes again; `0` turns waking off |
+| `NONTAINER_STUDIO_DELEGATE_WAKES` | `10` | turns delegates' answers and calls' reports may start on an idle session before the human writes again; `0` turns waking off |
 
 All four fall back to their defaults on an unparseable value rather than
 raising, and all four are clamped at zero.

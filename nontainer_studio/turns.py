@@ -1,7 +1,8 @@
 """How a turn runs: the driver's turn events turned into transcript
 events, the chain of turns a message and its queue lead to, resuming a
 run that hit a provider error, keeping a cut run in the agent's memory,
-and waking a session whose delegates have answered.
+and waking a session whose delegates have answered or whose calls,
+left running, have ended.
 
 The loop itself is the session's driver (``drivers.py``); nothing here
 knows which loop it is.
@@ -20,6 +21,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from nontainer.adapters.render import artifact_kind, parse_artifacts_note
+from nontainer.inbox import Note, render
 from nontainer.turns import (
     Compacted,
     Delivered,
@@ -35,7 +37,7 @@ from nontainer.turns import (
 )
 
 from . import delegates
-from .config import _delegate_wakes, tasks_enabled
+from .config import _delegate_wakes, cancel_world_tasks, tasks_enabled
 from .drivers import STOPPED_BY_USER
 
 log = logging.getLogger(__name__)
@@ -88,6 +90,8 @@ async def stop(session: Any) -> None:
     no part of this one."""
     run_id = session.run_id
     stopped = await asyncio.to_thread(_stop_delegates, session)
+    await asyncio.to_thread(_stop_calls, session)
+    await asyncio.to_thread(_cancel_tasks, session)
     reason = STOPPED_BY_USER
     if stopped:
         reason += f", and with it {_naming(stopped)}"
@@ -124,15 +128,48 @@ def _stop_delegates(session: Any) -> list[str]:
     return sorted(stopped)
 
 
-def _cancel_tasks(ws: Any) -> None:
-    """Stop the helpers ``ws``'s agent-defined tasks have running: the
-    call a stop is waiting on may be waiting on one. On the agex loop
-    the session's cancel does this too; on agno it is the only way."""
+def _turn_calls(session: Any) -> list[Any]:
+    """The calls ``session``'s turn started that still run: the one the
+    turn is waiting on, and any that came back early and ran on."""
+    table = session.call_table
+    if table is None:
+        return []
+    try:
+        calls = table.calls()
+    except Exception:  # noqa: BLE001 - a table that can't be read stops nothing
+        log.info("calls: %s's call table could not be read", session.name)
+        return []
+    return [c for c in calls if c.running and c.started >= session.turn_started]
+
+
+def _stop_calls(session: Any) -> list[str]:
+    """Kill the calls ``session``'s turn started that still run. A
+    killed call lands nothing on the session. Calls an earlier turn left
+    running go on, as its delegates do. Their ids."""
+    stopped = []
+    for call in _turn_calls(session):
+        try:
+            if session.call_table.kill(call.id):
+                stopped.append(call.id)
+        except Exception as e:  # noqa: BLE001 - the rest still stop
+            log.info("calls: %s could not be stopped (%s)", call.id, e)
+    return stopped
+
+
+def _cancel_tasks(session: Any) -> None:
+    """Stop the helpers ``session``'s agent-defined tasks have running,
+    in its world and in the forks its turn's calls run on: the call a
+    stop is waiting on may be waiting on one, and a helper runs outside
+    the sandbox a kill interrupts. On the agex loop the session's cancel
+    stops its own world's; for the rest this is the only way."""
     if not tasks_enabled():
         return
     from agex import cancel_tasks
 
-    cancel_tasks(ws)
+    cancel_tasks(session.ws)
+    forks = {call.fork for call in _turn_calls(session) if call.fork}
+    if forks:
+        cancel_world_tasks(forks)
 
 
 def _naming(delegates: list[str]) -> str:
@@ -154,7 +191,7 @@ async def _interrupt_until_done(
     told = False
     while session.run_id == run_id and not task.done():
         session.ws.runtime.interrupt()
-        _cancel_tasks(session.ws)
+        await asyncio.to_thread(_cancel_tasks, session)
         call = session.running_call
         if (
             call is not None
@@ -244,7 +281,26 @@ def _delivery_event(note: DeliveredNote) -> dict:
                 "text": note.text,
             }
         return delegates.answer_event(note.job, answer)
+    if note.kind != "principal":
+        return report_event(note)
     return {"type": "interject", "id": note.id, "text": note.text}
+
+
+def report_event(note: "Note | DeliveredNote") -> dict:
+    """The transcript event for a note the person did not send: the
+    workspace reporting on the agent's own calls (``label`` ``ws-ps``: a
+    call that ended after it came back still running, or one that was
+    lost), or an event from outside the session, labelled with its
+    source. Not an `interject`, which is the person speaking. ``images``
+    counts the images the note carried, where it says (a note delivered
+    on a tool result doesn't)."""
+    return {
+        "type": "report",
+        "id": note.id,
+        "label": note.label,
+        "text": note.text,
+        "images": len(getattr(note, "images", ())),
+    }
 
 
 def _client_events(ev: TurnEvent) -> list[dict]:
@@ -491,12 +547,13 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
     still queued when a turn finishes normally starts the next turn, as
     an ordinary message of the human's, until the queue is empty.
 
-    Delegates' answers ride the same chain. One that landed after the
-    turn's last tool call has no tool result to ride out on, so once
-    the queue is empty, waiting answers start a woken turn when
+    Delegates' answers ride the same chain, and so do reports on calls
+    the agent left running (``Session.reports``). One that landed after
+    the turn's last tool call has no tool result to ride out on, so
+    once the queue is empty, what is waiting starts a woken turn when
     ``Registry.may_wake`` allows it. ``message`` None starts the chain
-    with one: that is how an idle session is woken (see
-    ``_wake_on_answers``).
+    with what is waiting: that is how an idle session is woken (see
+    ``_wake_on_answers`` and ``_wake_on_reports``).
 
     ``registry`` is passed so the turn can write down what its
     delegates' job table now says, and so it can name the delegates a
@@ -508,9 +565,12 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
     session.in_turn = True
     asyncio.get_running_loop().run_in_executor(None, _warm, session)
     from_queue: list[str] = []
+    reports: list[Note] = []
     try:
         while True:
-            ran = await _one_turn(session, message, registry, from_queue)
+            if message is None:
+                message, from_queue, reports = _take_waiting(session)
+            ran = await _one_turn(session, message, registry, from_queue, reports)
             if ran is False:
                 # Stopped or errored. Whatever is queued stays queued,
                 # for the human's next explicit send: a turn they
@@ -519,19 +579,12 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
                 # does waking, for the same reason.
                 session.wake_ok = False
                 break
-            queued = session.inbox.drain()
-            if not queued:
-                if ran is None or registry is None or not registry.may_wake(session):
-                    break
-                message, from_queue = None, []
-                continue
-            # A drained note is delivered-but-unsettled, which the next
-            # turn's pre hook would put back in the queue. These are
-            # not going to a tool result — they ARE the next turn's
-            # message — so the delivery is closed here.
-            session.inbox.settle()
-            message = "\n\n".join(note.text for note in queued)
-            from_queue = [note.id for note in queued]
+            said = any(note.kind == "principal" for note in session.inbox.pending())
+            if not said and (
+                ran is None or registry is None or not registry.may_wake(session)
+            ):
+                break
+            message, from_queue, reports = None, [], []
     finally:
         session.in_turn = False
         session.turn_lock.release()
@@ -545,6 +598,9 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
         # human for want of an idle moment.
         if registry is not None:
             await _maybe_wake(session, registry)
+            # A call this turn left running reports by a note nothing
+            # here is told of, so something has to listen for it.
+            _watch_reports(session, registry)
         # And after that, the session's own name, read off the
         # transcript this turn just extended. It is a second model run,
         # so it happens where it can cost nothing: the turn is over,
@@ -598,6 +654,57 @@ async def _wake_on_answers(registry: Any) -> None:
         registry.set_wake_hook(None)
 
 
+REPORTS_POLL = 5.0
+"""Seconds between looks, while a session waits for its calls to report,
+at whether any of them still runs: a call killed from elsewhere may end
+without a report."""
+
+
+def _watch_reports(session: Any, registry: Any) -> None:
+    """Listen for reports on ``session``'s calls while it is idle with
+    calls running, unless something already does."""
+    watch = session.report_watch
+    if watch is not None and not watch.done():
+        return
+    if not session.calls_running():
+        return
+    session.report_watch = asyncio.create_task(_wake_on_reports(session, registry))
+
+
+async def _wake_on_reports(session: Any, registry: Any) -> None:
+    """Start a woken turn on ``session`` when a call it left running
+    reports how it ended (a note in its inbox), if it is idle then.
+
+    Ends when a turn starts, here or for any other reason (that turn
+    reads the report, or listens again when it ends), when a report
+    waits that may not wake the session (it waits for the person's next
+    message instead), and when no call runs any more. A reservation
+    holding the session (a publish, a restore) is waited out."""
+    try:
+        while True:
+            await session.inbox.await_pending(timeout=REPORTS_POLL)
+            if session.in_turn:
+                return
+            if session.turn_lock.locked():
+                await asyncio.sleep(RESERVED_RETRY)
+                continue
+            if session.reports():
+                if await _maybe_wake(session, registry) or session.in_turn:
+                    return
+                if not session.turn_lock.locked():
+                    return  # it may not wake: the report waits for the person
+                continue
+            if not session.calls_running():
+                return
+            if session.inbox.pending():
+                # Something the person sent waits, which a turn will
+                # take; not a report, so look again later rather than
+                # at once.
+                await asyncio.sleep(REPORTS_POLL)
+    except Exception:
+        log.warning("listening for %s's calls failed", session.name, exc_info=True)
+
+
 async def _maybe_wake(session: Any, registry: Any) -> bool:
     """Start a woken turn on ``session`` if it is idle and may be woken;
     True when one started."""
@@ -614,31 +721,53 @@ async def _maybe_wake(session: Any, registry: Any) -> bool:
 
 
 async def _note_spent_wakes(session: Any, registry: Any) -> None:
-    """Tell the human, once, that answers are waiting for them because
-    the session has been woken as often as it may be without them. Not
-    when waking is off: then waiting for the human is the setting, not a
-    budget running out."""
+    """Tell the human, once, that answers or reports are waiting for
+    them because the session has been woken as often as it may be
+    without them. Not when waking is off: then waiting for the human is
+    the setting, not a budget running out."""
     if (
         _delegate_wakes() == 0
         or session.wake_cap_noted
         or not session.wake_ok
         or session.wakes_left > 0
-        or session.delegates is None
-        or not session.answered_delegates()
         or registry.is_delegate(session.name)
     ):
         return
+    answered = bool(session.answered_delegates())
+    if answered:
+        text = (
+            "Delegates have answered, but their answers have already "
+            "started as many turns as they may since your last message. "
+            "The agent will read them when you next write."
+        )
+    elif session.reports():
+        text = (
+            "Work the agent left running has ended, but what came back has "
+            "already started as many turns as it may since your last "
+            "message. The agent will read it when you next write."
+        )
+    else:
+        return
     session.wake_cap_noted = True
-    await session.emit(
-        {
-            "type": "notice",
-            "text": (
-                "Delegates have answered, but their answers have already "
-                "started as many turns as they may since your last message. "
-                "The agent will read them when you next write."
-            ),
-        }
-    )
+    await session.emit({"type": "notice", "text": text})
+
+
+def _take_waiting(session: Any) -> "tuple[str | None, list[str], list[Note]]":
+    """What waits in ``session``'s inbox, taken for the turn starting
+    now: what the person queued, as the turn's message (``None`` when
+    they queued nothing) with the ids the shell shows waiting, and the
+    rest as the reports the turn opens with.
+
+    A drained note is delivered-but-unsettled, which the turn's pre hook
+    would put back in the queue. These are not going to a tool result —
+    they ARE the turn's message — so the delivery is closed here."""
+    taken = session.inbox.drain()
+    if taken:
+        session.inbox.settle()
+    said = [note for note in taken if note.kind == "principal"]
+    reports = [note for note in taken if note.kind != "principal"]
+    message = "\n\n".join(note.text for note in said) if said else None
+    return message, [note.id for note in said], reports
 
 
 async def _one_turn(
@@ -646,17 +775,24 @@ async def _one_turn(
     message: str | None,
     registry: Any = None,
     from_queue: "list[str] | tuple[str, ...]" = (),
+    reports: "list[Note] | tuple[Note, ...]" = (),
 ) -> bool | None:
     """One agent turn; True when it finished normally.
 
     False means the run was cancelled or errored — the two endings
     after which nothing may start another turn on the human's behalf.
 
-    ``message`` None is a turn delegates' answers started rather than
-    the human: it opens with a `wake` event instead of a `user` one, so
-    it is no edit anchor and no message of theirs, and the model is sent
-    the answers and ``WAKE_MESSAGE``. None comes back when there turned
-    out to be no answer left to deliver, and no turn ran.
+    ``message`` None is a turn delegates' answers or ``reports`` started
+    rather than the human: it opens with a `wake` event instead of a
+    `user` one, so it is no edit anchor and no message of theirs, and the
+    model is sent what came back and ``WAKE_MESSAGE`` (or
+    ``REPORTS_WAKE_MESSAGE``, for reports alone). None comes back when
+    there turned out to be nothing left to deliver, and no turn ran.
+
+    ``reports`` are notes the person did not send, taken from the inbox
+    for this turn (``_take_waiting``): they go to the model after any
+    answers and ahead of the message, and into the transcript as
+    `report` events.
 
     ``from_queue`` names the queued messages this turn was started
     with, when it was: the shell has them on screen as waiting, and
@@ -668,7 +804,7 @@ async def _one_turn(
 
     woken = message is None
     if woken:
-        if not session.answered_delegates():
+        if not reports and not session.answered_delegates():
             # Cancelled or swept since the wake was decided: no turn,
             # and nothing spent.
             return None
@@ -721,6 +857,8 @@ async def _one_turn(
                     "text": note,
                 }
             )
+        for note in reports:
+            await session.emit(report_event(note))
         cut_notes = [
             delegates.cut_message(job.name, versioning=session.wsgit) for job in cut
         ]
@@ -742,11 +880,19 @@ async def _one_turn(
             # Record that before the turn runs: a long turn must not be
             # what decides whether a delivered answer counts as recent.
             await asyncio.to_thread(snapshot)
+        wake_message = (
+            delegates.WAKE_MESSAGE
+            if answers or notes or cut_notes
+            else delegates.REPORTS_WAKE_MESSAGE
+        )
         prompt = "\n\n".join(
             [delegates.answer_message(n, a) for n, a in answers]
             + [note for _, note in notes]
             + cut_notes
-            + [delegates.WAKE_MESSAGE if woken else message]
+            # The run's message takes text alone, so images a report
+            # carries are named as left out rather than promised.
+            + ([render(list(reports), vision=False, marked=False)] if reports else [])
+            + [wake_message if woken else message]
         )
         if registry is not None:
             # A voice call that started or ended since the last turn, or

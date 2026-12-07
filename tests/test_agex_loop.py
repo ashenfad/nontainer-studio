@@ -422,7 +422,8 @@ def test_a_published_app_calls_a_task(studio):
 
 def test_a_stop_stops_the_task_the_turns_code_waits_on(studio):
     """The turn's code waits in a task call while its helper works for a
-    minute; the stop reaches the helper too, so the turn ends."""
+    minute; the stop reaches the helper too, so the turn ends, and the
+    call, which runs on a fork of the session, ends with it."""
     client, registry, scripts = studio
     client.post("/api/sessions", json={"name": "s1"})
     session = registry.get("s1")
@@ -443,6 +444,10 @@ def test_a_stop_stops_the_task_the_turns_code_waits_on(studio):
     events = _until_done(client, "s1", since=started.json()["since"])
     assert time.monotonic() - t0 < 8  # not the helper's minute
     assert "turn stopped" in [e.get("text") for e in events if e["type"] == "notice"]
+    while session.calls_running() and time.monotonic() - t0 < 8:
+        time.sleep(0.05)
+    (call,) = session.call_table.calls()
+    assert call.state == "killed"
 
 
 def test_tasks_follow_the_setting_and_a_stop_reaches_them_on_agno(

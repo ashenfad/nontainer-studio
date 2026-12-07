@@ -115,6 +115,8 @@ event carries its sequence number as its cursor.
 |---|---|---|
 | `user` | `text`, `head`, sometimes `from_queue` | a turn starts. `head` is the workspace commit BEFORE the turn — the undo anchor an `edit` checks out. `from_queue` names the queued messages this turn was started with |
 | `interject` | `id`, `text` | a message you queued mid-turn has just been handed to the model. No `head`: the turn it landed in began before you said it, so it is not an edit anchor |
+| `wake` | `head` | a turn starts that nobody spoke to start: delegates' answers or calls' reports woke the session. Like `user`, `head` is the commit before it |
+| `report` | `id`, `label`, `text`, `images` | a call that came back early has ended and what it returned has been handed to the model. `label` names the mechanism (`ws-ps`), `images` counts the images it returned |
 | `delegate` | `name`, `status`, `text` | a delegate's answer reached the model, or a note about one a restart orphaned (`status: "unanswered"`) |
 | `text` | `delta` | a chunk of the agent's prose |
 | `thinking` | `delta` | a chunk of reasoning, from native model thinking or agno's reasoning manager |

@@ -9,10 +9,11 @@
 //                                    — head = pre-turn workspace commit (edit
 //                                      anchor); from_queue names the queued
 //                                      messages this turn was started with
-//   {type:'wake',   head}            — a turn delegates' answers started,
-//                                      with no message from the human: the
-//                                      `delegate` events after it are what
-//                                      it is for. No bubble, no edit anchor
+//   {type:'wake',   head}            — a turn delegates' answers or reports
+//                                      started, with no message from the
+//                                      human: the `delegate` and `report`
+//                                      events after it are what it is for.
+//                                      No bubble, no edit anchor
 //   {type:'text',   delta}           — streamed reply tokens
 //   {type:'thinking', delta}         — native model reasoning (when the
 //                                      model/provider exposes it)
@@ -33,6 +34,14 @@
 //                                      answered; the text carries its own
 //                                      provenance header and is what the
 //                                      model was sent this turn too
+//   {type:'report', id, label, text, images}
+//                                    — a note the human did not send: the
+//                                      workspace reporting on a call the
+//                                      agent left running (label `ws-ps`:
+//                                      how it ended, its result), or an
+//                                      event from outside the session.
+//                                      `images` counts the images the model
+//                                      was handed with it
 //   {type:'interject', id, text}     — a message the human queued while
 //                                      the turn was running, now delivered
 //                                      to the model with a tool result. No
@@ -194,7 +203,7 @@ export async function createSession() {
 const ARTIFACT_NOTE = /\[ui artifacts: ([^\]]+)\]/
 const IMAGE_PATHS = /\/[\w./-]+\.(?:png|jpe?g|gif|webp)\b/g
 
-const ENDS_THINKING = new Set(['text', 'tool_start', 'tool_end', 'interject', 'user', 'wake', 'error', 'done'])
+const ENDS_THINKING = new Set(['text', 'tool_start', 'tool_end', 'interject', 'report', 'user', 'wake', 'error', 'done'])
 
 export class SessionRuntime {
     messages = $state([])
@@ -447,6 +456,21 @@ export class SessionRuntime {
             })
             this.version++
             refreshSessions()
+        } else if (ev.type === 'report') {
+            // Work the agent set going reports back: a call it left
+            // running has ended. Mid-turn it arrives with a tool result
+            // and, like an interjection, closes the agent message so far,
+            // since what follows reads it; on a woken turn it is the
+            // turn's opening.
+            const open = this.messages.at(-1)
+            if (open?.role === 'agent') open.streaming = false
+            this.messages.push({
+                role: 'report',
+                label: ev.label ?? '',
+                text: ev.text ?? '',
+                images: ev.images ?? 0,
+            })
+            this.version++
         } else if (ev.type === 'compaction') {
             // The model's context was compacted. A fold can happen
             // mid-turn, between two model calls, so like an
