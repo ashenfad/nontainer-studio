@@ -46,7 +46,8 @@ def get(req):
 
 A Series in a dict goes out as ROWS and a bare `Index` is refused, so
 chart arrays are `.tolist()`. An unencodable value (a `set`) is a 500,
-and `api.log`'s `BAD RETURN` line names its path: `$.rows[3].tags`.
+and its `BAD RETURN` line (in the handler's log, which ws-curl prints on
+stderr) names its path: `$.rows[3].tags`.
 
 **If an endpoint returns more than a few thousand rows, a file
 download, or anything that isn't JSON, read `references/returns.md`
@@ -95,7 +96,7 @@ caps, and the request side in full.
 - Handlers are VERB functions only: get/post/put/delete/patch. A
   `def query(req)` or `def search(req)` is NEVER called by requests —
   read filters from req.params inside a verb instead. (Dispatch notes
-  stray non-verb functions in /workspace/app/logs/api.log.)
+  stray non-verb functions in the handler's log: ws-curl's stderr.)
 
 ## Data gotchas (they 500 in production, not in your head)
 

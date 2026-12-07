@@ -18,8 +18,11 @@ dependencies = [
     # 0.18.1 lets a keep be taken back and a sweep spare jobs, which
     # keeping the delegates' ledger in the store needs. 0.19 lets an ask
     # reach a delegate that is still working, and stores inboxes and
-    # ledgers that 0.18 can't read.
-    "nontainer[agno,apps]>=0.19.0",
+    # ledgers that 0.18 can't read. 0.20 sends a person's mid-turn words
+    # apart from tool results, where models stopped dismissing them, and
+    # writes no app logs or captures into the workspace, which the
+    # prompts and skills now say.
+    "nontainer[agno,apps]>=0.20.0",
     # A turn that hits a provider error resumes in place through agno
     # 3's continue of an errored run; agno 2 has no such path, and the
     # nontainer extra alone only guarantees agno 2.1.

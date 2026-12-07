@@ -32,14 +32,14 @@ they are, with no casting:
 | a table nested anywhere (`{"rows": df, "total": 42}`) | its rows, a list of objects |
 | `set`, or any other object | refused: 500 |
 
-A refused value names its path, in the response and in `api.log`:
+A refused value names its path, in the response and in the handler's
+log (ws-curl's stderr, or under the failed request in test_app):
 
 ```
 BAD RETURN: $.rows[1].tags: set is not JSON-encodable (its order is unstable; return sorted(...))
 ```
 
-`tail /workspace/app/logs/api.log` shows the line; fix the value it
-names.
+Fix the value it names.
 
 ## Tables, and Arrow
 

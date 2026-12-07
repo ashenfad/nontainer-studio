@@ -94,11 +94,10 @@ def test_a_delegate_answers_and_leaves_its_work_on_its_own_branch(registry):
 
 
 def test_a_delegate_that_checked_its_work_after_committing_merges_cleanly(registry):
-    """What a long-video delegate did: commit its scene, check it with
-    test_app (which writes its captures into app/screenshots), answer.
-    The captures used to leave its work "uncommitted" and its merge
-    refused. Its answer is now its work, and the merge takes the scene
-    and leaves the captures behind."""
+    """A delegate that commits its scene and then leaves a capture under
+    app/screenshots (where test_app once wrote them) answers with its
+    work alone: nothing is left "uncommitted", and the merge takes the
+    scene and leaves the capture behind."""
     parent = registry.open("boss")
     scene = "/workspace/app/intro.html"
     shot = "/workspace/app/screenshots/intro-1.png"
@@ -134,7 +133,7 @@ def test_the_brief_says_everything_written_is_the_answer(registry):
     child = registry.open(answer.branch)
     asked = next(e for e in child.events if e["type"] == "user")
     assert "Everything you write is your answer" in asked["text"]
-    assert "screenshots stay with you" in asked["text"]
+    assert "screenshots" not in asked["text"]  # test_app writes none
     assert "left out" not in asked["text"]
 
 

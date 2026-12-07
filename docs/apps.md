@@ -23,9 +23,10 @@ A handler returns pandas and numpy values as they are. Since nontainer
 0.7.11 the response encoder, which runs inside the handler's sandbox,
 turns numpy scalars and arrays into JSON numbers and lists, dates into
 ISO 8601 strings, and NaN, infinity and `NaT` into `null`. A value it
-cannot encode, such as a `set`, is a 500, and `app/logs/api.log` names
-the value's path (`BAD RETURN: $.rows[3].tags: ...`). So the skill
-teaches no casts and no per-field NaN guard.
+cannot encode, such as a `set`, is a 500, and the handler's log names
+the value's path (`BAD RETURN: $.rows[3].tags: ...`): `ws-curl` prints
+that log on stderr, and test_app shows it under the failed request. So
+the skill teaches no casts and no per-field NaN guard.
 
 A DataFrame or Series can be the return itself. A plain `fetch` gets
 JSON rows. A request whose `Accept` names
@@ -52,9 +53,9 @@ turn is a state no commit ever held.
 What is not yet in a version is never a guess. The button counts the app
 files that differ from the app's **newest** version — `publish · 3 files`
 — and the `changes` tab lists them and diffs any one of them against it.
-`app/logs/` and `app/screenshots/` are never counted: they hold the
-agent's handler log and `test_app` captures, and a publish leaves them
-out.
+`app/logs/` and `app/screenshots/` are never counted, and a publish
+leaves them out: they hold the handler logs and `test_app` captures
+that older work wrote into the workspace (nothing writes them now).
 When the link is serving an older version, the tab says so and offers to
 diff against the version being served instead.
 

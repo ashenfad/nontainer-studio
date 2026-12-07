@@ -88,6 +88,24 @@ def read_script(text: str) -> Script:
     return script
 
 
+def prompt(messages: List[Message]) -> Message | None:
+    """The user message the turn's script rides in: the last one that
+    isn't part of a round. agno follows a round's tool results with a
+    user message for their media, and nontainer with one for the notes
+    they brought; neither is the person's."""
+    found = None
+    after_tools = False
+    for message in messages:
+        if message.role == "tool":
+            after_tools = True
+        elif message.role == "user":
+            if not after_tools:
+                found = message
+        else:
+            after_tools = False
+    return found
+
+
 class DummyModel(Model):
     def __init__(self) -> None:
         super().__init__(id="dummy", name="Dummy", provider="dummy")
@@ -104,7 +122,7 @@ class DummyModel(Model):
         a session, directives and all, and a reply that asked for
         ``file_write`` there would be answered with an error about a
         function that was never offered."""
-        last_user = next((m for m in reversed(messages) if m.role == "user"), None)
+        last_user = prompt(messages)
         text = str(getattr(last_user, "content", "") or "")
         tools_ran = (
             any(
@@ -141,7 +159,7 @@ class DummyModel(Model):
         call is the reply call; do nothing otherwise."""
         if not offered:
             return
-        last_user = next((m for m in reversed(messages) if m.role == "user"), None)
+        last_user = prompt(messages)
         if last_user is None:
             return
         text = str(getattr(last_user, "content", "") or "")

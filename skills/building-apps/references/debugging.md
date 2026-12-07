@@ -5,20 +5,22 @@ costing a rewrite.
 
 ## Debugging loop
 
-1. `tail /workspace/app/logs/api.log` — handler tracebacks, prints, and
-   dispatch notes land there. A 500 from any endpoint means the
-   traceback is already in this file: READ IT before changing code.
-   Guessing from the frontend is how a one-line fix turns into a
-   rewrite.
-2. `ws-curl $APP_ORIGIN/api/x` in the terminal — instant, no server.
-   `-i` shows status+headers, `-f` fails the call on a 4xx/5xx instead
-   of printing the error body as if it were a response. This hits the
-   dispatcher directly, so it isolates backend from frontend in one
-   call. The verb is `ws-curl`, never plain `curl`: real curl may be on
-   the PATH, and it would reach the NETWORK instead of your app.
-3. `ws-pytest` / `ws-vitest` for one function or module (`references/testing.md`).
-4. test_app for the page: errors carry file:line for runtime errors;
-   parse errors mean bisecting your <script> blocks.
+1. `ws-curl $APP_ORIGIN/api/x` in the terminal — instant, no server.
+   The handler's traceback, prints and dispatch notes come back on
+   stderr in the same call, so a 500 arrives with its cause: READ IT
+   before changing code. Guessing from the frontend is how a one-line
+   fix turns into a rewrite. `-i` shows status+headers, `-f` fails the
+   call on a 4xx/5xx instead of printing the error body as if it were a
+   response. This hits the dispatcher directly, so it isolates backend
+   from frontend in one call. The verb is `ws-curl`, never plain `curl`:
+   real curl may be on the PATH, and it would reach the NETWORK instead
+   of your app.
+2. `ws-pytest` / `ws-vitest` for one function or module (`references/testing.md`).
+3. test_app for the page: a failed request is listed with its handler's
+   error under it, and `"log": true` adds every api request (METHOD path
+   -> status) and what each handler printed, which tells you whether a
+   fetch reached the backend at all. Page errors carry file:line for
+   runtime errors; parse errors mean bisecting your <script> blocks.
 
 test_app names any script it blocked in its [rejected requests]
 section.

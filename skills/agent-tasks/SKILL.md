@@ -69,8 +69,8 @@ long. So:
   POST** that a person's action sends (a button, a form). Never from a
   GET or on page load: the page would hang, and a reload would pay again.
   Give it a leading underscore (`def _summarize`), as any helper in a
-  handler module has, or api.log notes it as a function that isn't an
-  HTTP verb.
+  handler module has, or the handler's log notes it as a function that
+  isn't an HTTP verb.
 - **Show that it is working.** Disable the button and show a pending
   state until the response lands; say so if it fails.
 - **Keep what you got.** Store results in a `db` table keyed by the
