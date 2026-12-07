@@ -97,10 +97,9 @@ async def stop(session: Any) -> None:
     """Stop the running turn and what it set going: the delegates it
     asked for that are still at work are cancelled (and each stops its
     own turn the same way), the driver cancels the run, saying which
-    delegates went with it, and the tool call running is interrupted
-    (``ws.runtime.interrupt()``) until the run's turn ends, rather than
-    waited out. Delegates asked for by an earlier turn go on: they are
-    no part of this one."""
+    delegates went with it, and the calls the turn started are killed
+    until its turn ends, rather than waited out. Delegates and calls an
+    earlier turn left going go on: they are no part of this one."""
     run_id = session.run_id
     calling = session.running_call is not None
     stopped = await asyncio.to_thread(_stop_delegates, session)
@@ -223,11 +222,18 @@ async def _interrupt_until_done(
     """Interrupt while the stopped run is the session's, which it is
     until its turn's `done`. The task goes on after that (naming the
     session, waking it), and a next turn may already be running by
-    then: its calls are not the ones stopped."""
+    then: its calls are not the ones stopped.
+
+    With a call table, what is interrupted is the turn's calls, killed
+    one by one: the session's runtime reaches every call running on a
+    fork of it, those an earlier turn left running too."""
     stopped = time.monotonic()
     told = False
     while session.run_id == run_id and not task.done():
-        session.ws.runtime.interrupt()
+        if session.call_table is None:
+            session.ws.runtime.interrupt()
+        else:
+            await asyncio.to_thread(_stop_calls, session)
         await asyncio.to_thread(_cancel_tasks, session)
         call = session.running_call
         if (

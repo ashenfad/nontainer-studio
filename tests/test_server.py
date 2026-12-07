@@ -8425,11 +8425,7 @@ class _Blocks:
 def test_a_stop_says_what_it_is_waiting_on(scripted, monkeypatch):
     """A single blocking call runs out though interrupted; the
     transcript says what the stop waits on rather than look ignored.
-
-    On agex there is nothing to wait on: agex lets go of a stopped turn
-    once the workspace is free, and a call on a fork holds it only to
-    start and to land. The turn stops at once, and the call, killed,
-    lands nothing when it runs out."""
+    The call is killed, so it lands nothing when it runs out."""
     monkeypatch.setattr(turns, "STOP_NOTICE_AFTER", 0.3)
     monkeypatch.setattr(
         sessions_mod, "_agent_host_objects", lambda: {"blocks": _Blocks()}
@@ -8446,16 +8442,14 @@ def test_a_stop_says_what_it_is_waiting_on(scripted, monkeypatch):
     assert client.post("/api/sessions/s1/cancel", json={}).status_code == 200
     events = _collect_until_done(client, "s1", since=started.json()["since"])
 
-    if session.loop == "agex":
-        assert _notices(events) == ["turn stopped"]
-        _await(lambda: [c.kill_requested for c in session.call_table.calls()] == [True])
-        return
     waiting, stopped = _notices(events)
     assert re.fullmatch(
         r"stopping after the running call finishes \(run_python, \ds so far\)",
         waiting,
     ), waiting
     assert stopped == "turn stopped"
+    (call,) = session.call_table.calls()
+    assert call.state == "killed"
 
 
 def test_a_stop_during_the_wait_is_not_resumed(scripted, monkeypatch):

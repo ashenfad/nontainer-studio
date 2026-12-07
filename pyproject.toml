@@ -52,9 +52,10 @@ dependencies = [
 # The agex loop (NONTAINER_STUDIO_LOOP=agex). 0.15 is the first release
 # on nontainer 0.20, which the studio's own floor needs, and sends a
 # person's mid-turn words apart from tool results as the agno loop
-# does; it also has AgexTraces (0.13.1), which `ws-git worktree add
-# --trace` reads agex runs through.
-agex = ["agex>=0.15.0"]
+# does; 0.15.1's stop kills the turn's forked calls and leaves calls an
+# earlier turn left running alone. It also has AgexTraces (0.13.1),
+# which `ws-git worktree add --trace` reads agex runs through.
+agex = ["agex>=0.15.1"]
 dev = [
     "ruff",
     "pytest",
@@ -64,7 +65,7 @@ dev = [
     # the browser tests; run `uv run playwright install chromium` once
     "playwright",
     # the tests drive both loops
-    "agex>=0.15.0",
+    "agex>=0.15.1",
     # writes a store in the disk layout nontainer 0.16 and earlier kept
     "diskcache",
 ]
