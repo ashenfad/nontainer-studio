@@ -663,6 +663,29 @@ def test_an_answer_whose_result_the_run_dropped_stays_unread(registry, monkeypat
     assert parent.answers() == []
 
 
+def test_a_dropped_reread_of_a_delivered_answer_is_not_delivered_again(
+    registry, monkeypatch
+):
+    """`sessions result` can read again an answer an earlier turn was
+    given. When the run drops that call's result, the conversation
+    still has the answer from that turn, so the next turn gets nothing."""
+    parent = registry.open("boss")
+    _turn(parent, ASK_ASYNC)
+    _await_delegates(parent)
+    _turn(parent, "what did the scout say?")  # delivered
+    assert parent.answers() == []
+
+    monkeypatch.setattr(parent, "take_returned", lambda result: [])
+    reread = _turn(
+        parent, '!tool sessions {"action": "result", "name": "scout"}\n!text ok'
+    )
+    assert "Found it." in _tool_results(reread, "sessions")[0]
+    assert parent.answers() == []
+
+    monkeypatch.undo()
+    assert not any(e["type"] == "delegate" for e in _turn(parent, "!text ok"))
+
+
 def _edit(registry, session, seq, message):
     """The /edit route's sequence: rewind, cut the transcript, re-run."""
     session.turn_lock.acquire()  # _run_turn releases it

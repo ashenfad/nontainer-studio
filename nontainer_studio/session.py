@@ -386,14 +386,18 @@ class Session:
     def requeue_returned(self) -> list[str]:
         """Queue again the answers held for calls no run reported
         ending, no longer held: the model never read them
-        (:meth:`redeliver`)."""
+        (:meth:`redeliver`). One the transcript already shows, as a
+        `sessions result` that read again an answer an earlier turn was
+        given, is not new to the conversation and stays read."""
         with self._returned:
-            held = [
-                (answer.branch, (answer.provenance or {}).get("started"))
-                for _, answer in self.returned_answers
-            ]
+            held = [answer for _, answer in self.returned_answers]
             self.returned_answers = []
-        return self.redeliver(held) if held else []
+        owed = [
+            (answer.branch, (answer.provenance or {}).get("started"))
+            for answer in held
+            if not self.shows(answer)
+        ]
+        return self.redeliver(owed) if owed else []
 
     inbox: Inbox = field(default_factory=Inbox)
     """Messages queued while a turn runs, delivered to the model with
