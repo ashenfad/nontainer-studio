@@ -155,6 +155,12 @@ class TurnDriver(Protocol):
 class AgnoDriver:
     """An agno ``Agent`` as a :class:`TurnDriver`.
 
+    Each run is a nontainer turn on the workspace (``ws.turn``): the
+    calls it starts are recorded under the turn's scope and run, which
+    is what a stop or an edit cancels, and the turn's end lands the
+    run's conversation in one commit. The turn ends before the run's
+    ending is streamed, so the next turn can open as soon as it is read.
+
     Two things reach the stream from outside agno's own events: notes
     the inbox delivered on a tool result (``inbox.on_delivered``, on the
     tool's thread) and folds compaction made (:meth:`folded`, on the
@@ -173,6 +179,7 @@ class AgnoDriver:
         vision: bool = False,
     ) -> None:
         self.agent = agent
+        self.inbox = inbox
         self.session = session
         self.prompt_images = vision
         # the workspace the agent's toolkit works in, whose log says how
@@ -203,7 +210,8 @@ class AgnoDriver:
                 session_id=self.session,
                 stream=True,
                 stream_events=True,
-            )
+            ),
+            run_id=run_id,
         )
 
     async def cancel(self, run_id: str | None, reason: str = STOPPED_BY_USER) -> None:
@@ -237,25 +245,45 @@ class AgnoDriver:
             return
         side(event)
 
-    async def _drive(self, start: Callable[[], Any]) -> AsyncIterator[TurnEvent]:
+    def _open_turn(self, run_id: str | None) -> Any:
+        """The nontainer turn a run drives, or ``None`` with no
+        workspace to open one on."""
+        if self.ws is None:
+            return None
+        return self.ws.turn(run_id, resume=run_id is not None, inbox=self.inbox)
+
+    async def _drive(
+        self, start: Callable[[], Any], *, run_id: str | None = None
+    ) -> AsyncIterator[TurnEvent]:
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[Any] = asyncio.Queue()
         ended = object()
         self._side = lambda event: loop.call_soon_threadsafe(queue.put_nowait, event)
         events = _AgnoEvents(lambda: self._stop_reason, ws=self.ws)
+        turn = self._open_turn(run_id)
 
         async def pump() -> None:
             try:
                 try:
                     async for raw in start():
                         for event in events.feed(raw):
+                            if turn is not None and isinstance(event, RunStarted):
+                                turn.bind(event.run_id)
                             queue.put_nowait(event)
                     ending = events.end()
                 except Exception as e:  # noqa: BLE001 - the run's ending, not ours
                     ending = events.end(failed=str(e))
+                if turn is not None:
+                    last = ending[-1]
+                    assert isinstance(last, RunEnded)
+                    _end_turn(turn, last.status, last.message)
                 for event in ending:
                     queue.put_nowait(event)
             finally:
+                if turn is not None and turn.open:
+                    # the stream was abandoned (the studio stopped
+                    # watching): the run is cut off where it stood
+                    _end_turn(turn, "cancelled", self._stop_reason)
                 # after whatever a thread handed over before the stream
                 # ended, which is already queued behind it
                 loop.call_soon_threadsafe(queue.put_nowait, ended)
@@ -270,6 +298,16 @@ class AgnoDriver:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+
+
+def _end_turn(turn: Any, status: Any, message: str | None) -> None:
+    """End ``turn`` as its run ended. Best-effort: a turn left open
+    would refuse every turn after it, so a failure to land the turn's
+    commit is logged and the turn is released all the same."""
+    try:
+        turn.end(status, message=message)
+    except Exception:  # noqa: BLE001 - the next turn must still open
+        log.warning("could not end turn %s", turn.run_id, exc_info=True)
 
 
 class _AgnoEvents:

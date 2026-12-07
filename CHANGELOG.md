@@ -220,16 +220,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking: delegates live in nontainer's call table.** Listing,
+  pinning, the sweep and delivery all read a delegate's row there and its
+  answer's note in the inbox; one asked before is listed and no longer
+  runs, resumes or ages out.
+
+- **Breaking: `keep` is now `pin`.** The agent's `sessions pin` and the
+  rail's toggle (`POST /delegates/{child}/pin`) set the same flag in the
+  parent's call table.
+
+- **A stopped delegate says so.** Its note reaches the parent's next
+  turn with what it was asked and how to carry it on.
+
+- **A stop or an edit reaches the agno loop's calls.** Each agno run is a
+  nontainer turn now, so stopping it, or editing back past it, stops the
+  calls and delegates it started, as on agex.
+
+- **An edit hands back the answers it cut.** A delegate's answer the
+  rewound turns had read is delivered again on the next turn, as is one a
+  run dropped before the model read it.
+
 - **Breaking: requires Python 3.11 or later**, as nontainer does since 0.14.
 
 - **A message queued while a turn runs outlives a restart.** The queue
   is the session's shared inbox in the store (nontainer 0.18), so it is
   still waiting for the next turn when the studio starts again.
 
-- **A delegate outlives a restart.** Its job is kept in the asking
-  session's ledger in the store (nontainer 0.18.1), so its answer still
-  arrives, a resume still continues it, and a keep or un-keep still
-  holds.
+- **A delegate outlives a restart.** It is a row of the asking
+  session's call table in the store, so its answer still arrives, a
+  resume still continues it, and a pin still holds.
 
 - **The agex loop requires agex 0.15**, which sends a person's mid-turn
   message to the model apart from tool results, as the agno loop does.

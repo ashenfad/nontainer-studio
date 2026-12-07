@@ -4843,7 +4843,7 @@ def test_the_delegates_machinery_stands_with_the_tool_switched_off(studio):
     assert registry.get("s1").delegates is not None
     r = client.get("/api/sessions/s1/delegates")
     assert r.status_code == 200 and r.json()["delegates"] == []
-    registry.sweep_delegates()  # nothing to sweep, and no error finding that out
+    registry.sweep()  # nothing to sweep, and no error finding that out
 
 
 def test_the_humans_own_verbs_need_no_ws_git(scripted):
@@ -6674,11 +6674,13 @@ def test_python_config_drops_the_isolation_knob_on_a_dud_rung(tmp_path, monkeypa
 
 
 def _delegate(registry, parent="boss", child="boss.scout"):
-    """A delegate that has finished: opened, recorded, handles
-    released — what the runner leaves behind when it answers."""
-    registry.open(parent)
-    registry.open_delegate(parent, child)
-    registry.release(child)
+    """A delegate that has finished: asked for, answered and released,
+    as the runner leaves one. The answer was the ask's result, so
+    nothing waits to be read."""
+    answer = registry.open(parent).delegates.ask(
+        "have a look", name=child.rpartition(".")[2], wait=True
+    )
+    assert answer.branch == child, answer
     return child
 
 
@@ -6691,7 +6693,7 @@ def test_the_route_lists_what_a_session_delegated(studio):
     rows = client.get("/api/sessions/boss/delegates").json()["delegates"]
 
     assert [r["name"] for r in rows] == [child]
-    assert rows[0]["kept"] is False
+    assert rows[0]["pinned"] is False
     assert rows[0]["touched"] > 0
     # and the rail row says there is something to list
     row = next(r for r in client.get("/api/sessions").json()["sessions"])
@@ -6728,30 +6730,31 @@ def test_opening_a_swept_delegate_through_the_route_is_a_409(studio):
     assert client.post("/api/sessions", json={"name": "fresh"}).status_code == 200
 
 
-def test_keeping_a_delegate_through_the_route_is_written_down(studio):
-    """A keep has to outlive the job table it is flagged in, so the
-    record is written whether or not a live job took the flag — and
-    un-keeping is the record alone, since nontainer offers no un-keep."""
+def test_pinning_a_delegate_through_the_route_pins_its_job(studio):
+    """The pin is the child's record in its parent's call table, which
+    the sweep reads and the agent's job list shows; `{"pinned": false}`
+    takes it back."""
     client, registry = studio
     child = _delegate(registry)
 
-    kept = client.post(f"/api/sessions/boss/delegates/{child}/keep", json={})
-    assert kept.json()["delegate"]["kept"] is True
-    assert registry._manifest()["delegates"][child]["kept"] is True
+    pinned = client.post(f"/api/sessions/boss/delegates/{child}/pin", json={})
+    assert pinned.json()["delegate"]["pinned"] is True
+    assert registry.child_record("boss", child).pinned is True
+    assert registry.get("boss").delegates.list()[0].pinned is True
 
     freed = client.post(
-        f"/api/sessions/boss/delegates/{child}/keep", json={"kept": False}
+        f"/api/sessions/boss/delegates/{child}/pin", json={"pinned": False}
     )
-    assert freed.json()["delegate"]["kept"] is False
-    assert registry._manifest()["delegates"][child]["kept"] is False
+    assert freed.json()["delegate"]["pinned"] is False
+    assert registry.child_record("boss", child).pinned is False
 
 
-def test_keeping_a_delegate_of_another_session_is_a_404(studio):
+def test_pinning_a_delegate_of_another_session_is_a_404(studio):
     client, registry = studio
     child = _delegate(registry)
     registry.open("other")
 
-    res = client.post(f"/api/sessions/other/delegates/{child}/keep", json={})
+    res = client.post(f"/api/sessions/other/delegates/{child}/pin", json={})
 
     assert res.status_code == 404
     assert child in res.json()["error"]
@@ -6804,7 +6807,7 @@ def test_the_session_route_says_whose_delegate_this_is(studio):
     assert info["title"] and info["busy"] is False
     assert info["delegate"]["parent"] == "boss"
     assert info["delegate"]["status"] == "answered"
-    assert info["delegate"]["kept"] is False
+    assert info["delegate"]["pinned"] is False
     assert info["delegate"]["touched"] > 0
     # an ordinary session is nobody's
     assert client.get("/api/sessions/boss").json()["delegate"] is None
@@ -6916,9 +6919,10 @@ def test_a_delegate_has_delegates_of_its_own(studio):
 
 
 def test_opening_a_delegate_after_a_restart_leaves_it_one(tmp_path):
-    """The job table dies with the process; the record is what says a
-    session is somebody's delegate. The shell's create-or-resume POST
-    opens the name like any other — and must not promote it."""
+    """The record is what says a session is somebody's delegate, and the
+    parent's stored call table what became of it. The shell's
+    create-or-resume POST opens the name like any other — and must not
+    promote it."""
     registry = sessions_mod.Registry(model_factory=lambda *a: None, store=tmp_path)
     _fake(registry)
     try:
@@ -6932,26 +6936,16 @@ def test_opening_a_delegate_after_a_restart_leaves_it_one(tmp_path):
     try:
         with TestClient(server.build_app(reborn)) as client:
             assert client.post("/api/sessions", json={"name": child}).status_code == 200
-            assert client.get(f"/api/sessions/{child}").json()["delegate"] == {
-                "name": child,
-                "parent": "boss",
-                "status": "answered",
-                "known": False,
-                "kept": False,
-                "touched": pytest.approx(
-                    reborn._manifest()["delegates"][child]["touched"]
-                ),
-                "expires": pytest.approx(
-                    reborn._manifest()["delegates"][child]["touched"]
-                    + reborn.delegate_ttl
-                ),
-                # no job table after a restart: nothing to say about a run
-                "task": None,
-                "started": None,
-                "finished": None,
-                "delivered": True,
-                "step": None,
-            }
+            info = client.get(f"/api/sessions/{child}").json()["delegate"]
+            assert (info["name"], info["parent"]) == (child, "boss")
+            assert info["status"] == "answered" and info["known"] is True
+            assert info["pinned"] is False and info["delivered"] is True
+            # the parent's call table is stored, so its run is still known
+            assert info["task"] == "have a look"
+            assert info["started"] and info["finished"]
+            assert info["expires"] == pytest.approx(
+                info["touched"] + reborn.delegate_ttl
+            )
             assert [
                 r["name"] for r in client.get("/api/sessions").json()["sessions"]
             ] == ["boss"]

@@ -8,7 +8,7 @@
         peekRuntime,
         renameSession,
         loadDelegates,
-        setDelegateKept,
+        setDelegatePinned,
     } from './runtime.svelte.js'
 
     const DEFAULT_TITLE = 'New session' // mirrors the server's fallback
@@ -93,7 +93,7 @@
     // -- delegates: the listing behind the ⑂ badge ----------------------
     // Delegates are not rail rows (they are forked by a tool call, not
     // by a human), but they are branches that age out, so the human
-    // needs somewhere to see them and to say `keep`. One session's list
+    // needs somewhere to see them and to pin one. One session's list
     // at a time, fetched on open: nothing here polls.
     let listing = $state(null) // session whose delegates are showing
     let delegates = $state([])
@@ -116,10 +116,10 @@
         }
     }
 
-    async function toggleKeep(s, d) {
+    async function togglePin(s, d) {
         delegateError = ''
         try {
-            const next = await setDelegateKept(s.name, d.name, !d.kept)
+            const next = await setDelegatePinned(s.name, d.name, !d.pinned)
             delegates = delegates.map((r) => (r.name === next.name ? next : r))
         } catch (err) {
             delegateError = err.message
@@ -273,7 +273,7 @@
             {#if listing === s.name}
                 <!-- Branches, listed where the human can act on them: a
                      delegate nobody deals with is swept on the studio's
-                     retention TTL, and `keep` is what exempts one. -->
+                     retention TTL, and a pin is what exempts one. -->
                 <div class="delegates">
                     {#if delegateError}
                         <div class="delegate-note error">{delegateError}</div>
@@ -300,19 +300,19 @@
                                     class="delegate-meta"
                                     title={d.known
                                         ? ''
-                                        : 'no job table survived the last restart — this is what the record knows'}
+                                        : 'asked before the studio kept delegates in the call table — this is what the record knows'}
                                     >{said(d)}{d.known ? '' : '?'} · {ago(
                                         d.touched,
                                     )}</span
                                 >
                                 <button
-                                    class="keep"
-                                    class:on={d.kept}
-                                    disabled={d.status === 'expired'}
-                                    title={d.kept
-                                        ? 'kept — the sweep leaves this branch alone; click to let it age out'
-                                        : 'keep this branch from the retention sweep'}
-                                    onclick={() => toggleKeep(s, d)}>keep</button
+                                    class="pin"
+                                    class:on={d.pinned}
+                                    disabled={d.status === 'expired' || !d.known}
+                                    title={d.pinned
+                                        ? 'pinned — the sweep leaves this branch alone; click to let it age out'
+                                        : 'pin this branch against the retention sweep'}
+                                    onclick={() => togglePin(s, d)}>pin</button
                                 >
                             </div>
                         {/each}
@@ -613,7 +613,7 @@
     .delegate-note.error {
         color: var(--error);
     }
-    .keep {
+    .pin {
         background: none;
         border: none;
         color: var(--text-muted);
@@ -624,14 +624,14 @@
         cursor: pointer;
         flex-shrink: 0;
     }
-    .keep:hover:not(:disabled) {
+    .pin:hover:not(:disabled) {
         color: var(--accent);
     }
-    .keep.on {
+    .pin.on {
         color: var(--accent);
         background: color-mix(in srgb, var(--accent) 16%, transparent);
     }
-    .keep:disabled {
+    .pin:disabled {
         cursor: default;
         opacity: 0.5;
     }

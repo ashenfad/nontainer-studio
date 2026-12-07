@@ -4,10 +4,10 @@
     // session's prompts, judges its branch and integrates it — so there
     // is nothing here to type into, only what it is (status, whose it
     // is, and the way back to that parent), when the retention sweep
-    // may take its branch and the `keep` that exempts it, and a way
+    // may take its branch and the pin that exempts it, and a way
     // further down when it delegated in turn.
     import { expiresIn, leaf } from './delegates.js'
-    import { loadDelegates, setDelegateKept } from './runtime.svelte.js'
+    import { loadDelegates, setDelegatePinned } from './runtime.svelte.js'
 
     let { name, delegate, parentLabel, onSwitch, onRefresh } = $props()
 
@@ -15,7 +15,7 @@
 
     // No local copy of the row: `delegate` is re-read as the session's
     // status moves, and a copy kept here would freeze a running
-    // delegate on the status it wore when the keep was clicked. The
+    // delegate on the status it wore when the pin was clicked. The
     // toggle writes, then asks for the row again.
     let error = $state('')
     let saving = $state(false)
@@ -34,11 +34,11 @@
             })
     })
 
-    async function toggleKeep() {
+    async function togglePin() {
         error = ''
         saving = true
         try {
-            await setDelegateKept(delegate.parent, name, !delegate.kept)
+            await setDelegatePinned(delegate.parent, name, !delegate.pinned)
             await onRefresh()
         } catch (e) {
             error = e.message
@@ -66,7 +66,7 @@
                 ? 'the retention sweep took this branch; its answer is gone'
                 : delegate.known
                   ? ''
-                  : 'no job table survived the last restart — this is what the record knows'}
+                  : 'asked before the studio kept delegates in the call table — this is what the record knows'}
             >{delegate.status}</span
         >
         <button class="back" onclick={() => onSwitch(delegate.parent)}
@@ -77,20 +77,20 @@
         <span class="readonly" title="the parent agent drives this session; you can read it, not type into it"
             >read-only</span
         >
-        {#if delegate.kept}
+        {#if delegate.pinned}
             <button
-                class="keep on"
+                class="pin on"
                 disabled={saving}
-                title="kept: the retention sweep leaves this delegate alone. Click to let it expire again, a while after anyone last dealt with it."
-                onclick={toggleKeep}>kept</button
+                title="pinned: the retention sweep leaves this delegate alone. Click to let it expire again, once it has been idle a while."
+                onclick={togglePin}>pinned</button
             >
         {:else if left}
             <span class="expiry">expires in {left} ·</span>
             <button
-                class="keep"
+                class="pin"
                 disabled={saving}
-                title="a delegate's branch and transcript are swept a while after anyone last dealt with it; keep exempts this one"
-                onclick={toggleKeep}>keep</button
+                title="a delegate's branch and transcript are swept once it has been idle a while (not asked, resumed or pinned since its last run ended); pin exempts this one"
+                onclick={togglePin}>pin</button
             >
         {/if}
     </div>
@@ -167,7 +167,7 @@
         font-size: 0.7rem;
         white-space: nowrap;
     }
-    .keep {
+    .pin {
         background: none;
         border: none;
         color: var(--text-muted);
@@ -178,14 +178,14 @@
         cursor: pointer;
         flex-shrink: 0;
     }
-    .keep:hover:not(:disabled) {
+    .pin:hover:not(:disabled) {
         color: var(--accent);
     }
-    .keep.on {
+    .pin.on {
         color: var(--accent);
         background: color-mix(in srgb, var(--accent) 16%, transparent);
     }
-    .keep:disabled {
+    .pin:disabled {
         cursor: default;
         opacity: 0.5;
     }

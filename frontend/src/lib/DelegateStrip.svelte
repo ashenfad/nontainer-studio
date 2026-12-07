@@ -24,10 +24,11 @@
     let rows = $state([])
     let now = $state(Date.now() / 1000)
 
-    // Statuses that carry an answer to deliver; a cancelled or swept job
-    // has none, so it never holds a card open waiting for one. A run cut
-    // off by its process ending (`orphaned`) has one, saying so.
-    const DELIVERABLE = new Set(['answered', 'failed', 'capped', 'orphaned'])
+    // Statuses that carry an answer to deliver; a swept job has none, so
+    // it never holds a card open waiting for one. A run something stopped
+    // (`killed`) or cut off by its process ending (`lost`) has one,
+    // saying so.
+    const DELIVERABLE = new Set(['answered', 'failed', 'capped', 'killed', 'lost'])
     const out = $derived(
         rows.filter(
             (r) => r.status === 'running' || (r.known && !r.delivered && DELIVERABLE.has(r.status)),
@@ -42,7 +43,8 @@
         ['answered', 'answered'],
         ['failed', 'failed'],
         ['capped', 'out of turns'],
-        ['orphaned', 'cut off'],
+        ['killed', 'stopped'],
+        ['lost', 'cut off'],
     ]
     const counts = $derived(
         COUNTED.map(([status, word]) => [out.filter((r) => r.status === status).length, word])
@@ -205,7 +207,8 @@
         background: var(--error);
     }
     .card.capped .dot,
-    .card.orphaned .dot {
+    .card.killed .dot,
+    .card.lost .dot {
         background: var(--warning);
     }
     .who {

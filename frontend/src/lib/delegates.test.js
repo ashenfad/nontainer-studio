@@ -41,6 +41,7 @@ test('how long a delegate worked, when the row knows', () => {
 test('what became of a delegate, in words', () => {
     assert.equal(said('answered'), 'answered')
     assert.equal(said('capped'), 'ran out of turns')
-    assert.equal(said('orphaned'), 'cut off')
+    assert.equal(said('lost'), 'cut off')
+    assert.equal(said('killed'), 'stopped')
     assert.equal(said(undefined), 'answered')
 })

@@ -39,13 +39,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from nontainer import Answer, conversation
-from nontainer.sessions import Sessions, auntil_settled, render_answer
+from nontainer.sessions import auntil_settled, render_answer
 
 if TYPE_CHECKING:
     from .session import Session
@@ -218,83 +216,6 @@ def brief(
     )
 
 
-ORPHAN_VERSIONING = (
-    "Its branch is still here, exactly as it left it: `ws-git diff {name}` "
-    "reads it, `ws-git merge {name}` takes all of it, `ws-git checkout "
-    "{name} -- <paths>` takes some.\n"
-)
-
-
-def orphan_message(name: str, *, versioning: bool) -> str:
-    """A delegate whose answer a restart took, as the session that
-    asked reads it.
-
-    Only a delegate asked before the studio stored its ledgers has no
-    job: its job table lived in the process, so the restart since kept
-    the record and the branch and took every answer nobody had
-    collected. The session that asked would otherwise never hear of it
-    again — its helper lists no job, so `sessions list` says there are
-    no delegated jobs over a branch sitting in the store.
-
-    Named as mechanism for the reason every other delegation message
-    is: it arrives in the slot a person's message occupies. The way
-    forward is a fresh ask, because `resume` continues a job and the
-    job is what went.
-    """
-    return (
-        f"[delegate `{name}` — the studio's delegation mechanism speaking, "
-        "not the person at the keyboard. You asked this delegate before the "
-        "studio restarted, and no answer of its was ever recorded here, so "
-        "the task it was given is outstanding.]\n"
-        + (ORPHAN_VERSIONING.format(name=name) if versioning else "")
-        + "To put the task to a delegate again, ask afresh with `sessions "
-        "ask`: `resume` continues a job, and the job is what the restart "
-        "took."
-    )
-
-
-def cut_message(name: str, *, versioning: bool) -> str:
-    """A delegate the studio's shutdown stopped mid-run, as the session
-    that asked reads it after the restart.
-
-    A shutdown cancels every run in flight, and a cancelled job
-    delivers nothing, so without this the session would never hear that
-    the task is outstanding. The job is kept in the session's stored
-    ledger, so a resume continues the delegate where it stopped.
-    """
-    return (
-        f"[delegate `{name}` — the studio's delegation mechanism speaking, "
-        "not the person at the keyboard. The studio shut down while this "
-        "delegate was still working, which stopped it before it answered, "
-        "so the task it was given is outstanding.]\n"
-        + (ORPHAN_VERSIONING.format(name=name) if versioning else "")
-        + "To have it carry on, give it the task again with `sessions ask` "
-        f'and `resume="{name}"`: it keeps its conversation and its branch.'
-    )
-
-
-def parted_message(name: str, *, versioning: bool) -> str:
-    """The `sessions` tool's answer to a resume of ``name``, a delegate
-    whose job is gone.
-
-    A resume continues a job. Jobs are kept in the asking session's
-    stored ledger, but a delegate asked before the studio stored its
-    ledgers had its job only in the process, and lost it when the
-    session that asked closed. nontainer then finds no job of that name
-    and says only that, while the delegate is still recorded and its
-    branch still there, and a model told only "no job named" concludes
-    it never existed.
-    """
-    return (
-        f"sessions resume: `{name}` can't be resumed, because its job is "
-        "gone. A resume continues a job, and this delegate was asked before "
-        "the studio kept delegates' jobs in the store, so its job ended when "
-        "the session that asked for it closed.\n"
-        + (ORPHAN_VERSIONING.format(name=name) if versioning else "")
-        + "To put more work to a delegate, ask afresh with `sessions ask`."
-    )
-
-
 WAKE_MESSAGE = (
     "[the studio's delegation mechanism speaking, not the person at the "
     "keyboard: they have said nothing new. This turn started because the "
@@ -325,10 +246,8 @@ def answer_run(answer: Answer) -> dict:
     """The run an answer came from, for its `delegate` event: when it
     started and finished, from the provenance nontainer stamps on it.
 
-    ``started`` is what names the answer. A delegate given a second
-    task answers again under the same name, so the delivery record
-    (``Session.answered_delegates``) tells two answers apart by the run
-    that wrote each, and a card shows how long that run took rather
+    A delegate given a second task answers again under the same name,
+    so a card shows how long the run behind this answer took rather
     than how long the delegate's latest one did."""
     run = {}
     for key in ("started", "finished"):
@@ -353,10 +272,10 @@ def answer_event(name: str, answer: Answer) -> dict:
 
 class ReadsAnswers:
     """A session's ``Sessions`` helper, noting each answer it hands
-    back. ``ask`` with ``wait`` and ``result`` return one, and the
-    `sessions` tool returns it to the model as the call's result, which
-    delivers it as surely as a turn that collects it once the run has
-    the result."""
+    back. ``ask`` with ``wait`` and ``result`` return one, collected
+    (its pending note taken back), and the `sessions` tool returns it
+    to the model as the call's result: the transcript shows it as a
+    `delegate` event once the run reports that call ended."""
 
     def __init__(self, helper: Any) -> None:
         self._helper = helper
@@ -371,8 +290,8 @@ class ReadsAnswers:
             self.answers.append(out)
         return out
 
-    def result(self, name: str) -> Answer:
-        answer = self._helper.result(name)
+    def collect(self, name: str) -> Answer:
+        answer = self._helper.collect(name)
         self.answers.append(answer)
         return answer
 
@@ -505,9 +424,6 @@ class StudioRunner:
         turns = self._budget(budget)
         parent = self._parent
         source = self._fork_source(session)
-        # Asked again (a resume), so part of the conversation again,
-        # whatever an earlier edit unsaid.
-        await _on_thread(lambda: registry.reinstate_delegate(parent, session))
         child = await _on_thread(
             lambda: registry.open_delegate(parent, session, source=source),
             # a child opened as the run was cancelled is let go here,
@@ -624,11 +540,11 @@ class StudioRunner:
         session of a ``session@commit``, or the word the ask gave (a
         session or a store tag). ``None`` for a fork of the parent.
 
-        nontainer records the job, origin and all, before it hands the
-        run over, so the parent's job table already holds it here.
+        nontainer records the child, origin and all, before it hands the
+        run over, so the parent's call table already holds it here.
         """
-        job = self._registry._live_jobs().get(name)
-        origin = getattr(job, "origin", None)
+        child = self._registry.child_record(self._parent, name)
+        origin = child.origin if child is not None else None
         if not origin:
             return None
         return origin[0].partition("@")[0] or origin[0]
@@ -674,13 +590,9 @@ class StudioRunner:
         for the messages that frame an answer, and two modules importing
         each other at load would close a cycle.
 
-        The registry goes with it, as it does from the routes. A
-        delegate may delegate, and what its own job table knows about
-        those — when each was last dealt with, which ones it kept —
-        lives only in that table until a turn writes it down. This
-        runner releases the child the moment it answers, and the table
-        goes with it, so a turn run without the registry loses a keep
-        the delegate asked for and the branch is swept from under it.
+        The registry goes with it, as it does from the routes: a turn
+        run with one is a turn that can wake, title and listen like any
+        other.
 
         The only TURN lock this touches is the child's: the parent's
         turn is still running, and reaching for its lock would deadlock
@@ -858,25 +770,21 @@ def _reply(child: "Session", since: int) -> tuple[str, str | None]:
     return "", error
 
 
-class _NoRuns:
-    """The runner of a helper built only to read and change a ledger
-    (``DelegationMixin._helper_of``): it is never asked to run anything."""
-
-    def run(self, session: str, task: str, *, budget: Any = None) -> str:
-        raise RuntimeError(
-            f"a helper built to sweep or keep runs nothing (asked to run {session!r})"
-        )
-
-
 class DelegationMixin:
     """Delegates as the registry keeps them, as part of ``Registry``:
-    who forked whom, how deep, retention and the sweep, the live job
-    tables, the runs a shutdown stops, and whether an answer may wake a
-    session.
+    who forked whom and how deep, what each parent's call table says of
+    its delegates, retention and the sweep, the runs a shutdown stops,
+    and whether what came back may wake a session.
+
+    nontainer's call table is the record of each delegate: one row per
+    run, and a record of the child (its pin, its fork point, whether an
+    edit unsaid it). The studio's manifest keeps only ``{child:
+    parent}``, the index the rail, the depth cap and the delete cascade
+    read without opening a table.
 
     A mixin over the registry's state (``_lock``, ``_store``,
-    ``_sessions``, ``_stopping``) and its
-    manifest methods, which ``Registry`` brings.
+    ``_sessions``, ``_stopping``) and its manifest methods, which
+    ``Registry`` brings.
     """
 
     @property
@@ -886,80 +794,32 @@ class DelegationMixin:
         made in; 0 means no sweep."""
         return self.delegate_ttl_hours * 3600
 
-    def set_wake_hook(self, hook: "Callable[[str], None] | None") -> None:
-        """Install what is called with a session's name when one of its
-        delegates answers, or None to remove it. The server installs one
-        that wakes the session if it is idle (see ``turns``). Called on
-        the delegate's worker thread, so a hook hands the name over to
-        wherever it does its work rather than doing it there."""
-        self._wake_hook = hook
-
-    def parted_from_job(self, owner: str, delegates: Any, target: str) -> str | None:
-        """What a resume of ``target`` gets when its job is gone
-        (:func:`parted_message`): one of ``owner``'s delegates the studio
-        recorded, which its helper holds no job for. ``None`` for any
-        other name, which nontainer answers itself."""
-        target = target.strip()
-        if not target or delegates is None:
-            return None
-        full = target if target.startswith(f"{owner}.") else f"{owner}.{target}"
-        if any(job.name == full for job in delegates.list()):
-            return None
-        entry = self._manifest()["delegates"].get(full)
-        if entry is None or entry.get("parent") != owner:
-            return None
-        session = self.get(owner)
-        return parted_message(full, versioning=bool(session and session.wsgit))
-
     def answers_returned(self, owner: str, result: str, answers: list[Answer]) -> None:
         """``answers``, which ``owner``'s `sessions` tool is returning
-        to the model as ``result``. Held on the session until the run
-        reports the call ended, and then recorded as delivered (see
-        ``turns._follow_run``): the record is the transcript's
-        `delegate` event, as for every other delivery, and without one
-        an answer still counts as unread, so a woken turn would hand
-        the model an answer it already has."""
+        to the model as ``result``: held on the session until the run
+        reports the call ended, and then shown in the transcript as
+        `delegate` events (see ``turns._follow_run``)."""
         session = self.get(owner)
-        if session is None or session.delegates is None:
+        if session is None:
             return
-        jobs = {job.name: job for job in session.delegates.list()}
-        session.hold_returned(
-            result,
-            [
-                (jobs[answer.branch], answer)
-                for answer in answers
-                if answer.branch in jobs
-            ],
-        )
-
-    def _answer_landed(self, parent: str) -> None:
-        """nontainer's ``on_answer`` for ``parent``'s delegates. Never
-        raises: the answer is recorded either way."""
-        hook = self._wake_hook
-        if hook is None:
-            return
-        try:
-            hook(parent)
-        except Exception:  # noqa: BLE001 - e.g. a loop that has closed
-            log.warning("waking %s for an answer failed", parent, exc_info=True)
+        session.hold_returned(result, [a for a in answers if a.branch])
 
     def may_wake(self, session: Session) -> bool:
         """Whether what came back while ``session`` was idle should start
-        a turn on it: delegates' answers, or reports on calls it left
+        a turn on it: a delegate's answer, or a report on a call it left
         running (``Session.reports``).
 
-        Yes when one of those is waiting to be delivered, the session's
-        last turn was not stopped or errored, the wake budget the human
-        last refilled is not spent, and the session is one a human
-        started. A delegate is excluded: its runner already drives its
-        turns to a reply, and a turn woken under it would run outside
-        that budget. Cheap checks first: this is asked of every live
-        session about once a second.
+        Yes when one of those waits in its inbox, the session's last
+        turn was not stopped or errored, the wake budget the human last
+        refilled is not spent, and the session is one a human started. A
+        delegate is excluded: its runner already drives its turns to a
+        reply, and a turn woken under it would run outside that budget.
+        Cheap checks first: this is asked of every live session about
+        once a second.
         """
         if not session.wake_ok or session.wakes_left <= 0:
             return False
-        answered = session.delegates is not None and session.answered_delegates()
-        if not answered and not session.reports():
+        if not session.reports():
             return False
         return not self.is_delegate(session.name)
 
@@ -1057,39 +917,17 @@ class DelegationMixin:
         on an app writes to the store its parent is looking at, the way
         a real subagent does.
 
-        This is also the one moment the studio knows both halves of
-        ``child -> parent``, so it is where that is written down, with
-        the clock retention runs on: a delegate has been dealt with as
-        of the moment it was asked for, and the record is what still
-        says so after the restart that takes the job table away. Only
-        what is written down is a delegate: the naming convention says
-        who asked, the record says who OWNS, and a branch the helper
-        forked whose run never reached here has neither a record nor a
-        session row — it is a branch in the store that nothing lists,
-        that no parent's deletion takes with it, and that becomes an
-        ordinary session if a later ``open`` is ever asked for its name.
+        This is also where the studio writes ``child -> parent`` down,
+        the index of who owns whom. Only what is written down is a
+        delegate: the naming convention says who asked, the record says
+        who OWNS, and a branch the helper forked whose run never reached
+        here has neither a record nor a session row. ``source`` is
+        unused here: where the child was forked from is the parent's
+        call table's to say (:attr:`Child.origin`).
         """
         with self._lock:
             manifest = self._manifest()
-            now = time.time()
-            manifest["delegates"][name] = {
-                "parent": parent,
-                "touched": now,
-                "kept": None,  # nobody has said; the job table answers
-                # when it was asked for, which an edit compares with the
-                # message it rewinds to (see `undo_delegates_since`)
-                "asked": now,
-            }
-            if source:
-                # forked from another session's state: what `others`
-                # says a session asked, so a session whose title echoes
-                # the one it asked is not taken for the one that did it
-                manifest["delegates"][name]["from"] = source
-            # A run that waited in the queue while an edit unsaid its
-            # ask: its record is born undone, as the edit recorded it.
-            owner = self._sessions.get(parent)
-            if owner is not None and name in owner.undone_delegates:
-                manifest["delegates"][name]["undone"] = True
+            manifest["delegates"][name] = {"parent": parent}
             self._save_manifest(manifest)
             # The row before the open that reads it: `open` builds the
             # child's python config over the file its row names.
@@ -1106,125 +944,93 @@ class DelegationMixin:
                 self._unrecord(name)
             raise
 
-    def _freshest(self, entry: dict, job: Any) -> tuple[float, bool]:
-        """``(touched, kept)`` for a record and the live job that may
-        know more than it.
+    # -- what a parent's call table says of its delegates -------------------
 
-        ``touched`` is the later of the two: both sides move it when
-        they deal with the delegate, and a delegate is as recent as the
-        most recent thing anybody did with it.
-
-        ``kept`` is the job's whenever there is a job. Its parent's
-        ledger is kept in the store, so the flag outlives a restart, and
-        every keep writes it: the agent's `sessions keep`, and the
-        human's keep and un-keep through the parent's helper (see
-        :meth:`keep_delegate`), so whichever came last is what it says.
-        The record's flag answers for a delegate no ledger holds: one
-        asked before the studio stored its ledgers.
-        """
-        touched, kept = entry["touched"], entry["kept"]
-        if job is not None:
-            touched = max(touched, float(getattr(job, "touched", 0.0) or 0.0))
-            kept = getattr(job, "kept", False)
-        return touched, bool(kept)
-
-    def _live_jobs(self) -> dict[str, Any]:
-        """Every job a live session's helper still holds, by child name.
-
-        A closed or broken helper contributes nothing rather than
-        failing the caller: what it knew is in the manifest, which is
-        exactly the case these readers are written for.
-        """
-        jobs: dict[str, Any] = {}
-        for session in list(self._sessions.values()):
-            if session.delegates is None:
-                continue
-            try:
-                for job in session.delegates.list():
-                    jobs[job.name] = job
-            except Exception:  # noqa: BLE001 - the record answers instead
-                continue
-        return jobs
-
-    def snapshot_delegates(self, name: str) -> None:
-        """Copy what a live session's job table says about its
-        delegates into the manifest.
-
-        ``Job.touched`` and ``Job.kept`` are what retention is measured
-        on. The parent's ledger keeps them, and the record mirrors them
-        so that what the rail and the sweep read about a closed
-        session's delegates agrees with the ledger without opening it.
-        Cheap — one ``list()`` and a manifest write only when something
-        actually moved — so it runs at the end of every turn and after a
-        delivery, which is when the studio has just dealt with these
-        jobs.
-        """
+    def _table_of(self, name: str) -> Any:
+        """``name``'s call table: the live session's own, which knows
+        the runs in flight in this process, or the store's for a session
+        that is not open. ``None`` for a branch that is gone, whose
+        table went with it."""
         session = self._sessions.get(name)
-        if session is None or session.delegates is None:
-            return
+        if session is not None and session.call_table is not None:
+            return session.call_table
+        if not self._store.exists(name):
+            return None
+        return self._store.calls(name)
+
+    def _delegates_in(self, parent: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        """``parent``'s children as its call table records them, by
+        name, and each one's latest run's row. Both empty for a table
+        that can't be read: the manifest still says who forked whom."""
         try:
-            jobs = session.delegates.list()
-        except Exception:  # noqa: BLE001 - a closed helper has nothing to say
-            return
-        with self._lock:
-            manifest = self._manifest()
-            record = manifest["delegates"]
-            changed = False
-            for job in jobs:
-                entry = record.get(job.name)
-                # Only what this session is recorded as owning: a branch
-                # the helper forked whose open never reached the record
-                # is not a delegate (see `open_delegate`).
-                if entry is None or entry["parent"] != name:
-                    continue
-                touched, kept = self._freshest(entry, job)
-                if (touched, kept) == (entry["touched"], entry["kept"]):
-                    continue
-                record[job.name] = {**entry, "touched": touched, "kept": kept}
-                changed = True
-            if changed:
-                self._save_manifest(manifest)
+            table = self._table_of(parent)
+            if table is None:
+                return {}, {}
+            children = table.children()
+            latest: dict[str, Any] = {}
+            for call in table.calls():  # oldest first
+                if call.child is not None:
+                    latest[call.child] = call
+        except Exception as e:  # noqa: BLE001 - the manifest answers instead
+            log.info("delegates: %s's call table could not be read (%s)", parent, e)
+            return {}, {}
+        return children, latest
 
-    def sweep_delegates(self, now: float | None = None) -> list[str]:
-        """Delete the branches of delegates nobody has dealt with
-        inside the TTL, and return what went, sorted.
+    def child_record(self, parent: str, name: str) -> Any:
+        """``parent``'s call table's record of child ``name``, or
+        ``None``."""
+        return self._delegates_in(parent)[0].get(name)
 
-        The rule is decided HERE, once for every recorded delegate, and
-        each parent's helper carries it out over that parent's stored
-        ledger: an open session's own helper, and for a closed one a
-        helper built for the sweep (:meth:`_helper_of`), so the job reads
-        `expired` in its ledger rather than holding an answer about a
-        branch that is gone. A helper's sweep adds nontainer's own rule
-        (a run in flight, a keep, an answer a turn is reading right
-        now), and leaves alone everything the studio spares, passed to
-        it as ``spare``.
+    def _pinned(self, name: str, manifest: dict, tables: dict) -> bool:
+        """Whether ``name``'s parent pinned it, reading each parent's
+        table once per ``tables`` (a cache the caller holds)."""
+        entry = manifest["delegates"].get(name)
+        if entry is None:
+            return False
+        parent = entry["parent"]
+        if parent not in tables:
+            tables[parent] = self._delegates_in(parent)[0]
+        child = tables[parent].get(name)
+        return bool(child is not None and child.pinned)
 
-        What the studio spares: a kept delegate; one dealt with inside
-        the TTL; one this registry still holds open, since deleting the
-        branch under a live workspace would leave it reading a head
-        nothing reaches and failing its next commit; and one whose
-        subtree holds either — a delegate's own delegates are taken
-        with it, so one of them being kept or open leaves the whole
-        subtree standing rather than deleting around it.
+    def _held(self, name: str, manifest: dict, tables: dict) -> list[str]:
+        """Branches under ``name`` that must stand: pinned, or held open
+        by this registry. Caller holds ``_lock``.
 
-        A delegate no ledger holds, one asked before the studio stored
-        its ledgers, is deleted through the store directly, by the same
-        rule.
+        The subtree goes with its root, so this is what decides whether
+        the root goes at all. An OPEN branch is in here for the same
+        reason a pinned one is, plus a harder one: a handle pins its
+        branch, and asking the store to delete it raises in the middle
+        of a sweep that had other branches to take.
+        """
+        return sorted(
+            child
+            for child in self.delegates_of(name, manifest)
+            if child in self._sessions or self._pinned(child, manifest, tables)
+        )
 
-        A swept name leaves the record and the session rows with its
-        branch, which is what lets :meth:`sweep_dbs` collect a db
-        nothing names any more. The agent's chat record needs no
-        deletion of its own: the conversation lives in the branch.
+    def sweep(self) -> list[str]:
+        """Delete what sessions' finished work left behind once it has
+        gone unused for the TTL, and return what went, sorted.
+
+        Each session's call table sweeps its own
+        (:meth:`CallTable.sweep <nontainer.calltable.CallTable.sweep>`):
+        the scratch session of a call that ended held or lost, and the
+        branch of a delegate that is not pinned, has no run in flight
+        and has been idle for the TTL. The studio adds what it spares:
+        a delegate this registry holds open, since deleting the branch
+        under a live workspace would leave it reading a head nothing
+        reaches, and one whose own delegates hold a branch that must
+        stand (pinned or open). A swept delegate's own delegates go with
+        it, as its record goes from the manifest, its session rows and
+        its transcript.
 
         ``0`` hours disables it. Runs when the registry opens and on
-        the server's timer, and nowhere else — an ask or a list that
-        swept would make one delegate's retention depend on how often
-        another is asked for.
+        the server's timer, and nowhere else.
         """
         ttl = self.delegate_ttl
         if ttl <= 0:
             return []
-        now = time.time() if now is None else now
         # One critical section for the whole sweep: what is held is read
         # off the record and the open sessions, and a sweep that let
         # either move between deciding and deleting would spare the
@@ -1233,298 +1039,139 @@ class DelegationMixin:
         with self._lock:
             manifest = self._manifest()
             record = manifest["delegates"]
-            live = self._live_jobs()
-
-            def spared(child: str) -> bool:
-                touched, kept = self._freshest(record[child], live.get(child))
-                return (
-                    kept
-                    or touched > now - ttl
-                    or child in self._sessions
-                    or bool(self._held(child, manifest, live))
-                )
-
-            spare = {child for child in record if spared(child)}
+            tables: dict[str, dict] = {}
+            spare = sorted(
+                child
+                for child in record
+                if child in self._sessions or self._held(child, manifest, tables)
+            )
             swept: set[str] = set()
-            # Delegates some ledger has a job for, and parents whose
-            # ledger could not be read: neither is the store's to delete.
-            known: set[str] = set()
-            unread: set[str] = set()
             # A parent's name is a prefix of its delegates', so sorted
             # order reaches every parent before its own delegates, and a
-            # delegate swept here has no branch left to build a helper on
-            # when its own turn as a parent comes.
-            for parent in sorted({entry["parent"] for entry in record.values()}):
-                children = {c for c, e in record.items() if e["parent"] == parent}
-                if children <= spare:
-                    continue  # nothing of this parent's can go
+            # delegate swept here has no table left when its own turn as
+            # a parent comes.
+            for name in sorted(set(manifest["sessions"]) | set(record)):
+                if name in swept:
+                    continue
                 try:
-                    with self._helper_of(parent) as helper:
-                        if helper is None:
-                            continue
-                        known.update(
-                            job.name for job in helper.list() if job.status != "expired"
-                        )
-                        swept.update(helper.sweep(ttl, spare=sorted(children & spare)))
+                    table = self._table_of(name)
+                    if table is None:
+                        continue
+                    swept.update(table.sweep(idle=ttl, spare=spare))
                 except Exception as e:  # noqa: BLE001
                     # A branch something still holds open refuses to
-                    # delete, and a closed helper raises outright.
-                    # Neither is worth losing the rest of the sweep
+                    # delete. Not worth losing the rest of the sweep
                     # over; the next pass tries again.
-                    unread.add(parent)
-                    log.info("delegates: %s's own jobs were not swept (%s)", parent, e)
-            candidates = {
-                child
-                for child, entry in record.items()
-                if child not in swept | known | spare and entry["parent"] not in unread
-            }
+                    log.info("sweep: %s's work was not swept (%s)", name, e)
+            # Grandchildren with their parent: a delegate may delegate,
+            # and the record that says whose those branches are goes
+            # with the parent's.
             doomed: set[str] = set()
-            for child in sorted(candidates | swept):
-                # Grandchildren first: a delegate may delegate, and the
-                # record that says whose those branches are goes with
-                # the parent's.
-                subtree = self.delegates_of(child, manifest)
-                held = self._held(child, manifest, live)
-                if held:
-                    log.info(
-                        "delegates: leaving the subtree under %s — %s is kept or "
-                        "still open",
-                        child,
-                        ", ".join(held),
-                    )
-                    continue
-                doomed.update(subtree)
-                if child in candidates:
-                    doomed.add(child)
-            doomed -= swept
+            for child in sorted(swept & set(record)):
+                doomed.update(self.delegates_of(child, manifest))
+            doomed = {d for d in doomed - swept if self._store.exists(d)}
             if doomed:
                 self._delete_branches(doomed)
             gone = swept | doomed
+            forgot = False
             for name in sorted(gone):
+                if name not in record and name not in manifest["sessions"]:
+                    continue  # a call's scratch session: nothing recorded
                 record.pop(name, None)
                 manifest["sessions"].pop(name, None)
                 manifest["models"].pop(name, None)
                 manifest["titles"].pop(name, None)
                 manifest["created"].pop(name, None)
-                manifest["unsaid_calls"].pop(name, None)
                 # The transcript is the one thing a delegate owns
                 # OUTSIDE its branch, so the branch deletion cannot take
                 # it (see `delete`, which unlinks it for the same
                 # reason).
                 (self._store.path / "events" / f"{name}.jsonl").unlink(missing_ok=True)
-            if gone:
+                forgot = True
+            if forgot:
                 self._save_manifest(manifest)
-                log.info("delegates: swept %s", ", ".join(sorted(gone)))
+            if gone:
+                log.info("sweep: took %s", ", ".join(sorted(gone)))
+            if forgot:
                 self.sweep_dbs()
             return sorted(gone)
 
-    def _held(self, name: str, manifest: dict, live: dict) -> list[str]:
-        """Branches under ``name`` that must stand: kept, or held open
-        by this registry. Caller holds ``_lock``.
-
-        The subtree goes with its root, so this is what decides whether
-        the root goes at all. An OPEN branch is in here for the same
-        reason a kept one is, plus a harder one: a handle pins its
-        branch, and asking the store to delete it raises in the middle
-        of a sweep that had other branches to take.
-        """
-        return sorted(
-            child
-            for child in self.delegates_of(name, manifest)
-            if child in self._sessions
-            or self._freshest(manifest["delegates"][child], live.get(child))[1]
-        )
-
-    @contextmanager
-    def _helper_of(self, parent: str) -> Iterator[Any]:
-        """``parent``'s delegation helper, over its stored ledger: the
-        live one when the session is open, otherwise one built for this
-        call and closed after it. ``None`` when there is none: a session
-        open without a helper, or a branch that is gone, whose ledger
-        went with it.
-
-        A built helper runs nothing. It is for the verbs that only read
-        and change the ledger (``list``, ``keep``, ``sweep``), so a bare
-        workspace on the parent's branch is enough: the helper needs the
-        session's name and its store, and writes nothing to the branch.
-        """
-        session = self._sessions.get(parent)
-        if session is not None:
-            yield session.delegates
-            return
-        if not self._store.exists(parent):
-            yield None
-            return
-        ws = self._store.open(parent)
-        try:
-            helper = Sessions(ws, _NoRuns(), ledger=self._store.ledger(parent))
-            try:
-                yield helper
-            finally:
-                helper.close()
-        finally:
-            ws.close()
-
-    def undo_delegates_since(self, session: "Session", since: float) -> list[str]:
-        """Unsay the delegates ``session`` asked for at or after
-        ``since``; returns their names, sorted.
-
-        The other half of an edit. Rewinding to a message puts the
-        files and the conversation back to before it, and a delegate
-        asked for after it belongs to the conversation that was unsaid:
-        delivering its answer would hand the new turn a reply to a task
-        nobody in it gave, and a running one would wake the session to
-        do it. So each is recorded as undone, which every reader of
-        delegates honours (it is delivered nowhere and listed nowhere),
-        and a running one is cancelled, so its answer is discarded when
-        it lands. Nothing is deleted: its branch stays, and ages out
-        like any other.
-
-        When a delegate was asked for is its record's ``asked``, or for
-        a record written before that was kept, its live job's start.
-        One with neither is left alone: what cannot be placed after the
-        message is not unsaid. A job asked for whose run has not started
-        yet has no record at all (the run writes it), so live jobs are
-        read too; the record its run writes later says undone as well
-        (see :meth:`open_delegate`).
-        """
-        live: dict[str, Any] = {}
-        if session.delegates is not None:
-            try:
-                live = {job.name: job for job in session.delegates.list()}
-            except Exception:  # noqa: BLE001 - the record answers instead
-                live = {}
-        undone: list[str] = []
-        with self._lock:
-            manifest = self._manifest()
-            record = manifest["delegates"]
-            for child, entry in record.items():
-                if entry["parent"] != session.name or entry.get("undone"):
-                    continue
-                job = live.get(child)
-                asked = entry.get("asked")
-                if asked is None and job is not None:
-                    asked = job.started
-                if asked is None or asked < since:
-                    continue
-                entry["undone"] = True
-                undone.append(child)
-            if undone:
-                self._save_manifest(manifest)
-            # asked for, and queued behind other runs: no record yet
-            undone += [
-                name
-                for name, job in live.items()
-                if name not in record
-                and name not in session.undone_delegates
-                and job.started is not None
-                and job.started >= since
-            ]
-        for child in undone:
-            session.undone_delegates.add(child)
-            if session.delegates is not None:
-                try:
-                    session.delegates.cancel(child)  # a no-op once it answered
-                except Exception:  # noqa: BLE001 - undone either way
-                    pass
-        if undone:
-            log.info("delegates: an edit of %s unsaid %s", session.name, undone)
-        return sorted(undone)
-
-    def reinstate_delegate(self, parent: str, child: str) -> None:
-        """Make ``child`` part of ``parent``'s conversation again: it
-        has been asked for again, which a resume is, so what an earlier
-        edit unsaid no longer holds."""
-        with self._lock:
-            manifest = self._manifest()
-            entry = manifest["delegates"].get(child)
-            if entry is None or not entry.get("undone"):
-                return
-            entry["undone"] = False
-            self._save_manifest(manifest)
-        session = self._sessions.get(parent)
-        if session is not None:
-            session.undone_delegates.discard(child)
-
-    def delegate_rows(self, name: str, *, undone: bool = False) -> list[dict]:
+    def delegate_rows(self, name: str, *, unsaid: bool = False) -> list[dict]:
         """What ``name`` delegated, most recently dealt with first —
         the per-session listing the rail shows under the ⑂ badge.
 
-        ``status`` is the live job's where a table holds one. Where
-        none does the row says ``known: false`` and reads as
-        ``answered``: the job table did not survive a restart, and what
-        is left is what the record knows — a delegate that was asked
-        for, whose branch is still here, and which is therefore not
-        running and not swept. ``touched`` and ``kept`` come from
-        whichever side was told last, so the rail agrees with the sweep
-        about what it is looking at.
+        Each row is the child as ``name``'s call table records it and
+        its latest run's row. A delegate the manifest records and the
+        table does not (asked before the table kept delegates) says
+        ``known: false``: its branch is still here, and nothing runs on
+        it or sweeps it.
 
         A delegate an edit unsaid is left out, as the turns after the
         edited message are: the conversation that exists now never asked
-        for it. ``undone=True`` keeps it, for the one reader that has to
+        for it. ``unsaid=True`` keeps it, for the one reader that has to
         know what a name is even then (:meth:`delegate_of`).
         """
         manifest = self._manifest()
+        record = manifest["delegates"]
         session = self._sessions.get(name)
-        live: dict[str, Any] = {}
-        if session is not None and session.delegates is not None:
-            try:
-                live = {job.name: job for job in session.delegates.list()}
-            except Exception:  # noqa: BLE001 - the record answers instead
-                live = {}
-        # What a turn could still deliver: the session's own rule, so a
-        # cancelled or swept job, which has no answer to deliver, never
-        # reads as waiting for one.
-        undelivered: set[str] = set()
+        children, latest = self._delegates_in(name)
+        # Answers still waiting in the inbox: not yet read by any turn.
+        waiting: set[str] = set()
         if session is not None:
-            undelivered = {job.name for job in session.answered_delegates()}
+            waiting = {
+                note.answer.branch
+                for note in session.answers()
+                if note.answer.branch is not None
+            }
         ttl = self.delegate_ttl
-        entries = {
-            child: entry
-            for child, entry in manifest["delegates"].items()
-            if entry["parent"] == name and (undone or not entry.get("undone"))
+        names = {child for child, entry in record.items() if entry["parent"] == name}
+        # A run still on its way to `open_delegate` is in the table and
+        # not yet in the record. It is out all the same, and the strip,
+        # which refreshes on the ask, has to see it then.
+        names |= {
+            child
+            for child, row in latest.items()
+            if child not in record and row.running and child in children
         }
-        # A run still on its way to `open_delegate` has a job and no
-        # record yet. It is out all the same, and the strip, which
-        # refreshes on the ask, has to see it then: nothing tells it
-        # again before the answer, and an answer that waits for the
-        # human sends nothing at all.
-        recorded = manifest["delegates"]
-        unsaid = session.undone_delegates if session is not None else set()
-        for child, job in live.items():
-            if child in recorded or child in unsaid or job.status != "running":
-                continue
-            entries[child] = {"touched": job.started, "kept": None}
         rows = []
-        for child, entry in entries.items():
-            job = live.get(child)
-            touched, kept = self._freshest(entry, job)
-            running = job is not None and job.status == "running"
-            status = job.status if job is not None else "answered"
+        for child_name in names:
+            child = children.get(child_name)
+            row = latest.get(child_name)
+            if child is not None and child.unsaid and not unsaid:
+                continue
+            status = _status(child, row)
+            running = status == "running"
+            pinned = bool(child is not None and child.pinned)
+            touched = _touched(child, row)
             rows.append(
                 {
-                    "name": child,
+                    "name": child_name,
                     "status": status,
-                    "known": job is not None,
-                    "kept": kept,
+                    "known": child is not None,
+                    "pinned": pinned,
                     "touched": touched,
                     # When the sweep may take it, if nobody deals with it
                     # first: None while it runs, once it is gone, when it
-                    # is kept, or with the sweep off.
+                    # is pinned, for one the table doesn't know, or with
+                    # the sweep off.
                     "expires": (
                         touched + ttl
-                        if ttl > 0 and not kept and not running and status != "expired"
+                        if ttl > 0
+                        and child is not None
+                        and not pinned
+                        and not running
+                        and status != "expired"
                         else None
                     ),
                     # What the strip above the composer shows while a
                     # delegate is out: what it was asked, how long it
                     # has been at it, whether its answer has reached
                     # this session yet, and the last thing it did.
-                    "task": _clip(job.task, 400) if job is not None else None,
-                    "started": job.started if job is not None else None,
-                    "finished": job.finished if job is not None else None,
-                    "delivered": not running and child not in undelivered,
-                    "step": self._last_step(child) if running else None,
+                    "task": _clip(row.task, 400) if row is not None else None,
+                    "started": row.started if row is not None else None,
+                    "finished": row.finished if row is not None else None,
+                    "delivered": not running and child_name not in waiting,
+                    "step": self._last_step(child_name) if running else None,
                 }
             )
         rows.sort(key=lambda r: (-r["touched"], r["name"]))
@@ -1553,79 +1200,6 @@ class DelegationMixin:
                 return None
         return None
 
-    def orphaned_delegates(self, session: Session) -> list[str]:
-        """Delegates of ``session`` that no job table remembers and no
-        turn has mentioned yet, sorted — the ones a restart parted
-        from their answers.
-
-        Jobs are kept in the session's stored ledger, so this is only
-        ever a delegate asked before the studio stored its ledgers: its
-        job lived in the process, and the restart since kept the record
-        of who forked whom and the branch, and took every answer nobody
-        had collected. Nothing else would ever say so: the session's
-        helper lists no job, so `sessions list` reads "no delegated
-        jobs yet" over a branch that is sitting in the store and a
-        drill-down that still lists it.
-
-        A swept delegate is none of these — its branch is gone, so
-        there is nothing to point the session at. Neither is one the
-        transcript already shows, and reading delivery off the
-        transcript is what makes the note arrive once: a restart that
-        replays the transcript finds it delivered, and a rewind that
-        unsays it makes the next turn carry it again.
-        """
-        if session.delegates is None:
-            return []
-        try:
-            live = {job.name for job in session.delegates.list()}
-        except Exception:  # noqa: BLE001 - a closed helper remembers nothing
-            live = set()
-        record = self._manifest()["delegates"]
-        parted = [
-            child
-            for child, entry in record.items()
-            if entry["parent"] == session.name
-            and not entry.get("undone")
-            and child not in live
-            and self._store.exists(child)
-        ]
-        return sorted(session.undelivered(parted))
-
-    def cut_delegates(self, session: Session) -> list:
-        """Jobs of ``session`` the studio's shutdown stopped mid-run,
-        whose stop no turn has mentioned yet, sorted by name.
-
-        A shutdown cancels every run in flight, and a cancelled job
-        delivers nothing, so the session that asked would never hear
-        that its task is outstanding: the job outlives the restart in
-        its stored ledger, reading `cancelled`. :meth:`stop_delegate_runs`
-        writes down which run it stopped, and the next turn names it
-        once. Read per run, as answers are, so a delegate resumed and
-        stopped again is named again. A job whose cancel kept an earlier
-        answer is not named here: that answer is delivered, and says the
-        run after it was cancelled.
-        """
-        if session.delegates is None:
-            return []
-        try:
-            jobs = session.delegates.list()
-        except Exception:  # noqa: BLE001 - a closed helper remembers nothing
-            return []
-        record = self._manifest()["delegates"]
-        cut = [
-            job
-            for job in jobs
-            if job.status == "cancelled"
-            and not job.answer_kept
-            and job.name in record
-            and record[job.name].get("cut") == job.started
-            and not record[job.name].get("undone")
-        ]
-        return sorted(
-            (job for job in cut if not session.shows_answer(job)),
-            key=lambda job: job.name,
-        )
-
     def delegate_of(self, name: str) -> dict | None:
         """The row ``name``'s parent sees for it, with the parent named
         — ``None`` for a session nobody forked.
@@ -1639,50 +1213,35 @@ class DelegationMixin:
         if parent is None:
             return None
         row = next(
-            (r for r in self.delegate_rows(parent, undone=True) if r["name"] == name),
+            (r for r in self.delegate_rows(parent, unsaid=True) if r["name"] == name),
             None,
         )
         return {**row, "parent": parent} if row is not None else None
 
-    def keep_delegate(self, parent: str, child: str, kept: bool) -> dict:
-        """Flag or unflag one delegate against the sweep; returns its
-        row. ``KeyError`` for a name ``parent`` did not fork.
+    def pin_delegate(self, parent: str, child: str, pinned: bool) -> dict:
+        """Pin or unpin one delegate against the sweep; returns its row.
+        ``KeyError`` for a name ``parent`` did not fork.
 
-        The flag is the job's, in ``parent``'s stored ledger: it is what
-        nontainer's sweep reads, and the agent's `sessions keep` sets
-        the same one, so whichever came last stands. A closed parent's
-        ledger is reached through a helper built for the call (see
-        :meth:`_helper_of`). The record is written too, stamped as dealt
-        with now: it answers for a delegate no ledger holds, one asked
-        before the studio stored its ledgers.
+        The pin is the child's record in ``parent``'s call table: what
+        the sweep reads, and what the agent's `sessions pin` sets too,
+        so whichever came last stands. A delegate the table does not
+        know keeps no pin, and nothing sweeps it either.
         """
         with self._lock:
             entry = self._manifest()["delegates"].get(child)
             if entry is None or entry["parent"] != parent:
                 raise KeyError(child)
             try:
-                with self._helper_of(parent) as helper:
-                    if helper is not None and any(
-                        job.name == child for job in helper.list()
-                    ):
-                        helper.keep(child, kept=bool(kept))
-            except Exception as e:  # noqa: BLE001
-                # An expired job: the record below still answers, and a
-                # branch that is already gone is not something a flag
-                # can bring back.
-                log.info("delegates: %s's flag was not changed (%s)", child, e)
-            manifest = self._manifest()
-            manifest["delegates"][child] = {
-                **manifest["delegates"][child],
-                "touched": time.time(),
-                "kept": bool(kept),
-            }
-            self._save_manifest(manifest)
-        # the delegate's own view offers keep even for one an edit
+                table = self._table_of(parent)
+                if table is not None:
+                    table.pin(child, pinned=bool(pinned))
+            except KeyError:
+                log.info("delegates: %s has no record to pin", child)
+        # the delegate's own view offers the pin even for one an edit
         # unsaid, so the row is read with those included
         return next(
             row
-            for row in self.delegate_rows(parent, undone=True)
+            for row in self.delegate_rows(parent, unsaid=True)
             if row["name"] == child
         )
 
@@ -1692,19 +1251,18 @@ class DelegationMixin:
 
         Stopping, not waiting: each running job is cancelled through
         the helper that asked for it, which cancels its task, and this
-        returns at once. What waits is whoever closes the helpers
-        afterwards, and by then the turns are unwinding rather than
-        starting their next one. The flag goes up first, under the
-        lock, so a run that starts after this has read the tables
-        answers at once instead of starting a turn (see
-        ``StudioRunner.run``).
+        returns at once. Each stopped run's row puts its end note,
+        saying it was stopped, so the session that asked hears of it
+        after the restart. The flag goes up first, under the lock, so a
+        run that starts after this has read the tables answers at once
+        instead of starting a turn (see ``StudioRunner.run``).
         """
         with self._lock:
             self._stopping = True
             helpers = [
                 s.delegates for s in self._sessions.values() if s.delegates is not None
             ]
-        cut: dict[str, float] = {}
+        stopped: list[str] = []
         for helper in helpers:
             try:
                 running = [job for job in helper.list() if job.status == "running"]
@@ -1716,28 +1274,37 @@ class DelegationMixin:
                 except Exception as e:  # noqa: BLE001 - the rest still stop
                     log.info("delegates: %s could not be stopped (%s)", job.name, e)
                     continue
-                cut[job.name] = job.started
-        self._note_cut(cut)
-        return sorted(cut)
+                stopped.append(job.name)
+        return sorted(stopped)
 
-    def _note_cut(self, cut: dict[str, float]) -> None:
-        """Write down which run of each delegate a shutdown stopped, by
-        when it started (see :meth:`cut_delegates`). Never raises: the
-        runs are stopped either way, and a record that could not be
-        written costs only the note after the restart."""
-        if not cut:
-            return
-        try:
-            with self._lock:
-                manifest = self._manifest()
-                record = manifest["delegates"]
-                named = [name for name in cut if name in record]
-                for name in named:
-                    record[name] = {**record[name], "cut": float(cut[name])}
-                if named:
-                    self._save_manifest(manifest)
-        except Exception:  # noqa: BLE001
-            log.warning(
-                "delegates: the runs a shutdown stopped were not recorded",
-                exc_info=True,
-            )
+
+def _status(child: Any, row: Any) -> str:
+    """A delegate's status as its rail row shows it, from its record in
+    the parent's call table and its latest run's row: ``running``, the
+    answer's status (``answered``, ``declined``, ``capped``,
+    ``failed``), ``killed``, ``lost`` or ``expired``. One the table does
+    not know reads ``answered``: it was asked, and its branch is here."""
+    if child is None:
+        return "answered"
+    if child.expired:
+        return "expired"
+    if row is None:
+        return "killed"
+    if row.running:
+        return "killed" if row.kill_requested else "running"
+    if row.state == "done":
+        return row.answered or "answered"
+    if row.state in ("killed", "lost"):
+        return row.state
+    return "failed"
+
+
+def _touched(child: Any, row: Any) -> float:
+    """When a delegate was last dealt with, as the sweep counts idle
+    time: its last ask, resume or pin, or the end of its last run."""
+    touched = float(child.touched) if child is not None else 0.0
+    if row is not None and row.finished is not None:
+        touched = max(touched, float(row.finished))
+    if child is None and row is not None:
+        touched = max(touched, float(row.started))
+    return touched

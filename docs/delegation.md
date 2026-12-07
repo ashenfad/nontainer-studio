@@ -25,7 +25,7 @@ sessions ask        task=... [name=] [paths=] [inherit=] [wait=]
 sessions list       your jobs: name, status, what you asked for
 sessions result     name=... — the answer, once the job is done
 sessions cancel     name=...
-sessions keep       name=...
+sessions pin        name=...
 sessions published  the human's apps: title, current version, origin tag
 ```
 
@@ -45,9 +45,8 @@ conversation over those files; `"full"` continues the one at the fork
 point. `resume=<name>` gives a new task to a delegate you already have,
 conversation kept. One still working reads it at its next tool call's
 result, and its answer covers both; one that has answered starts a new
-run on it. An answer the parent had not read when the resume came is
-folded into the next one, and kept if that run is cancelled, so it is
-never lost.
+run on it. An answer the parent had not read when the resume came still
+waits to be read, beside the next one.
 
 A delegate is a fork with an agent on it. `ask` forks the session under a
 name scoped to it (`analyst.sleepy-otter`), and the studio assembles that
@@ -160,50 +159,43 @@ never comes back — its reply is the summary.
 
 ## What a restart leaves behind
 
-A session's delegate jobs are kept in its ledger in the store, beside
-its branch and outside it (nontainer's `store.ledger`), so a restart
-leaves each delegate where it was. An answer nobody had collected is
-delivered on the parent's next turn, `resume` continues the delegate,
-and a keep still holds. A delegate's own session closes when it answers
-and its jobs are kept the same way, so it can resume a delegate of its
-own when it is asked again.
+A session's delegates are rows of its call table, kept in the store
+beside its branch and outside it (nontainer's `store.calls`), and each
+answer is a note in the session's inbox there too, so a restart leaves
+each delegate where it was. An answer nobody had read is delivered on
+the parent's next turn, `resume` continues the delegate, and a pin
+still holds. A delegate's own session closes when it answers and its
+table is kept the same way, so it can resume a delegate of its own when
+it is asked again.
 
-A run the shutdown stopped (see below) reads `cancelled`, and a
-cancelled job delivers nothing. So the parent's next turn carries a note
-for it, once per stopped run, saying the task is outstanding and that
-`sessions ask` with `resume` carries it on. A run that was carrying an
-answer the parent had not read is the exception: the job keeps that
-answer, and the next turn delivers it instead of the note, since it
-says the run after it was cancelled. A run the studio was killed
-in the middle of, with no shutdown to stop it, holds its job for a few
-minutes and then reads cut off (nontainer's `orphaned`), with an answer
-saying it stopped without answering.
+A run the shutdown stopped (see below) reads `killed`, and its note
+says it was stopped before it answered and that `sessions ask` with
+`resume` carries it on; the parent's next turn delivers it once, after
+any answer from an earlier run that was still waiting. A run the studio
+was killed in the middle of, with no shutdown to stop it, reads `lost`
+once its call table finds the process gone, with a note saying it
+stopped without answering.
 
-A delegate asked before the studio kept these ledgers has no job after a
-restart: the record of who forked whom and the branch are there, and the
-answer is gone. The parent's next turn carries one note per such
-delegate — into the transcript and into what the model is sent — saying
-the task is outstanding, that `ws-git diff` / `merge` / `checkout` still
-reach the branch, and that asking again is `sessions ask` rather than
-`resume`. Delivery is a fact of the transcript like every other, so a
-rewind past either note brings it back and a second restart does not
-repeat it.
+A delegate asked before the call table kept delegates is in the
+studio's record of who forked whom and nowhere else: listed with its
+branch, and nothing runs on it, resumes it or sweeps it.
 
 An edit that rewinds to a message from before a delegate was asked for
-unsays the delegate along with the turns after that message. Its answer
-is never delivered, a running one is cancelled so its answer is dropped
-when it lands, and it leaves the strip, the rail and the waiting count.
-Its branch stays and ages out like any other. Asking it again by name
-(`resume`) brings it back into the conversation. A rewind to after the
-ask but before the answer is the other case: the ask still stands, so
-the next turn delivers the answer again.
+unsays the delegate along with the turns after that message: a running
+one is stopped quietly, nothing reports on it, and it leaves the strip,
+the rail and the waiting count. Its branch stays. Asking it again by
+name (`resume`) brings it back into the conversation. A rewind past the
+turn an answer reached, to after the ask, is the other case: the ask
+still stands, so the next turn delivers the answer again. So does a run
+cut short after a waited `ask` or a `result` handed it the answer and
+before the model read that call's result.
 
 Shutting the studio down does not wait for a delegate. Each delegate runs
 as a task on the server's own loop, where a human's turns run, and
 closing cancels every run in flight before it waits for them. A stopped
 turn is kept like any other cut turn — the child's memory keeps what it
 did, and its transcript says the studio shut down — and the job ends
-cancelled. A delegate asked as the studio is shutting down answers
+`killed`. A delegate asked as the studio is shutting down answers
 `failed` at once rather than start a turn.
 
 ## Budget and caps
@@ -237,23 +229,25 @@ has dealt with for `NONTAINER_STUDIO_DELEGATE_TTL` hours (24 by default)
 has its branch deleted and its answer dropped, so a week of delegating
 does not leave a week of branches.
 
-Reading an answer counts as dealing with it, and so does `sessions keep`,
-which exempts a delegate for good. The agent is told both, and the rail's
-⑂ badge opens the same list for the human, with a `keep` toggle per
-delegate and an age beside it.
+Idle means not asked, resumed, pinned or unpinned since its last run
+ended: reading an answer does not count. `sessions pin` exempts a
+delegate for good. The agent is told both, and the rail's ⑂ badge opens
+the same list for the human, with a pin toggle per delegate and an age
+beside it.
 
 The sweep runs when the studio starts and hourly after that. nontainer
-supplies it and schedules nothing on purpose: a sweep on the way past an
-`ask` would make one delegate's retention depend on how often another is
-asked for. The studio decides what to spare (a keep, a delegate open in
-the studio, one whose own delegates are kept or open) and each parent's
-ledger carries the sweep out, a closed session's included, so its job
-reads swept rather than holding an answer about a branch that is gone. A
-`keep` is the job's flag in that ledger, set by the agent's `sessions
-keep` and the human's toggle alike, so whichever came last stands. A
-delegate no ledger holds, asked before the studio kept them, is swept
-off the studio's own record of who forked whom. `0` turns the whole
-thing off.
+supplies it (each call table's `sweep`) and schedules nothing on
+purpose: a sweep on the way past an `ask` would make one delegate's
+retention depend on how often another is asked for. The studio decides
+what to spare (a delegate open in the studio, one whose own delegates
+are pinned or open) and each parent's call table carries the sweep out,
+a closed session's included, so its job reads expired rather than
+holding an answer about a branch that is gone; an answer still waiting
+goes with the branch. The same sweep takes the scratch session of a
+detached call that ended held or lost. A pin is the child's record in
+its parent's table, set by the agent's `sessions pin` and the human's
+toggle alike, so whichever came last stands. `0` turns the whole thing
+off.
 
 A swept delegate's name is refused rather than opened: the record still
 says whose delegate it was, so opening it fresh would hand back a blank
@@ -315,7 +309,7 @@ yourself is an ordinary session that nothing hides or deletes.
 Clicking one in the ⑂ listing opens its transcript in the ordinary chat
 view. The parent's title sits in a breadcrumb above it, a bar stands
 where the composer would be saying what the session is (status, whose
-delegate, `keep`), and any delegate it forked in turn is listed under
+delegate, its pin), and any delegate it forked in turn is listed under
 that bar — so the drill-down nests as deep as the delegation did.
 
 Every verb that would drive a session — chat, edit, restore, model,

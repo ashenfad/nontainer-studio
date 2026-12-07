@@ -74,14 +74,12 @@ from .config import (
     _view_workers,
     _ws_kwargs,
     apps_config,
-    cancel_world_tasks,
     detach_setting,
     executor_runs_commands,
     loop_choice,
     sessions_tool_enabled,
     tasks_enabled,
     trace_sources,
-    tracked_tasks,
     wsgit_enabled,
 )
 from .delegates import DELEGATE_TURNS, DelegationMixin, ReadsAnswers, StudioRunner
@@ -103,7 +101,6 @@ from .prompts import (
 from .providers import agex_model as _agex_model
 from .publishing import PublishingMixin
 from .session import (
-    END_NOTE_GRACE,
     Db,
     ReservedSessionError,
     Session,
@@ -120,8 +117,8 @@ from .titles import (
 log = logging.getLogger(__name__)
 
 UNSAY_WAIT = 5.0
-"""Seconds an edit or a restore waits for the calls it kills to stop
-before it checks out the files they would have changed."""
+"""Seconds an edit or a restore waits for the calls and delegates it
+stops to end before it checks out the files they would have changed."""
 
 
 def _open_store(path: Path) -> Store:
@@ -232,9 +229,6 @@ class Registry(
         # starts after the sweep has already run answers at once, so
         # nothing the sweep could not see starts a turn afterwards.
         self._stopping = False
-        #: Called with a session's name when one of its delegates
-        #: answers (see ``DelegationMixin.set_wake_hook``).
-        self._wake_hook: Callable[[str], None] | None = None
         # The voice call that is on, if one is (see ``CallsMixin``). In
         # memory only: a call is the page's, and ends with the server.
         self._call: Call | None = None
@@ -301,11 +295,10 @@ class Registry(
         # Last: the migrations above write rows that name db files, and
         # a file named by nothing is only an orphan once they have.
         self.sweep_dbs()
-        # After it, and in this order: a swept delegate's row stops
-        # naming its db, which is what can make that file an orphan —
-        # so this one sweeps again itself when it takes anything.
-        self.sweep_delegates()
-        self.sweep_calls()
+        # After it: a swept delegate's row stops naming its db, which is
+        # what can make that file an orphan — so this one sweeps the
+        # dbs again itself when it takes anything.
+        self.sweep()
 
     def workspace_for(self, name: str) -> Workspace:
         """The LIVE workspace for a session — the store db's ``open``.
@@ -360,13 +353,13 @@ class Registry(
                     "model": (
                         live.model if live is not None else manifest["models"].get(name)
                     ),
-                    # Notification is the studio's half of delegation:
-                    # nontainer holds the answer until something asks for
-                    # it, and this is the count the rail shows so a human
+                    # Notification is the studio's half of delegation: an
+                    # answer waits in the inbox until a turn reads it,
+                    # and this is the count the rail shows so a human
                     # can see one arrived on a session they are not
                     # looking at. It clears when the session's next turn
                     # takes the answers.
-                    "delegates": len(live.answered_delegates()) if live else 0,
+                    "delegates": len(live.answers()) if live else 0,
                     # How many this session has on record, answered or
                     # not. The badge counts what a turn would deliver;
                     # this is what there is to LIST, so the rail can
@@ -403,13 +396,16 @@ class Registry(
         # it: a session that only ASKED another one about its work gets a
         # title from that work, and the row has to say it is second-hand.
         asked: dict[str, list[str]] = {}
-        for entry in self._manifest()["delegates"].values():
-            if entry.get("undone"):
-                continue  # an edit unsaid the ask, as every listing reads it
-            source = entry.get("from")
-            seen = asked.setdefault(entry["parent"], [])
-            if source and source not in seen:
-                seen.append(source)
+        parents = {entry["parent"] for entry in self._manifest()["delegates"].values()}
+        for parent in sorted(parents):
+            seen = asked.setdefault(parent, [])
+            children = self._delegates_in(parent)[0]
+            for child in sorted(children.values(), key=lambda c: c.touched):
+                if child.unsaid or not child.origin:
+                    continue  # an edit unsaid the ask, as every listing reads it
+                source = child.origin[0].partition("@")[0] or child.origin[0]
+                if source not in seen:
+                    seen.append(source)
         rows = []
         for row in self.list():
             if row["name"] == owner:
@@ -640,97 +636,53 @@ class Registry(
             self._listen_for_reports(session)
             return session
 
-    def sweep_calls(self) -> list[str]:
-        """Delete the scratch sessions holding the work of calls that
-        were kept (their change no longer applied to the session) or
-        lost (their process ended), once that is
-        ``NONTAINER_STUDIO_DELEGATE_TTL`` hours old, and return them,
-        sorted. The note the agent got names the scratch session, so
-        the work stays reachable as long as an unattended delegate's
-        branch does; ``0`` hours keeps it, as it keeps delegates.
+    def unsay_runs(self, session: Session, runs: list[str]) -> list[str]:
+        """Unsay what ``session``'s turns ``runs`` set going: their calls
+        and their delegates; returns the ids of the rows it stopped,
+        sorted.
 
-        Runs where :meth:`sweep_delegates` does: when the registry opens
-        and on the server's timer. A session whose calls can't be read
-        or swept is passed over until the next pass."""
-        ttl = self.delegate_ttl
-        if ttl <= 0:
-            return []
-        with self._lock:
-            manifest = self._manifest()
-            names = sorted(set(manifest["sessions"]) | set(manifest["delegates"]))
-        swept: list[str] = []
-        for name in names:
-            try:
-                if self._store.exists(name):
-                    swept.extend(self._store.calls(name).sweep(older_than=ttl))
-            except Exception as e:  # noqa: BLE001 - the next pass tries again
-                log.info("calls: %s's kept and lost calls were not swept (%s)", name, e)
-        if swept:
-            log.info("calls: swept %s", ", ".join(sorted(swept)))
-        return sorted(swept)
-
-    def unsay_calls_since(self, session: Session, since: float) -> list[str]:
-        """Unsay the calls ``session``'s tools started at or after
-        ``since``; returns their ids, sorted.
-
-        The calls' half of an edit, as :meth:`undo_delegates_since` is
-        the delegates'. A call that came back early and ran on belongs to
-        the conversation being unsaid: its report would wake the session
-        to tell the new turn about work nobody in it asked for, and the
-        change it lands would land on the files the edit puts back. So a
-        running one is killed (a killed call lands nothing), along with
-        the helpers its agent-defined tasks run, and waited for, up to
-        ``UNSAY_WAIT`` seconds. What any of these calls reported, or
-        reports later, is withdrawn instead of delivered: a killed call
-        reports its end just after the table says it ended, so that
-        report is waited for too, up to ``END_NOTE_GRACE`` seconds."""
+        An edit's other half. A call that came back early and ran on,
+        and a delegate asked for, belong to the conversation being
+        unsaid: a report or an answer would wake the session to tell the
+        new turn about work nobody in it asked for, and a change landing
+        would land on the files the edit puts back. So nontainer's quiet
+        cancel (``CallTable.cancel(runs=, quiet=True)``) stops what still
+        runs, withdraws what they reported and keeps them from reporting
+        again, and unsays the delegates those turns asked for, so no
+        listing shows them. Their branches stay, and age out like any
+        other. What was stopped is waited for, up to ``UNSAY_WAIT``
+        seconds, with the helpers its agent-defined tasks run stopped
+        too."""
         table = session.call_table
-        if table is None:
+        if table is None or not runs:
             return []
         try:
-            kept = table.calls()
+            stopped = table.cancel(runs=runs, quiet=True)
         except Exception as e:  # noqa: BLE001 - an unreadable table unsays nothing
-            log.info("calls: %s's call table could not be read (%s)", session.name, e)
+            log.info("calls: %s's turns could not be unsaid (%s)", session.name, e)
             return []
-        calls = [call for call in kept if call.started >= since]
-        if calls:
-            # Kept in the manifest too, so a call that outlives a restart
-            # (its kill not yet felt) is still unsaid when it reports.
-            # An id the table no longer keeps can report nothing more.
-            known = {call.id for call in kept}
-            with self._lock:
-                manifest = self._manifest()
-                unsaid = set(manifest["unsaid_calls"].get(session.name, ()))
-                unsaid = (unsaid | session.unsaid_calls) & known
-                unsaid.update(call.id for call in calls)
-                manifest["unsaid_calls"][session.name] = sorted(unsaid)
-                self._save_manifest(manifest)
-            session.unsaid_calls = unsaid
-        running = [call for call in calls if call.running]
-        for call in running:
-            try:
-                table.kill(call.id)
-            except Exception as e:  # noqa: BLE001 - the rest still stop
-                log.info("calls: %s could not be stopped (%s)", call.id, e)
-        forks = {call.fork for call in running if call.fork}
-        if forks and tasks_enabled():
-            cancel_world_tasks(forks)
+        if not stopped:
+            return []
+        if tasks_enabled():
+            from agex import cancel_tasks
+
+            forks = set()
+            for call_id in stopped:
+                try:
+                    fork = table.get(call_id).fork
+                except KeyError:
+                    continue
+                if fork:
+                    forks.add(fork)
+            cancel_tasks(session.ws, forks=forks)
         deadline = time.monotonic() + UNSAY_WAIT
-        ended: set[str] = set()
-        for call in running:
+        for call_id in stopped:
             try:
                 left = max(0.0, deadline - time.monotonic())
-                if not table.wait(call.id, timeout=left).running:
-                    ended.add(call.id)
-            except Exception as e:  # noqa: BLE001 - its report is still withdrawn
-                log.info("calls: %s could not be waited for (%s)", call.id, e)
-        grace = time.monotonic() + END_NOTE_GRACE
-        while True:
-            ended -= session.drop_unsaid_reports()
-            if not ended or time.monotonic() >= grace:
-                break
-            time.sleep(0.05)
-        return sorted(call.id for call in calls)
+                table.wait(call_id, timeout=left)
+            except Exception as e:  # noqa: BLE001 - it says nothing either way
+                log.info("calls: %s could not be waited for (%s)", call_id, e)
+        return sorted(stopped)
 
     def _listen_for_reports(self, session: Session) -> None:
         """Listen for what a session's calls report from the moment it
@@ -902,7 +854,7 @@ class Registry(
             settings=Settings(thinking=_effort(), extra=agex_extra(model)),
         )
         return {
-            "agex": tracked_tasks(agent_tasks(helper, scratch=True)),
+            "agex": agent_tasks(helper, scratch=True),
             "agex_stand_in": stand_in_tasks(),
         }
 
@@ -942,34 +894,31 @@ class Registry(
         wsgit = self._wsgit(ws)
         log_dir = self._store.path / "events"
         log_dir.mkdir(parents=True, exist_ok=True)
+        # The queue is kept in the store, so a message sent while a turn
+        # ran outlives a restart. One object per workspace, handed to the
+        # toolkit rather than taken from it: a model switch rebuilds the
+        # toolkit, and the object carries the delivery hook the driver
+        # sets.
+        inbox = ws.inbox()
+        # The calls its tools run and its delegates' runs, kept in the
+        # store beside the queue: one still running when the server stops
+        # is found lost once its lease lapses, and the agent is told in a
+        # note. Held by the session for the queue's reason: a call a turn
+        # left running outlives a model switch's rebuild.
+        call_table = ws.store.calls(ws.session)
         # One helper per session, built here so the studio holds it: the
         # adapter would build its own from the runner and keep it where
-        # nothing else could read the answers back or close the workers.
+        # nothing else could close the workers. Its jobs are rows in the
+        # same table, and each answer is a note in the same inbox, which
+        # is how it reaches the agent and how it wakes the session.
         delegates = Sessions(
             ws,
             StudioRunner(self, name, self._delegate_turns),
             budget=self._delegate_turns,
             loop=self.delegate_loop(),
-            # nontainer says when an answer lands; whether that starts a
-            # turn is the studio's (see DelegationMixin._answer_landed).
-            on_answer=lambda job, answer: self._answer_landed(name),
-            # The jobs are kept in the store, so a delegate's answer, its
-            # keep and its resume outlive the session closing and the
-            # studio restarting.
-            ledger=ws.store.ledger(name),
+            calls=call_table,
+            inbox=inbox,
         )
-        # The queue is kept in the store too, so a message sent while a
-        # turn ran outlives a restart. One object per workspace, handed
-        # to the toolkit rather than taken from it: a model switch
-        # rebuilds the toolkit, and the object carries the delivery
-        # hook the driver sets.
-        inbox = ws.inbox()
-        # The calls its tools run, kept in the store beside the queue: a
-        # call still running when the server stops is found lost when
-        # the session next runs one, and the agent is told in a note.
-        # Held by the session for the queue's reason: a call a turn left
-        # running outlives a model switch's rebuild.
-        call_table = ws.store.calls(ws.session)
         loop = self._loop_of(name, ws)
         # No call is about a session that is only now opening; what it
         # starts with is whether the server can make calls at all. Its
@@ -1004,14 +953,6 @@ class Registry(
             call_table=call_table,
             log_path=log_dir / f"{name}.jsonl",
         )
-        # What an edit unsaid stays unsaid across a restart.
-        manifest = self._manifest()
-        session.undone_delegates = {
-            child
-            for child, entry in manifest["delegates"].items()
-            if entry["parent"] == name and entry.get("undone")
-        }
-        session.unsaid_calls = set(manifest["unsaid_calls"].get(name, ()))
         return session
 
     _load_events = staticmethod(_load_events)
@@ -1055,13 +996,6 @@ class Registry(
                 return _render_published(self.list_apps())
             if action == "others":
                 return _render_others(self.others(owner), time.time())
-            # A delegate whose job is gone (one asked before the studio
-            # stored its ledgers) can't be resumed, and saying only "no
-            # job named" reads as never having been.
-            target = resume or (name if action == "resume" else "")
-            parted = self.parted_from_job(owner, delegates, target)
-            if parted is not None:
-                return parted
             # An `ask` that resumes forks nothing, so the cap isn't its
             # answer.
             if action == "ask" and not resume and self.at_depth_cap(owner):
@@ -1436,16 +1370,11 @@ class Registry(
 
     # -- retention: a delegate's branch is not forever ---------------------
     #
-    # nontainer supplies the mechanism and schedules nothing:
-    # `Sessions.sweep(idle)` deletes the branch of every finished,
-    # unheld, unkept job in ITS table whose `Job.touched` is older than
-    # `idle`, marks it `expired` and drops its answer. The policy and
-    # the clock are the studio's, and so is one thing the mechanism
-    # cannot reach: a job table is per `Sessions` object, which this
-    # process builds per LIVE session, so a delegate asked for before
-    # the last restart is in no table at all. The manifest is what
-    # remembers it, and the two sweeps below are the two halves of one
-    # rule.
+    # nontainer supplies the mechanism and schedules nothing: each
+    # session's call table sweeps what its finished work left behind
+    # (`CallTable.sweep(idle)`): a delegate's branch idle past the TTL
+    # and unpinned, a held or lost call's scratch session. The policy
+    # and the clock are the studio's (`DelegationMixin.sweep`).
 
     def release(self, name: str) -> None:
         """Close a session's live handles and leave everything on disk.
@@ -1652,7 +1581,6 @@ class Registry(
                 # it) would inherit a dead session's name and birthday
                 manifest["titles"].pop(victim, None)
                 manifest["created"].pop(victim, None)
-                manifest["unsaid_calls"].pop(victim, None)
                 manifest["delegates"].pop(victim, None)
                 self._save_manifest(manifest)
             if live is not None:
@@ -1739,7 +1667,6 @@ class Registry(
         and the redo is the same verb said about the commit this one
         stepped off.
         """
-        cut = next((e for e in session.snapshot() if e.get("seq") == seq), None)
         surviving = None
         prior = [e for e in session.snapshot() if e["seq"] < seq]
         for _, ev in self._visible(prior):
@@ -1750,17 +1677,29 @@ class Registry(
             # and back then that WAS the generated name.
             if ev.get("type") == "title" and (ev.get("agent") or ev.get("title")):
                 surviving = ev
-        # The calls and delegates started after the edited message go
-        # with the conversation that started them. A message from before
-        # events were stamped with a time cannot place them, so none is
-        # unsaid. The calls stop before the checkout, so that none lands
-        # its change on the files the checkout puts back.
-        since = cut.get("ts") if cut is not None else None
-        if since is not None:
-            self.unsay_calls_since(session, since)
+        # The calls and delegates the cut turns started go with the
+        # conversation that started them, named by the runs those turns
+        # ended with (their `done` events). They stop before the
+        # checkout, so that none lands its change on the files the
+        # checkout puts back.
+        runs = sorted(
+            {
+                e["run_id"]
+                for e in session.snapshot()
+                if e["seq"] >= seq and e.get("type") == "done" and e.get("run_id")
+            }
+        )
+        self.unsay_runs(session, runs)
+        # The answers the cut turns delivered are owed to the replacement
+        # turn, unless the cut also unsaid the ask (see ``redeliver``).
+        session.redeliver(
+            {
+                e["name"]
+                for s, e in self._visible(session.snapshot())
+                if s >= seq and e.get("type") == "delegate" and e.get("name")
+            },
+        )
         session.ws.checkout(head)
-        if since is not None:
-            self.undo_delegates_since(session, since)
         # Best-effort within the event window: revert to the last name
         # generated BEFORE the cut. None surviving is ambiguous — never
         # named, or named so long ago the event front-trimmed out

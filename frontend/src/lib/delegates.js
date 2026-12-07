@@ -24,12 +24,14 @@ export function answerPreview(text) {
 }
 
 /** What became of a delegate, in words: "answered", "failed", "ran
- * out of turns", or "cut off" for a run whose process ended before it
- * answered (nontainer's `orphaned`). */
+ * out of turns", "stopped" for a run something stopped, or "cut off"
+ * for a run whose process ended before it answered (nontainer's
+ * `lost`). */
 export function said(status) {
     if (!status) return 'answered'
     if (status === 'capped') return 'ran out of turns'
-    return status === 'orphaned' ? 'cut off' : status
+    if (status === 'killed') return 'stopped'
+    return status === 'lost' ? 'cut off' : status
 }
 
 /** How long until a branch that expires at `expires` (epoch seconds)
