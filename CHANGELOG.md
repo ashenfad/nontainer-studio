@@ -227,6 +227,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   arrives, a resume still continues it, and a keep or un-keep still
   holds.
 
+- **The agex loop requires agex 0.15**, which sends a person's mid-turn
+  message to the model apart from tool results, as the agno loop does.
+
 - **Requires nontainer 0.20.** A person's message mid-turn reaches the
   agent apart from tool results, and a stop ends a sandboxed
   `time.sleep`; the app-building skill reads a handler's error from

@@ -12,7 +12,8 @@ message and sees the failure as spent, while a new turn with the same
 text (an edit rerunning it, say) is a new message and fails afresh. A model offered no tools calls none
 and never fails, as on agno. agex's notice that a turn has made its
 tool calls is read past, as agno's refusals are: the script is the
-message before it.
+message before it. So are the notes agex sends after a round's tool
+results, as the agno dummy passes over nontainer's.
 
 A :class:`~agex.providers.pydanticai.PydanticAIProvider` over
 pydantic-ai's ``FunctionModel``, as agex's own scripted provider is, so
@@ -155,16 +156,20 @@ class DummyProvider(PydanticAIProvider):
 
 
 def _last_user(messages: Sequence[pai.ModelMessage]) -> tuple[int, str]:
-    """Where the last user message is, and its text."""
+    """Where the last user message is, and its text. The notes agex
+    sends after a round's tool results share their request and follow
+    them: they are not the person's message, so are passed over."""
     for at in range(len(messages) - 1, -1, -1):
         message = messages[at]
         if not isinstance(message, pai.ModelRequest):
             continue
-        texts = [
-            part.content if isinstance(part.content, str) else _text(part.content)
-            for part in message.parts
-            if isinstance(part, pai.UserPromptPart)
-        ]
+        texts = []
+        for part in message.parts:
+            if isinstance(part, (pai.ToolReturnPart, pai.RetryPromptPart)):
+                break
+            if isinstance(part, pai.UserPromptPart):
+                content = part.content
+                texts.append(content if isinstance(content, str) else _text(content))
         text = "\n".join(texts)
         if texts and not _CAP_NOTICE.fullmatch(text):
             return at, text
@@ -172,11 +177,19 @@ def _last_user(messages: Sequence[pai.ModelMessage]) -> tuple[int, str]:
 
 
 def _last_user_id(messages: Sequence[Message]) -> str:
-    """The id of the last user message a script could be written in."""
-    for message in reversed(messages):
-        if message.role == "user" and not _CAP_NOTICE.fullmatch(message.text):
-            return message.id
-    return ""
+    """The id of the last user message a script could be written in:
+    not one that follows a round's tool results, as agex's notes do."""
+    found = ""
+    after_tools = False
+    for message in messages:
+        if message.role == "tool":
+            after_tools = True
+        elif message.role == "user":
+            if not after_tools and not _CAP_NOTICE.fullmatch(message.text):
+                found = message.id
+        else:
+            after_tools = False
+    return found
 
 
 def _text(content: Sequence[Any]) -> str:
