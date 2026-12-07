@@ -229,6 +229,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   rail's toggle (`POST /delegates/{child}/pin`) set the same flag in the
   parent's call table.
 
+- **Reading a delegate's answer no longer extends its retention.** Its
+  idle time counts from its last ask, pin or run end; pin one to keep it.
+
 - **A stopped delegate says so.** Its note reaches the parent's next
   turn with what it was asked and how to carry it on.
 

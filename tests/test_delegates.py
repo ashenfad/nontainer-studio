@@ -1531,15 +1531,11 @@ def test_a_pin_the_agent_asked_for_survives_a_restart(tmp_path):
         reborn.close()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="nontainer 0.21 counts a delegate idle from its last ask, pin or "
-    "run end: reading its answer does not move the clock",
-)
-def test_a_delivered_answer_counts_as_dealing_with_the_delegate(tmp_path):
-    """Retention is an IDLE ttl: reading an answer is dealing with the
-    delegate, and the studio reads answers on the parent's next turn. A
-    delegate read this morning must not age from the ask."""
+def test_reading_an_answer_does_not_move_the_delegates_clock(tmp_path):
+    """Retention is an idle TTL counted from the delegate's last ask, pin
+    or run end, as its parent's call table records them: reading the
+    answer is a read and changes none of it, and the expiry the rail
+    shows stands. A delegate worth keeping past it is pinned."""
     registry = _tiny_ttl(tmp_path, hours=24)
     try:
         parent = registry.open("boss")
@@ -1550,7 +1546,9 @@ def test_a_delivered_answer_counts_as_dealing_with_the_delegate(tmp_path):
 
         _turn(parent, "what did the scout say?", registry)
 
-        assert registry.delegate_rows("boss")[0]["touched"] > row["touched"]
+        (read,) = registry.delegate_rows("boss")
+        assert read["delivered"] is True
+        assert (read["touched"], read["expires"]) == (row["touched"], row["expires"])
     finally:
         registry.close()
 
