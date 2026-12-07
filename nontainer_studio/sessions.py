@@ -74,6 +74,7 @@ from .config import (
     _view_workers,
     _ws_kwargs,
     apps_config,
+    cancel_world_tasks,
     detach_setting,
     executor_runs_commands,
     loop_choice,
@@ -102,6 +103,7 @@ from .prompts import (
 from .providers import agex_model as _agex_model
 from .publishing import PublishingMixin
 from .session import (
+    END_NOTE_GRACE,
     Db,
     ReservedSessionError,
     Session,
@@ -116,6 +118,10 @@ from .titles import (
 )
 
 log = logging.getLogger(__name__)
+
+UNSAY_WAIT = 5.0
+"""Seconds an edit or a restore waits for the calls it kills to stop
+before it checks out the files they would have changed."""
 
 
 def _open_store(path: Path) -> Store:
@@ -662,6 +668,56 @@ class Registry(
         if swept:
             log.info("calls: swept %s", ", ".join(sorted(swept)))
         return sorted(swept)
+
+    def unsay_calls_since(self, session: Session, since: float) -> list[str]:
+        """Unsay the calls ``session``'s tools started at or after
+        ``since``; returns their ids, sorted.
+
+        The calls' half of an edit, as :meth:`undo_delegates_since` is
+        the delegates'. A call that came back early and ran on belongs to
+        the conversation being unsaid: its report would wake the session
+        to tell the new turn about work nobody in it asked for, and the
+        change it lands would land on the files the edit puts back. So a
+        running one is killed (a killed call lands nothing), along with
+        the helpers its agent-defined tasks run, and waited for, up to
+        ``UNSAY_WAIT`` seconds. What any of these calls reported, or
+        reports later, is withdrawn instead of delivered: a killed call
+        reports its end just after the table says it ended, so that
+        report is waited for too, up to ``END_NOTE_GRACE`` seconds."""
+        table = session.call_table
+        if table is None:
+            return []
+        try:
+            calls = [call for call in table.calls() if call.started >= since]
+        except Exception as e:  # noqa: BLE001 - an unreadable table unsays nothing
+            log.info("calls: %s's call table could not be read (%s)", session.name, e)
+            return []
+        session.unsaid_calls.update(call.id for call in calls)
+        running = [call for call in calls if call.running]
+        for call in running:
+            try:
+                table.kill(call.id)
+            except Exception as e:  # noqa: BLE001 - the rest still stop
+                log.info("calls: %s could not be stopped (%s)", call.id, e)
+        forks = {call.fork for call in running if call.fork}
+        if forks and tasks_enabled():
+            cancel_world_tasks(forks)
+        deadline = time.monotonic() + UNSAY_WAIT
+        ended: set[str] = set()
+        for call in running:
+            try:
+                left = max(0.0, deadline - time.monotonic())
+                if not table.wait(call.id, timeout=left).running:
+                    ended.add(call.id)
+            except Exception as e:  # noqa: BLE001 - its report is still withdrawn
+                log.info("calls: %s could not be waited for (%s)", call.id, e)
+        grace = time.monotonic() + END_NOTE_GRACE
+        while True:
+            ended -= session.drop_unsaid_reports()
+            if not ended or time.monotonic() >= grace:
+                break
+            time.sleep(0.05)
+        return sorted(call.id for call in calls)
 
     def _listen_for_reports(self, session: Session) -> None:
         """Listen for what a session's calls report from the moment it
@@ -1675,12 +1731,17 @@ class Registry(
             # and back then that WAS the generated name.
             if ev.get("type") == "title" and (ev.get("agent") or ev.get("title")):
                 surviving = ev
+        # The calls and delegates started after the edited message go
+        # with the conversation that started them. A message from before
+        # events were stamped with a time cannot place them, so none is
+        # unsaid. The calls stop before the checkout, so that none lands
+        # its change on the files the checkout puts back.
+        since = cut.get("ts") if cut is not None else None
+        if since is not None:
+            self.unsay_calls_since(session, since)
         session.ws.checkout(head)
-        # The delegates asked for after the edited message go with the
-        # conversation that asked for them. A message from before events
-        # were stamped with a time cannot place them, so none is unsaid.
-        if cut is not None and cut.get("ts") is not None:
-            self.undo_delegates_since(session, cut["ts"])
+        if since is not None:
+            self.undo_delegates_since(session, since)
         # Best-effort within the event window: revert to the last name
         # generated BEFORE the cut. None surviving is ambiguous — never
         # named, or named so long ago the event front-trimmed out

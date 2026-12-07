@@ -230,6 +230,170 @@ def test_a_stop_kills_the_calls_its_turn_left_running(registry):
         live.release()
 
 
+def test_a_report_waiting_goes_with_the_person_s_next_message(registry):
+    """A report that could not wake the session (waking off, or spent)
+    goes to the model with the person's next message, ahead of it, as a
+    `report` in the transcript."""
+    from nontainer_studio.drivers import AgnoDriver
+
+    registry.retitle = lambda session: None
+    session = registry.open("s1")
+    agent = _Seeing()
+    session.driver = AgnoDriver(agent, session.inbox, "s1")
+    session.inbox.put(
+        "Call t1 (terminal: python train.py) finished. Its result:\nloss 0.1",
+        kind="mechanism",
+        label="ws-ps",
+    )
+    session.turn_lock.acquire()
+    asyncio.run(turns._run_turn(session, "what's new?", registry))
+
+    ((message, _),) = agent.runs
+    assert message.index("loss 0.1") < message.index("what's new?")
+    (report,) = [e for e in session.snapshot() if e["type"] == "report"]
+    assert "loss 0.1" in report["text"]
+    assert session.inbox.pending() == []
+
+
+def test_taking_reports_leaves_what_the_person_queued(registry):
+    """The person's turn takes the reports alone: what they queued while
+    it starts stays queued, for the turn's tool results or the turn
+    after."""
+    session = registry.open("s1")
+    session.inbox.put(
+        "Call t1 (terminal: ls) finished.", kind="mechanism", label="ws-ps"
+    )
+    queued = session.inbox.put("and then?")
+    reports = turns._take_reports(session)
+    assert [n.text for n in reports] == ["Call t1 (terminal: ls) finished."]
+    assert [n.id for n in session.inbox.pending()] == [queued.id]
+    assert session.inbox.delivered() == []
+    assert turns._take_reports(session) == []
+
+
+def test_an_edit_unsays_the_calls_started_after_its_message(registry, monkeypatch):
+    """Rewinding to a message unsays the calls started after it: one
+    still running is killed, and what any of them reports is withdrawn,
+    then or later, instead of waking the session. A call started before
+    the message goes on."""
+    monkeypatch.setattr(sessions_mod, "UNSAY_WAIT", 0.1)
+    session = registry.open("s1")
+    table = session.call_table
+    earlier = table.start("terminal", "python train.py")
+    time.sleep(0.01)
+    since = time.time()
+    time.sleep(0.01)
+    running = table.start("run_python", "import time; time.sleep(60)")
+    ended = table.start("terminal", "ls")
+    ended.finish("done", output="ok")
+    session.inbox.put(
+        f"Call {ended.id} (terminal: ls) finished.",
+        id=f"call-{ended.id}-end.{table.owner}",
+        kind="mechanism",
+        label="ws-ps",
+    )
+    queued = session.inbox.put("and then?")
+
+    unsaid = registry.unsay_calls_since(session, since)
+    assert unsaid == sorted([running.id, ended.id])
+    assert running.killed
+    assert not earlier.killed
+    assert [n.id for n in session.inbox.pending()] == [queued.id]
+
+    session.inbox.put(
+        f"Call {running.id} (run_python) was killed.",
+        id=f"call-{running.id}-end.{table.owner}",
+        kind="mechanism",
+        label="ws-ps",
+    )
+    assert session.reports() == []
+    assert not registry.may_wake(session)
+    message, _, reports = turns._take_waiting(session)
+    assert message == "and then?"
+    assert reports == []
+    for live in (earlier, running):
+        live.release()
+
+
+def test_an_edit_stops_a_call_the_rewound_turn_left_running(scripted):
+    """The person speaks over a long call, then edits the message that
+    started it: the call is killed before the checkout, its change never
+    lands, and its end neither wakes the session nor shows as a
+    report."""
+    client, registry = scripted
+    client.post("/api/sessions", json={"name": "s1"})
+    session = registry.get("s1")
+    slow_write = (
+        "!tool run_python "
+        + json.dumps(
+            {
+                "code": "import time; time.sleep(4); "
+                "open('/workspace/late.txt', 'w').write('late')"
+            }
+        )
+        + "\n!text Started it."
+    )
+    started = client.post("/api/sessions/s1/chat", json={"message": slow_write})
+    since = started.json()["since"]
+    _await(lambda: any(e["type"] == "tool_start" for e in _events(client, "s1", since)))
+    client.post("/api/sessions/s1/chat", json={"message": "how is it going?"})
+    _await(lambda: _dones(_events(client, "s1", since)) >= 1)
+    (call,) = [c for c in session.call_table.calls() if c.running]
+
+    seq = next(e["seq"] for e in session.snapshot() if e["type"] == "user")
+    edited = client.post(
+        "/api/sessions/s1/edit", json={"seq": seq, "message": "!text Never mind."}
+    )
+    assert edited.status_code == 200
+    after = edited.json()["since"]
+    _await(lambda: _dones(_events(client, "s1", after)) >= 1)
+    time.sleep(1)  # past the moment the call would have reported
+
+    assert session.call_table.get(call.id).state == "killed"
+    assert call.id in session.unsaid_calls
+    events = _events(client, "s1", after)
+    assert not any(e["type"] in ("report", "wake") for e in events)
+    assert session.inbox.pending() == []
+    assert not session.ws.files.fs.exists("/workspace/late.txt")
+
+
+def test_a_stop_kills_a_call_whose_row_comes_after_it(registry, monkeypatch):
+    """A tool begins before its call's row is written. A stop in between
+    finds nothing to kill, so it looks again until the row appears, and
+    kills that call; it does not touch a turn started after it."""
+    monkeypatch.setattr(turns, "LATE_CALL_POLL", 0.02)
+    session = registry.open("s1")
+    table = session.call_table
+    session.turn_started = time.time()
+
+    async def stop_then_start():
+        watch = asyncio.create_task(
+            turns._stop_late_call(session, session.turn_started)
+        )
+        await asyncio.sleep(0.1)
+        late = table.start("run_python", "import time; time.sleep(60)")
+        await asyncio.wait_for(watch, timeout=5)
+        return late
+
+    late = asyncio.run(stop_then_start())
+    assert late.killed
+    late.release()
+
+    async def next_turn_starts():
+        watch = asyncio.create_task(
+            turns._stop_late_call(session, session.turn_started)
+        )
+        await asyncio.sleep(0.05)
+        session.turn_started = time.time()
+        fresh = table.start("terminal", "ls")
+        await asyncio.wait_for(watch, timeout=5)
+        return fresh
+
+    fresh = asyncio.run(next_turn_starts())
+    assert not fresh.killed
+    fresh.release()
+
+
 def _listen(session, registry, monkeypatch) -> list:
     """Run the idle session's listener to its end; the wakes it asked for."""
     woken = []

@@ -8448,8 +8448,7 @@ def test_a_stop_says_what_it_is_waiting_on(scripted, monkeypatch):
 
     if session.loop == "agex":
         assert _notices(events) == ["turn stopped"]
-        (call,) = session.call_table.calls()
-        assert call.kill_requested
+        _await(lambda: [c.kill_requested for c in session.call_table.calls()] == [True])
         return
     waiting, stopped = _notices(events)
     assert re.fullmatch(
