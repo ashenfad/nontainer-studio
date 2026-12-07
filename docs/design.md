@@ -154,9 +154,20 @@ agent gets a report: how long it ran and what it returned. A report that
 lands while the agent works reaches it with its next tool results, and
 one that lands after the turn ended starts a turn of its own, as a
 delegate's answer does ([delegation](delegation.md#waking-the-parent)).
-The transcript shows each as a `report`, one line you can open. Stopping
-a turn kills the calls it left running, so nothing they change lands;
-calls an earlier turn left running go on. A delegate's calls never come
+A report of a `test_app` call carries its captures, and that turn's
+message carries them to a model that takes images (on the agno loop;
+the agex loop names them as left out for now). The transcript shows each
+report as a `report`, one line you can open. Stopping a turn kills the
+calls it left running, so nothing they change lands; calls an earlier
+turn left running go on.
+
+A restart ends the calls that were running, but their rows still say
+running. A session opened afterwards listens for them as an idle one
+does: once a call's lease lapses (five minutes after its last beat),
+nontainer marks it lost and leaves a note naming the scratch session
+that holds its work, and that note wakes the session. Those scratch
+sessions, and those of calls whose change no longer applied (kept), are
+swept with delegates' branches, after `NONTAINER_STUDIO_DELEGATE_TTL`. A delegate's calls never come
 back early: its runner takes the turn that ends as its answer, and an
 answer written before the work ended would be wrong.
 

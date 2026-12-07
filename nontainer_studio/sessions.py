@@ -31,6 +31,7 @@ delegates (``delegates``) and publishing (``publishing``).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -298,6 +299,7 @@ class Registry(
         # naming its db, which is what can make that file an orphan —
         # so this one sweeps again itself when it takes anything.
         self.sweep_delegates()
+        self.sweep_calls()
 
     def workspace_for(self, name: str) -> Workspace:
         """The LIVE workspace for a session — the store db's ``open``.
@@ -629,7 +631,63 @@ class Registry(
                 self._forget_db(rel)
                 raise
             self._record(name, model, db=rel)
+            self._listen_for_reports(session)
             return session
+
+    def sweep_calls(self) -> list[str]:
+        """Delete the scratch sessions holding the work of calls that
+        were kept (their change no longer applied to the session) or
+        lost (their process ended), once that is
+        ``NONTAINER_STUDIO_DELEGATE_TTL`` hours old, and return them,
+        sorted. The note the agent got names the scratch session, so
+        the work stays reachable as long as an unattended delegate's
+        branch does; ``0`` hours keeps it, as it keeps delegates.
+
+        Runs where :meth:`sweep_delegates` does: when the registry opens
+        and on the server's timer. A session whose calls can't be read
+        or swept is passed over until the next pass."""
+        ttl = self.delegate_ttl
+        if ttl <= 0:
+            return []
+        with self._lock:
+            manifest = self._manifest()
+            names = sorted(set(manifest["sessions"]) | set(manifest["delegates"]))
+        swept: list[str] = []
+        for name in names:
+            try:
+                if self._store.exists(name):
+                    swept.extend(self._store.calls(name).sweep(older_than=ttl))
+            except Exception as e:  # noqa: BLE001 - the next pass tries again
+                log.info("calls: %s's kept and lost calls were not swept (%s)", name, e)
+        if swept:
+            log.info("calls: swept %s", ", ".join(sorted(swept)))
+        return sorted(swept)
+
+    def _listen_for_reports(self, session: Session) -> None:
+        """Listen for what a session's calls report from the moment it
+        opens, as an idle session does after a turn, when it opens with
+        reports waiting or calls still marked running: what comes back
+        then wakes it. A server that stopped while calls ran leaves
+        them marked running, and nontainer marks each lost, with a note
+        saying so, once its lease lapses and the table is read. A
+        delegate's runner drives its turns, so it is left to that."""
+        loop = self._loop
+        if (
+            loop is None
+            or self._stopping
+            or session.call_table is None
+            or self.is_delegate(session.name)
+        ):
+            return
+        try:
+            waiting = bool(session.reports()) or session.calls_running()
+        except Exception as e:  # noqa: BLE001 - the next turn listens again
+            log.info("open %s: its calls could not be read (%s)", session.name, e)
+            return
+        if waiting:
+            from .turns import watch_reports
+
+            loop.call_soon_threadsafe(watch_reports, session, self)
 
     @staticmethod
     def _python_config(db: Db, *, agent: bool = False) -> PythonConfig:
@@ -1110,7 +1168,15 @@ class Registry(
             call_table=call_table,
             call=call,
         )
-        return AgnoDriver(agent, inbox, name, ws)
+        from . import providers
+
+        return AgnoDriver(
+            agent,
+            inbox,
+            name,
+            ws,
+            vision=providers.supports_vision(model or self._default_model),
+        )
 
     def _loop_of(self, name: str, ws: Workspace) -> str:
         """The loop session ``name`` runs on. One holding a conversation
@@ -1333,6 +1399,11 @@ class Registry(
     @staticmethod
     def _close_session(session: Session) -> None:
         """Release one session's handles, in dependency order."""
+        watch = session.report_watch
+        if watch is not None and not watch.done():
+            # listening for the calls of a session that is going away
+            with contextlib.suppress(RuntimeError):  # its loop has closed
+                watch.get_loop().call_soon_threadsafe(watch.cancel)
         if session.delegates is not None:
             # waits for the delegates' runs; their branches stay, because
             # a delegate's work is in the store and closing the helper
@@ -1698,6 +1769,16 @@ class Registry(
             helpers = [
                 s.delegates for s in self._sessions.values() if s.delegates is not None
             ]
+            # Listening for calls' reports ends with the server: a call
+            # still running is found lost once its lease lapses.
+            listening = [
+                s.report_watch
+                for s in self._sessions.values()
+                if s.report_watch is not None and not s.report_watch.done()
+            ]
+        for watch in listening:
+            watch.cancel()
+        await asyncio.gather(*listening, return_exceptions=True)
         await asyncio.gather(*(h.aclose() for h in helpers), return_exceptions=True)
         await asyncio.to_thread(self.close)
 

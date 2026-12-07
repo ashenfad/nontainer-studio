@@ -600,7 +600,7 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
             await _maybe_wake(session, registry)
             # A call this turn left running reports by a note nothing
             # here is told of, so something has to listen for it.
-            _watch_reports(session, registry)
+            watch_reports(session, registry)
         # And after that, the session's own name, read off the
         # transcript this turn just extended. It is a second model run,
         # so it happens where it can cost nothing: the turn is over,
@@ -659,14 +659,22 @@ REPORTS_POLL = 5.0
 at whether any of them still runs: a call killed from elsewhere may end
 without a report."""
 
+END_NOTE_GRACE = 2.0
+"""Seconds to listen on once no call runs, for the note saying how the
+last one ended: nontainer records a call's end in the call table before
+it puts that note in the inbox."""
 
-def _watch_reports(session: Any, registry: Any) -> None:
-    """Listen for reports on ``session``'s calls while it is idle with
-    calls running, unless something already does."""
+
+def watch_reports(session: Any, registry: Any) -> None:
+    """Listen for reports on ``session``'s calls once it is idle, unless
+    something already does: a call it left running may report later,
+    and one that ended as the turn did may report a moment after. Not
+    for a delegate: its calls never come back early, and its runner
+    drives its turns."""
+    if session.call_table is None or registry.is_delegate(session.name):
+        return
     watch = session.report_watch
     if watch is not None and not watch.done():
-        return
-    if not session.calls_running():
         return
     session.report_watch = asyncio.create_task(_wake_on_reports(session, registry))
 
@@ -678,11 +686,13 @@ async def _wake_on_reports(session: Any, registry: Any) -> None:
     Ends when a turn starts, here or for any other reason (that turn
     reads the report, or listens again when it ends), when a report
     waits that may not wake the session (it waits for the person's next
-    message instead), and when no call runs any more. A reservation
-    holding the session (a publish, a restore) is waited out."""
+    message instead), and when no call runs any more and no report came
+    within :data:`END_NOTE_GRACE`. Reading the call table is what finds
+    a lost call (one whose process died) and puts the note about it, so
+    reports are looked for again after each read. A reservation holding
+    the session (a publish, a restore) is waited out."""
     try:
         while True:
-            await session.inbox.await_pending(timeout=REPORTS_POLL)
             if session.in_turn:
                 return
             if session.turn_lock.locked():
@@ -694,13 +704,19 @@ async def _wake_on_reports(session: Any, registry: Any) -> None:
                 if not session.turn_lock.locked():
                     return  # it may not wake: the report waits for the person
                 continue
-            if not session.calls_running():
+            if not await asyncio.to_thread(session.calls_running):
+                if not session.reports():
+                    await session.inbox.await_pending(timeout=END_NOTE_GRACE)
+                if session.reports():
+                    continue
                 return
             if session.inbox.pending():
                 # Something the person sent waits, which a turn will
                 # take; not a report, so look again later rather than
                 # at once.
                 await asyncio.sleep(REPORTS_POLL)
+            else:
+                await session.inbox.await_pending(timeout=REPORTS_POLL)
     except Exception:
         log.warning("listening for %s's calls failed", session.name, exc_info=True)
 
@@ -880,6 +896,12 @@ async def _one_turn(
             # Record that before the turn runs: a long turn must not be
             # what decides whether a delivered answer counts as recent.
             await asyncio.to_thread(snapshot)
+        if registry is not None:
+            # A voice call that started or ended since the last turn, or
+            # a message that came by voice, changes what the agent is told
+            # and offered: the loop is rebuilt for it here, between runs.
+            await asyncio.to_thread(registry.fit_to_call, session)
+        see = getattr(session.driver, "prompt_images", False)
         wake_message = (
             delegates.WAKE_MESSAGE
             if answers or notes or cut_notes
@@ -889,17 +911,15 @@ async def _one_turn(
             [delegates.answer_message(n, a) for n, a in answers]
             + [note for _, note in notes]
             + cut_notes
-            # The run's message takes text alone, so images a report
-            # carries are named as left out rather than promised.
-            + ([render(list(reports), vision=False, marked=False)] if reports else [])
+            # Images a report carries go with the message where the
+            # driver can send them; elsewhere the text names them as
+            # left out rather than promising them.
+            + ([render(list(reports), vision=see, marked=False)] if reports else [])
             + [wake_message if woken else message]
         )
-        if registry is not None:
-            # A voice call that started or ended since the last turn, or
-            # a message that came by voice, changes what the agent is told
-            # and offered: the loop is rebuilt for it here, between runs.
-            await asyncio.to_thread(registry.fit_to_call, session)
-        await _follow_run(session, session.driver.run(prompt), state)
+        await _follow_run(
+            session, session.driver.run(prompt, list(reports) if see else []), state
+        )
         failures = 0
         while state.errored is not None and not state.cancelled:
             failures += 1
