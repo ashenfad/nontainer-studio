@@ -31,7 +31,8 @@ class ManifestMixin:
         {token: {branch, session, checkpoint}}, "models": {name: spec},
         "titles": {name: {user, agent, at_seq, turns}},
         "created": {name: epoch},
-        "delegates": {child: {parent, touched, kept}}} — tolerant of the
+        "delegates": {child: {parent, touched, kept}},
+        "unsaid_calls": {name: [call id]}} — tolerant of the
         older formats that wrote ``sessions`` as a bare list and
         ``delegates`` as ``{child: parent}``, and of any key simply
         being absent.
@@ -106,6 +107,7 @@ class ManifestMixin:
             "delegates": ManifestMixin._as_delegates(
                 data.get("delegates", {}), data.get("created", {})
             ),
+            "unsaid_calls": data.get("unsaid_calls", {}),
         }
 
     @staticmethod
@@ -212,6 +214,7 @@ class ManifestMixin:
         manifest["titles"].pop(name, None)
         manifest["created"].pop(name, None)
         manifest["delegates"].pop(name, None)
+        manifest["unsaid_calls"].pop(name, None)
         self._save_manifest(manifest)
 
     @staticmethod

@@ -1306,6 +1306,7 @@ class DelegationMixin:
                 manifest["models"].pop(name, None)
                 manifest["titles"].pop(name, None)
                 manifest["created"].pop(name, None)
+                manifest["unsaid_calls"].pop(name, None)
                 # The transcript is the one thing a delegate owns
                 # OUTSIDE its branch, so the branch deletion cannot take
                 # it (see `delete`, which unlinks it for the same
