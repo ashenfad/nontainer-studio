@@ -220,6 +220,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Requires nontainer 0.21.1 and agex 0.17.** The studio keeps
+  delegates in nontainer's call table and hands their answers on through
+  `Sessions.collect`; agex 0.17 is the agex loop on that table.
+
 - **Breaking: delegates live in nontainer's call table.** Listing,
   pinning, the sweep and delivery all read a delegate's row there and its
   answer's note in the inbox; one asked before is listed and no longer
