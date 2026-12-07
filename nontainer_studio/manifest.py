@@ -31,9 +31,8 @@ class ManifestMixin:
         {token: {branch, session, checkpoint}}, "models": {name: spec},
         "titles": {name: {user, agent, at_seq, turns}},
         "created": {name: epoch},
-        "delegates": {child: {parent, touched, kept}},
-        "unsaid_calls": {name: [call id]}} — tolerant of the
-        older formats that wrote ``sessions`` as a bare list and
+        "delegates": {child: {parent}}} — tolerant of the older
+        formats that wrote ``sessions`` as a bare list and
         ``delegates`` as ``{child: parent}``, and of any key simply
         being absent.
 
@@ -41,13 +40,13 @@ class ManifestMixin:
         entry names the one it serves over. Nothing else decides a db
         path: see :meth:`_mint_db_path`.
 
-        ``delegates`` is who forked whom (see :meth:`open_delegate`),
-        plus what retention needs to be honest across a restart: when
-        anybody last dealt with that delegate, and whether somebody
-        asked to keep it (see :meth:`sweep_delegates`). It is a RECORD
-        and not a naming rule: a session is somebody's delegate because
-        the studio wrote it down when it opened one, never because of
-        what its name looks like.
+        ``delegates`` is who forked whom (see :meth:`open_delegate`): an
+        index for the rail, the depth cap and the delete cascade.
+        Everything else about a delegate (its pin, its fork point, its
+        runs) is its parent's call table's. It is a RECORD and not a
+        naming rule: a session is somebody's delegate because the studio
+        wrote it down when it opened one, never because of what its name
+        looks like.
 
         A title entry carries both tiers plus, where one was generated,
         the transcript cursor it was read from — ``at_seq`` and the
@@ -104,67 +103,26 @@ class ManifestMixin:
             "models": data.get("models", {}),
             "titles": data.get("titles", {}),
             "created": data.get("created", {}),
-            "delegates": ManifestMixin._as_delegates(
-                data.get("delegates", {}), data.get("created", {})
-            ),
-            "unsaid_calls": data.get("unsaid_calls", {}),
+            "delegates": ManifestMixin._as_delegates(data.get("delegates", {})),
         }
 
     @staticmethod
-    def _as_delegates(record: Any, created: Any) -> dict[str, dict]:
-        """The delegates record in its shape: ``{child: {"parent",
-        "touched", "kept"}}``, whatever the file held, plus ``asked``
-        (when it was asked for), ``undone`` (an edit unsaid it) and
-        ``from`` (where it was forked, when that was not its parent)
-        where a record carries them.
-
-        It began as ``{child: parent}``, which says who forked whom and
-        nothing about retention. Read one of those and the delegate
-        ages from its session's BIRTHDAY: that is the only evidence on
-        disk of when it was dealt with, and normalizing to "just now"
-        instead would move the goalposts every sweep measures against,
-        every time the file is read. A child with no birthday either
-        reads as untouched, which is the honest answer for a record
-        that says nothing — and the one that lets the sweep collect it.
-
-        Normalized on the way IN, so every reader sees one shape and
-        the old one is written back the first time anything saves.
+    def _as_delegates(record: Any) -> dict[str, dict]:
+        """The delegates record in its shape, ``{child: {"parent"}}``,
+        whatever the file held: it began as ``{child: parent}``, and
+        later records carried retention fields the call table keeps
+        now. Normalized on the way IN, so every reader sees one shape
+        and the old one is written back the first time anything saves.
         """
         if not isinstance(record, dict):
             return {}
-        births = created if isinstance(created, dict) else {}
         out: dict[str, dict] = {}
         for child, entry in record.items():
             if isinstance(entry, str):  # v1: the parent, and nothing else
                 entry = {"parent": entry}
             if not isinstance(entry, dict) or not isinstance(entry.get("parent"), str):
                 continue
-            try:
-                touched = float(entry.get("touched", births.get(child, 0.0)) or 0.0)
-            except (TypeError, ValueError):
-                touched = 0.0
-            kept = entry.get("kept")
-            out[child] = {
-                "parent": entry["parent"],
-                "touched": touched,
-                # Three answers, not two: `None` is nobody has said. A
-                # job in the parent's ledger speaks first whenever there
-                # is one (see `_freshest`); this answers for a delegate
-                # no ledger holds. An older record that carries no
-                # `kept` at all is one of those.
-                "kept": kept if kept is None else bool(kept),
-            }
-            asked = entry.get("asked")
-            if isinstance(asked, (int, float)) and not isinstance(asked, bool):
-                out[child]["asked"] = float(asked)
-            # the run a shutdown stopped, by its start (`cut_delegates`)
-            cut = entry.get("cut")
-            if isinstance(cut, (int, float)) and not isinstance(cut, bool):
-                out[child]["cut"] = float(cut)
-            if entry.get("undone") is True:
-                out[child]["undone"] = True
-            if isinstance(entry.get("from"), str) and entry["from"]:
-                out[child]["from"] = entry["from"]
+            out[child] = {"parent": entry["parent"]}
         return out
 
     def _load_manifest(self) -> set[str]:
@@ -214,7 +172,6 @@ class ManifestMixin:
         manifest["titles"].pop(name, None)
         manifest["created"].pop(name, None)
         manifest["delegates"].pop(name, None)
-        manifest["unsaid_calls"].pop(name, None)
         self._save_manifest(manifest)
 
     @staticmethod

@@ -331,21 +331,21 @@ def _retention_primer(hours: float) -> str:
     """What a delegating agent can only be told by whoever schedules
     the sweep.
 
-    The `sessions` tool's own description says `keep` exists. What it
+    The `sessions` tool's own description says `pin` exists. What it
     cannot say is whether anything ever sweeps, and on what clock:
     retention is a branch the embedder deletes, so the number and the
     fact that it is on belong to the studio. Empty when the sweep is
-    off — an agent told to keep what nothing collects would spend
+    off — an agent told to pin what nothing collects would spend
     calls on it.
     """
     if hours <= 0:
         return ""
     return (
-        f" A delegate's branch is not yours forever: one nobody has dealt "
-        f"with for {_hours(hours)} is swept, and its answer goes with it. "
-        "Reading an answer is dealing with it, and so is `sessions keep`, "
-        "which exempts a delegate from the sweep for good — keep the ones "
-        "whose branch you mean to merge later."
+        f" A delegate's branch is not yours forever: one left idle for "
+        f"{_hours(hours)} (not asked, resumed or pinned since its last run "
+        "ended) is swept, and its answer goes with it. Reading an answer "
+        "does not count. `sessions pin` exempts a delegate from the sweep "
+        "for good: pin the ones whose branch you mean to merge later."
     )
 
 
@@ -409,7 +409,7 @@ def _depth_refusal(cap: int) -> str:
         "this session is already that deep, so there is no fork to hand this "
         "to. Do the task yourself, or answer with what you have found — your "
         "reply is the whole of what reaches the session that asked. "
-        "list, result, keep, cancel, published and others still work."
+        "list, result, pin, cancel, published and others still work."
     )
 
 

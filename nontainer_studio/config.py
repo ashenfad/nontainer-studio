@@ -8,12 +8,10 @@ set one before the thing it governs is built.
 
 from __future__ import annotations
 
-import dataclasses
 import functools
 import os
 import sys
 import threading
-import weakref
 from pathlib import Path
 from typing import Any, Callable
 
@@ -320,38 +318,6 @@ def _agex_installed() -> bool:
     import importlib.util
 
     return importlib.util.find_spec("agex") is not None
-
-
-_WORLD_TASKS: weakref.WeakValueDictionary[str, Any] = weakref.WeakValueDictionary()
-"""Each open world's ``agex`` (agex's ``AgentTasks``), by the world's
-session name: a stop finds the helpers of a call running on a fork of
-the session by the fork's name, which agex's ``cancel_tasks`` can't,
-since it takes the world itself."""
-
-_WORLD_TASKS_LOCK = threading.Lock()
-
-
-def tracked_tasks(tasks: Any) -> Any:
-    """``tasks`` (agex's ``agent_tasks`` host object) with each world's
-    ``agex`` kept by the world's session name as the world opens, forks
-    included, for :func:`cancel_world_tasks`."""
-    build = tasks.factory
-
-    def factory(ws: Workspace) -> Any:
-        made = build(ws)
-        with _WORLD_TASKS_LOCK:
-            _WORLD_TASKS[ws.session] = made
-        return made
-
-    return dataclasses.replace(tasks, factory=factory)
-
-
-def cancel_world_tasks(sessions: set[str]) -> int:
-    """Stop the helpers the ``agex`` of the open worlds named
-    ``sessions`` has running; how many were running."""
-    with _WORLD_TASKS_LOCK:
-        found = [_WORLD_TASKS.get(name) for name in sessions]
-    return sum(tasks.cancel() for tasks in found if tasks is not None)
 
 
 def trace_sources() -> dict[str, Any]:

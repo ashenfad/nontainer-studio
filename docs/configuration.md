@@ -345,7 +345,7 @@ agent's `say` calls.
 
 | name | default | what it does |
 |---|---|---|
-| `NONTAINER_STUDIO_DELEGATE_TTL` | `24` | hours a delegate's branch is kept after anyone last dealt with it, and a kept or lost call's scratch session after it ended; `0` turns the sweep off |
+| `NONTAINER_STUDIO_DELEGATE_TTL` | `24` | hours a delegate's branch is kept after it was last asked, resumed or pinned or its last run ended, and a held or lost call's scratch session after it ended; `0` turns the sweep off |
 | `NONTAINER_STUDIO_DELEGATE_DEPTH` | `2` | how deep delegation may nest, in hops from the session a human started; `0` turns the cap off |
 | `NONTAINER_STUDIO_DELEGATE_TOOL_CALLS` | `60` | tool calls one delegate turn may spend; `0` turns the cap off |
 | `NONTAINER_STUDIO_DELEGATE_WAKES` | `10` | turns delegates' answers and calls' reports may start on an idle session before the human writes again; `0` turns waking off |

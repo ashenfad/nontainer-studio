@@ -746,11 +746,9 @@ export async function loadDelegates(name) {
     return (await api(`/api/sessions/${name}/delegates`)).delegates
 }
 
-/** Keep a delegate's branch from the retention sweep, or let it go
- * again. Returns the row as the server reads it from here on — a keep
- * is recorded whether or not a live job took the flag, and an un-keep
- * is that record alone. */
-export async function setDelegateKept(name, child, kept) {
-    const res = await api(`/api/sessions/${name}/delegates/${child}/keep`, { kept })
+/** Pin a delegate's branch against the retention sweep, or let it go
+ * again. Returns the row as the server reads it from here on. */
+export async function setDelegatePinned(name, child, pinned) {
+    const res = await api(`/api/sessions/${name}/delegates/${child}/pin`, { pinned })
     return res.delegate
 }

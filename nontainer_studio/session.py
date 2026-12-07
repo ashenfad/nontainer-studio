@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import sqlite3
 import threading
 import time
@@ -19,25 +18,12 @@ from typing import Any
 
 from nontainer import Workspace
 from nontainer.apps import AppRuntime
-from nontainer.errors import (
-    JobRunning,
-    SessionIdError,
-    SessionsError,
-)
+from nontainer.calltable import note_parts
+from nontainer.errors import SessionIdError
 from nontainer.inbox import Inbox, Note
 
 from .calls import CallContext
 from .config import _delegate_wakes
-
-_CALL_NOTE = re.compile(r"^call-([^-]+)-(?:end\..*|lost)$")
-"""The id nontainer gives the note about a call: ``call-<id>-end.<owner>``
-for one that came back early and has ended, ``call-<id>-lost`` for one
-whose process died."""
-
-END_NOTE_GRACE = 2.0
-"""Seconds to wait, once a call has ended, for the note saying how it
-ended: nontainer records a call's end in the call table before it puts
-that note in the inbox."""
 
 log = logging.getLogger(__name__)
 
@@ -227,10 +213,6 @@ class Session:
     """Why the running turn's task is being cut, when that is a stop
     rather than the studio shutting down: what its run is kept with."""
 
-    turn_started: float = 0.0
-    """When the session's latest turn began (``time.time()``): the
-    delegates a stop takes with it are the ones asked for since."""
-
     running_call: tuple[str, float] | None = None
     """The tool call in flight, by name and when it started
     (``time.monotonic()``): what a stop waits on when it waits."""
@@ -253,12 +235,12 @@ class Session:
     of date (``CallsMixin.fit_to_call``)."""
 
     delegates: Any = None
-    """This session's ``nontainer.sessions.Sessions`` — the job table
-    over the delegates it forked, and the object the ``sessions`` tool
-    was registered against. Built here rather than left to the adapter
-    because the studio owns both ends of it: notification (a rail
-    indicator, the answer injected next turn) reads these jobs, and
-    closing the session has to join their workers."""
+    """This session's ``nontainer.sessions.Sessions``, the object the
+    ``sessions`` tool was registered against. Built here rather than
+    left to the adapter because the studio owns both ends of it: its
+    jobs are rows in :attr:`call_table`, each answer comes back as a
+    note in :attr:`inbox`, and closing the session has to join their
+    workers."""
 
     in_turn: bool = False
     """Whether the holder of ``turn_lock`` is an agent turn.
@@ -270,12 +252,6 @@ class Session:
     reservation has no delivery to make, so a message arriving then is
     refused rather than left queued for nobody.
     """
-
-    undone_delegates: set = field(default_factory=set)
-    """Delegates an edit unsaid: asked after the message it rewound to,
-    so the conversation that exists now never asked for them. Their
-    answers are never delivered and they are listed nowhere; their
-    branches stay, and age out like any other."""
 
     wakes_left: int = field(default_factory=_delegate_wakes)
     """Turns delegates' answers may still start before the human speaks
@@ -299,42 +275,112 @@ class Session:
 
     returned_answers: list = field(default_factory=list, repr=False)
     """Delegates' answers the `sessions` tool has returned as a call's
-    result, held as ``(result, job, answer)`` until the run reports
-    that call ended (see :meth:`take_returned`)."""
+    result, held as ``(result, answer)`` until the run reports that call
+    ended (see :meth:`take_returned`)."""
 
     _returned: threading.Lock = field(default_factory=threading.Lock, repr=False)
     """Guards ``returned_answers``: the tool adds to it on its worker
     thread while the turn takes from it on the loop."""
 
-    def hold_returned(self, result: str, answers: list[tuple[Any, Any]]) -> None:
-        """Hold ``answers`` (job, answer pairs) the `sessions` tool is
-        returning as ``result``. They are not delivered yet: a run cut
-        short can drop the result it was handed, and the model would
-        never read an answer the transcript calls delivered."""
+    def hold_returned(self, result: str, answers: list[Any]) -> None:
+        """Hold ``answers`` the `sessions` tool is returning as
+        ``result``, until the run reports the call ended: the transcript
+        shows each as a `delegate` event then, and a run cut short
+        before then may have dropped the result."""
         with self._returned:
-            self.returned_answers.extend(
-                (result, job, answer) for job, answer in answers
-            )
+            self.returned_answers.extend((result, answer) for answer in answers)
 
-    def take_returned(self, result: str) -> list[tuple[Any, Any]]:
+    def take_returned(self, result: str) -> list[Any]:
         """The answers held for a `sessions` call that ended with
-        ``result``, no longer held. The run reporting the call's end is
-        what says the model got its result. A loop may send the result
-        on with delivered notes after it, so a held result is matched
-        within the one reported."""
+        ``result``, no longer held. A loop may send the result on with
+        delivered notes after it, so a held result is matched within the
+        one reported."""
         with self._returned:
-            taken = [(j, a) for r, j, a in self.returned_answers if r in result]
+            taken = [a for r, a in self.returned_answers if r in result]
             self.returned_answers = [
                 held for held in self.returned_answers if held[0] not in result
             ]
         return taken
 
-    def drop_returned(self) -> None:
-        """Forget the answers held for calls no run reported ending:
-        their results were dropped with the run, and the answers are
-        still unread."""
+    def shows(self, answer: Any) -> bool:
+        """Whether the visible transcript already shows ``answer``: a
+        `delegate` event of its delegate, from the run that wrote it. A
+        delegate given a second task answers again under its name from a
+        new run, which an earlier answer's event does not cover. The
+        in-memory tail answers first; when it is full and has no such
+        event, so does the whole log."""
+        started = (answer.provenance or {}).get("started")
+
+        def shown(events: list[dict]) -> bool:
+            return any(
+                e.get("type") == "delegate"
+                and e.get("name") == answer.branch
+                and e.get("started") == started
+                for _, e in _visible(events)
+            )
+
+        if shown(self.snapshot()):
+            return True
+        if len(self.events) >= MAX_EVENTS and self.log_path is not None:
+            return shown(_read_log(self.log_path))
+        return False
+
+    def redeliver(self, names: Iterable[str]) -> list[str]:
+        """Queue again the latest answers of delegates ``names``, which
+        the conversation as it stands has not read; the names queued.
+
+        Two things unsay a delivery. An edit cuts the turn an answer
+        reached, out of the files, the agent's memory and the visible
+        transcript at once, while the inbox remembers the note as read.
+        And a waited ask or a `sessions result` takes the answer's note
+        back when the tool returns it, so a run cut short before the
+        call's result landed drops an answer nobody read. Either way the
+        next turn has to carry it, or the conversation is missing it for
+        good. A delegate whose ask was unsaid too, or that is at work
+        again (its next answer is on its way), is left alone, and so is
+        one whose answer is still waiting to be read."""
+        table = self.call_table
+        if table is None:
+            return []
+        latest: dict[str, Any] = {}
+        for call in table.calls():  # oldest first
+            if call.child is not None:
+                latest[call.child] = call
+        waiting = {note.call for note in self.inbox.pending()}
+        queued = []
+        for name in sorted(set(names)):
+            row = latest.get(name)
+            if row is None or row.running or row.quiet or row.id in waiting:
+                continue
+            try:
+                output = (
+                    table.records.outputs([row.id]).get(row.id)
+                    if row.state == "done"
+                    else None
+                )
+                text, label, extra = note_parts(row, output)
+                self.inbox.put(
+                    text, kind="mechanism", label=label, call=row.id, **extra
+                )
+            except Exception:  # noqa: BLE001 - the others still go back
+                log.warning(
+                    "%s: could not queue %s's answer again",
+                    self.name,
+                    name,
+                    exc_info=True,
+                )
+                continue
+            queued.append(name)
+        return queued
+
+    def requeue_returned(self) -> list[str]:
+        """Queue again the answers held for calls no run reported
+        ending, no longer held: the model never read them
+        (:meth:`redeliver`)."""
         with self._returned:
+            held = [answer.branch for _, answer in self.returned_answers]
             self.returned_answers = []
+        return self.redeliver(held) if held else []
 
     inbox: Inbox = field(default_factory=Inbox)
     """Messages queued while a turn runs, delivered to the model with
@@ -355,55 +401,48 @@ class Session:
     """
 
     call_table: Any = None
-    """The calls the session's tools run (``nontainer.calltable``): what
-    the agent's ``ws-ps`` lists and kills, and what the stop button
-    kills. A call the person spoke over came back still running and
-    runs on here; how it ended is a note in :attr:`inbox`."""
+    """The session's call table (``store.calls(session)``): the calls
+    its tools run and its delegates' runs, one row each. It is what the
+    agent's ``ws-ps`` lists and kills, what a stop and an edit cancel,
+    and where each delegate's record (its pin, its fork point) is kept.
+    A call the person spoke over came back still running and runs on
+    here; how it ended, like a delegate's answer, is a note in
+    :attr:`inbox`."""
 
     report_watch: asyncio.Task | None = field(default=None, repr=False)
-    """While the session is idle with calls it left running, the task
-    that starts a turn when one of them reports (``turns``)."""
-
-    unsaid_calls: set[str] = field(default_factory=set, repr=False)
-    """Calls an edit or a restore unsaid (killed, as part of the
-    conversation it rewound past): what they report is withdrawn, not
-    delivered."""
+    """While the session is idle with calls or delegates it left
+    running, the task that starts a turn when one of them reports
+    (``turns``)."""
 
     def reports(self) -> list[Note]:
         """The notes waiting in the inbox that the person did not send:
-        the workspace reporting on the agent's calls (one that ended
-        after it came back, one that was lost). They start a woken turn,
-        as delegates' answers do. Reports on calls an edit unsaid are
-        left out (:meth:`drop_unsaid_reports` withdraws them)."""
-        return [
-            note
-            for note in self.inbox.pending()
-            if note.kind != "principal" and not self._unsaid(note)
-        ]
+        delegates' answers, and the workspace reporting on the agent's
+        calls (one that ended after it came back, one that was lost).
+        They start a woken turn."""
+        return [note for note in self.inbox.pending() if note.kind != "principal"]
 
-    def drop_unsaid_reports(self) -> set[str]:
-        """Withdraw the waiting reports on calls an edit or a restore
-        unsaid, so nothing delivers them; the ids of the calls they were
-        about."""
-        dropped: set[str] = set()
-        if not self.unsaid_calls:
-            return dropped
-        for note in self.inbox.pending():
-            match = _CALL_NOTE.match(note.id)
-            if match is None or match.group(1) not in self.unsaid_calls:
-                continue
-            if self.inbox.withdraw(note.id):
-                dropped.add(match.group(1))
-        return dropped
-
-    def _unsaid(self, note: Note) -> bool:
-        match = _CALL_NOTE.match(note.id)
-        return match is not None and match.group(1) in self.unsaid_calls
+    def answers(self) -> list[Note]:
+        """Those of :meth:`reports` that carry a delegate's answer."""
+        return [note for note in self.reports() if note.answer is not None]
 
     def calls_running(self) -> bool:
-        """Whether a call this session's tools started still runs."""
+        """Whether a call or a delegate this session started still runs,
+        or has ended and has yet to report: a delegate's run is recorded
+        as ended a moment before the note with its answer is put
+        (``Call.noted``).
+
+        Reconciles the table first: a row whose process died (a server
+        stopped mid-call) reads running until a reconcile marks it lost
+        and puts the note saying so."""
         table = self.call_table
-        return table is not None and any(call.running for call in table.calls())
+        if table is None:
+            return False
+        table.reconcile()
+        return any(
+            call.running
+            or (call.child is not None and not call.noted and not call.quiet)
+            for call in table.calls()
+        )
 
     log_path: Path | None = None
     """Durable transcript: the COMPACTED event stream, appended at
@@ -537,119 +576,6 @@ class Session:
     def busy(self) -> bool:
         return self.turn_lock.locked()
 
-    def answered_delegates(self) -> list:
-        """Delegate jobs with an answer this session has not read yet.
-
-        A cancelled job is among them only when its cancel kept an
-        earlier answer (``Job.answer_kept``): one that landed unread
-        before the delegate was resumed, and that the run the cancel
-        stopped was carrying. Otherwise cancelling means the answer is
-        discarded when it arrives, so there is nothing to deliver and
-        nothing to keep waiting for. An EXPIRED job is never among them:
-        a delegate's branch is retained on an idle TTL, and a job whose
-        branch was swept has had its answer dropped with it — asking for
-        it raises. Both are the same rule, which is that this lists what
-        a turn could actually deliver, so it is also what the rail's
-        count means. Nor is one an edit unsaid: the conversation that
-        exists now never asked for it.
-
-        Read per ANSWER, not per delegate: a delegate given a second
-        task (a resume) answers again under the same name, and the
-        transcript showing its first answer says nothing about this
-        one (see :meth:`_shows`)."""
-        if self.delegates is None:
-            return []
-        done = [
-            job
-            for job in self.delegates.list()
-            if _has_answer(job) and job.name not in self.undone_delegates
-        ]
-        unread = self._unshown(done)
-        return [job for job in done if job.name in unread]
-
-    def shows_answer(self, job: Any) -> bool:
-        """Whether the transcript shows ``job``'s current answer."""
-        return not self._unshown([job])
-
-    def _unshown(self, jobs: list) -> set:
-        """Names of those of ``jobs`` whose current answer the
-        transcript does not show — the tail, then the whole log when
-        the tail is full and cannot answer (as :meth:`undelivered`)."""
-        shown = _deliveries(self.snapshot())
-        missing = {job.name for job in jobs if not _shows(shown, job)}
-        if missing and len(self.events) >= MAX_EVENTS and self.log_path is not None:
-            shown = _deliveries(_read_log(self.log_path))
-            missing = {
-                job.name
-                for job in jobs
-                if job.name in missing and not _shows(shown, job)
-            }
-        return missing
-
-    def delivered_delegates(self) -> set:
-        """Job names whose answers the transcript still shows.
-
-        Delivery is a fact of the TRANSCRIPT, not of memory. An edit
-        rewinds the files, the agent's memory and the visible transcript
-        together, so an answer whose `delegate` event went with them has
-        not been delivered to the conversation that exists now, and the
-        next turn has to carry it again — a flag set when it was first
-        shown would say otherwise and lose it for good. Read through the
-        truncate projection for the same reason every other reader of
-        "what the transcript now says" does: the log is append-only, and
-        a cut is an event rather than a deletion.
-        """
-        return self._delivered_in(self.snapshot())
-
-    @staticmethod
-    def _delivered_in(events: list) -> set:
-        return {
-            event["name"]
-            for _, event in _visible(events)
-            if event.get("type") == "delegate" and event.get("name")
-        }
-
-    def undelivered(self, names: Iterable[str]) -> set:
-        """Those of ``names`` whose answers the transcript does not
-        show.
-
-        Memory holds the transcript's tail, ``MAX_EVENTS`` long, and a
-        restart reloads only that much; a delivery older than the
-        window is on disk and not in the list. So a name the tail does
-        not show is checked against the whole log before it counts as
-        undelivered, and only then: the log is read when the tail is
-        full and a name is missing from it, which is the one case the
-        tail cannot answer. A rewind still unsays a delivery either
-        way, since the log is read through the same truncate projection.
-        """
-        missing = set(names) - self.delivered_delegates()
-        if missing and len(self.events) >= MAX_EVENTS and self.log_path is not None:
-            missing -= self._delivered_in(_read_log(self.log_path))
-        return missing
-
-    def take_delegate_answers(self) -> list:
-        """Those answers, as ``(job name, Answer)``.
-
-        Nothing is marked here: the caller emits a `delegate` event per
-        answer, and that event IS the record of delivery. So a turn that
-        dies between collecting and emitting delivers again next turn,
-        rather than dropping an answer nobody ever read."""
-        out = []
-        for job in self.answered_delegates():
-            try:
-                answer = self.delegates.result(job.name)
-            except (JobRunning, SessionsError):
-                # Raced the landing, or the job was cancelled or its
-                # branch swept between the listing and here (an expired
-                # job raises `BranchExpired`, which is a `SessionsError`).
-                # Skip it: an unfinished job belongs on a later turn, and
-                # a cancelled one that kept no answer, or an expired one,
-                # is never asked for again — neither is listed as
-                # deliverable once its status says so.
-                continue
-            out.append((job.name, answer))
-        return out
-
 
 def _wake(loop: asyncio.AbstractEventLoop, waiter: asyncio.Future) -> None:
     """Resolve a follower's ``waiter`` on its own loop; a loop already
@@ -668,46 +594,6 @@ def _wake(loop: asyncio.AbstractEventLoop, waiter: asyncio.Future) -> None:
 def _load_events(log_path: Path | None) -> list[dict]:
     """Reload a prior run's transcript tail."""
     return _read_log(log_path)[-MAX_EVENTS:]
-
-
-def _has_answer(job: Any) -> bool:
-    """Whether ``job`` holds an answer a turn could deliver: it finished
-    and its branch is still there, or a cancel kept an earlier answer."""
-    if job.status == "cancelled":
-        return job.answer_kept
-    return job.status not in ("running", "expired")
-
-
-def _deliveries(events: list) -> dict[str, list[tuple[Any, Any]]]:
-    """``name -> [(started, ts), ...]`` for the `delegate` events the
-    transcript shows: which answer each delivered, by the ``started``
-    of the run that wrote it, and when it was written."""
-    out: dict[str, list[tuple[Any, Any]]] = {}
-    for _, event in _visible(events):
-        if event.get("type") == "delegate" and event.get("name"):
-            out.setdefault(event["name"], []).append(
-                (event.get("started"), event.get("ts"))
-            )
-    return out
-
-
-def _shows(shown: dict, job: Any) -> bool:
-    """Whether ``shown`` (see :func:`_deliveries`) holds ``job``'s
-    current answer.
-
-    An answer is named by its delegate and the start of the run that
-    wrote it. A delegate resumed with a second task keeps its name and
-    starts a new run, so its first answer's event does not cover the
-    second, which would otherwise never wake the session or reach it.
-    An event written before events carried ``started`` covers whatever
-    answer had landed by the time it was written."""
-    for started, ts in shown.get(job.name, ()):
-        if started is not None:
-            if started == job.started:
-                return True
-        elif ts is None or job.finished is None or ts >= job.finished:
-            return True
-    return False
 
 
 def _visible(events: list[dict]) -> list[tuple[int, dict]]:

@@ -1433,19 +1433,19 @@ def test_the_strip_shows_a_delegate_at_work_until_its_answer_lands(page, server)
     expect(page.locator(".delegate-bar")).to_be_visible(timeout=10000)
 
 
-def test_the_rail_lists_a_sessions_delegates_and_keeps_one(page, server):
+def test_the_rail_lists_a_sessions_delegates_and_pins_one(page, server):
     """A delegate is not a rail row, but its branch ages out on the
     studio's retention TTL — so the human can see what this session
-    delegated, and say `keep` about one, from the rail."""
-    page.goto(f"{server}/?session=e2e-keep")
+    delegated, and pin one, from the rail."""
+    page.goto(f"{server}/?session=e2e-pin")
     _send(
         page,
         '!tool sessions {"action": "ask", "name": "scout", '
         '"task": "!text Had a look."}\n'
         "!text Sent a scout.",
     )
-    _title(server, "e2e-keep", "keeper")
-    row = page.locator(".rail .row", has_text="keeper")
+    _title(server, "e2e-pin", "pinner")
+    row = page.locator(".rail .row", has_text="pinner")
     expect(row.locator(".dot.answered")).to_be_visible(timeout=20000)
 
     row.hover()  # the count is in the hover tray
@@ -1454,13 +1454,8 @@ def test_the_rail_lists_a_sessions_delegates_and_keeps_one(page, server):
     expect(listed).to_have_count(1, timeout=10000)
     expect(listed).to_contain_text("scout")
 
-    listed.locator("button.keep").click()
-    expect(listed.locator("button.keep.on")).to_be_visible(timeout=10000)
-
-    # the record is what outlives the job table the badge reads from,
-    # so that is where a keep has to land
-    record = json.loads((server.store / "sessions.json").read_text())["delegates"]
-    assert record["e2e-keep.scout"]["kept"] is True
+    listed.locator("button.pin").click()
+    expect(listed.locator("button.pin.on")).to_be_visible(timeout=10000)
 
 
 def test_the_title_has_the_row_and_the_actions_ride_over_it(page, server):
@@ -1531,9 +1526,9 @@ def test_a_delegate_opens_read_only_and_the_crumb_leads_back(page, server):
     expect(bar).to_be_visible(timeout=20000)
     expect(bar).to_contain_text("back to driller")
     expect(bar).to_contain_text("answered")
-    # when the sweep may take it, beside the keep that stops it
+    # when the sweep may take it, beside the pin that stops it
     expect(bar.locator(".expiry")).to_contain_text("expires in 23h")
-    expect(bar.locator("button.keep")).to_have_text("keep")
+    expect(bar.locator("button.pin")).to_have_text("pin")
     # no composer, and no handle that would rewind the transcript: there
     # is nothing here for a human to say
     expect(page.locator(".input-wrap")).to_have_count(0)

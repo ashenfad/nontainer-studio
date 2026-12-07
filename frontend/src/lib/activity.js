@@ -71,8 +71,8 @@ export function stepLine(tool) {
                     return { verb: 'Checked on delegates', subject: '', code: false }
                 case 'cancel':
                     return { verb: `Cancelled ${who}`, subject: '', code: false }
-                case 'keep':
-                    return { verb: `Kept ${who}`, subject: '', code: false }
+                case 'pin':
+                    return { verb: `Pinned ${who}`, subject: '', code: false }
                 case 'published':
                     return { verb: 'Listed the published apps', subject: '', code: false }
                 default:

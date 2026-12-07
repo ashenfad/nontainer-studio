@@ -169,7 +169,7 @@ running. A session opened afterwards listens for them as an idle one
 does: once a call's lease lapses (five minutes after its last beat),
 nontainer marks it lost and leaves a note naming the scratch session
 that holds its work, and that note wakes the session. Those scratch
-sessions, and those of calls whose change no longer applied (kept), are
+sessions, and those of calls whose change no longer applied (held), are
 swept with delegates' branches, after `NONTAINER_STUDIO_DELEGATE_TTL`. A delegate's calls never come
 back early: its runner takes the turn that ends as its answer, and an
 answer written before the work ended would be wrong.

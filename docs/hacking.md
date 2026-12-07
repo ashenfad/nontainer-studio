@@ -75,7 +75,7 @@ would rewrite a transcript the parent is still reading. Reading verbs,
 | `/api/sessions/{name}/restore` | POST | **human** — rewind to one of this session's own publishes; no new turn is started |
 | `/api/sessions/{name}/fork` | POST | branch into a new session; `{"conversation": "fresh"}` drops the memory and transcript |
 | `/api/sessions/{name}/delegates` | GET | what this session delegated and what became of each — the listing behind the rail's ⑂ badge |
-| `/api/sessions/{name}/delegates/{child}/keep` | POST | exempt a delegate's branch from the retention sweep; `{"kept": false}` un-keeps |
+| `/api/sessions/{name}/delegates/{child}/pin` | POST | pin a delegate's branch against the retention sweep; `{"pinned": false}` unpins |
 | `/api/apps` | GET | every published app |
 | `/api/apps/{token}/current` | POST | repoint an app's URL at one of its versions |
 | `/api/apps/{token}/description` | POST | the human's own words for an app; blank clears them |
@@ -117,7 +117,7 @@ event carries its sequence number as its cursor.
 | `interject` | `id`, `text` | a message you queued mid-turn has just been handed to the model. No `head`: the turn it landed in began before you said it, so it is not an edit anchor |
 | `wake` | `head` | a turn starts that nobody spoke to start: delegates' answers or calls' reports woke the session. Like `user`, `head` is the commit before it |
 | `report` | `id`, `label`, `text`, `images` | a call that came back early has ended and what it returned has been handed to the model. `label` names the mechanism (`ws-ps`), `images` counts the images it returned |
-| `delegate` | `name`, `status`, `text` | a delegate's answer reached the model, or a note about one a restart orphaned (`status: "unanswered"`) |
+| `delegate` | `name`, `status`, `text` | a delegate's answer reached the model, or the note saying its run was stopped or lost |
 | `text` | `delta` | a chunk of the agent's prose |
 | `thinking` | `delta` | a chunk of reasoning, from native model thinking or agno's reasoning manager |
 | `tool_start` | `name`, `args` | a tool call begins; `args` are shaped and shortened for display |

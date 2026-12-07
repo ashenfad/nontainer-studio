@@ -37,7 +37,6 @@ from .session import ReservedSessionError, SweptSessionError
 from .sessions import Registry
 from .turns import (
     _run_turn,
-    _wake_on_answers,
     stop,
 )
 
@@ -50,7 +49,7 @@ HTTP_VERBS = ["GET", "POST", "PUT", "DELETE", "PATCH"]
 
 
 DELEGATE_SWEEP_EVERY = 3600
-"""Seconds between delegate retention sweeps.
+"""Seconds between retention sweeps.
 
 Not a setting. The TTL is the decision a human makes; how often the
 reaper looks is the studio's own business, and an hour is finer than
@@ -62,9 +61,9 @@ whatever it deletes.
 async def _sweep_delegates_forever(
     registry: Registry, every: float = DELEGATE_SWEEP_EVERY
 ) -> None:
-    """Run the retention sweeps on a timer for as long as the server is
+    """Run the retention sweep on a timer for as long as the server is
     up: delegates' branches, and the scratch sessions of calls that were
-    kept or lost. The registry sweeps once at open, so this sleeps first.
+    held or lost. The registry sweeps once at open, so this sleeps first.
 
     Nothing may escape the loop: a pass that fails — a branch held
     open, a manifest half-written — costs that pass and not the
@@ -74,13 +73,9 @@ async def _sweep_delegates_forever(
     while True:
         await asyncio.sleep(every)
         try:
-            await anyio.to_thread.run_sync(registry.sweep_delegates)
+            await anyio.to_thread.run_sync(registry.sweep)
         except Exception as e:  # noqa: BLE001 - the schedule outlives a bad pass
-            log.warning("delegate sweep failed: %s", e)
-        try:
-            await anyio.to_thread.run_sync(registry.sweep_calls)
-        except Exception as e:  # noqa: BLE001 - the schedule outlives a bad pass
-            log.warning("call sweep failed: %s", e)
+            log.warning("retention sweep failed: %s", e)
 
 
 #: The snapshots the request being served has acquired, so the wrapper
@@ -1066,17 +1061,17 @@ def build_app(registry: Registry) -> Starlette:
         return JSONResponse({"delegates": rows})
 
     @with_session
-    async def keep_delegate(request: Any, session: Any) -> JSONResponse:
-        """Keep a delegate's branch from the retention sweep, or let it
-        go again. `{"kept": false}` un-keeps."""
+    async def pin_delegate(request: Any, session: Any) -> JSONResponse:
+        """Pin a delegate's branch against the retention sweep, or let it
+        go again. `{"pinned": false}` unpins."""
         child = request.path_params["child"]
         body = await request.json()
         try:
             row = await anyio.to_thread.run_sync(
-                registry.keep_delegate,
+                registry.pin_delegate,
                 session.name,
                 child,
-                bool(body.get("kept", True)),
+                bool(body.get("pinned", True)),
             )
         except KeyError:
             return JSONResponse(
@@ -1133,13 +1128,9 @@ def build_app(registry: Registry) -> Starlette:
             if registry.delegate_ttl > 0
             else None
         )
-        # Delegates' answers wake idle sessions, as each one lands.
-        waker = asyncio.create_task(_wake_on_answers(registry))
         try:
             yield
         finally:
-            waker.cancel()
-            await asyncio.gather(waker, return_exceptions=True)
             if sweeper is not None:
                 sweeper.cancel()
                 await asyncio.gather(sweeper, return_exceptions=True)
@@ -1178,8 +1169,8 @@ def build_app(registry: Registry) -> Starlette:
             Route("/api/sessions/{name}/fork", fork, methods=["POST"]),
             Route("/api/sessions/{name}/delegates", session_delegates, methods=["GET"]),
             Route(
-                "/api/sessions/{name}/delegates/{child}/keep",
-                keep_delegate,
+                "/api/sessions/{name}/delegates/{child}/pin",
+                pin_delegate,
                 methods=["POST"],
             ),
             Route("/api/apps", list_apps, methods=["GET"]),

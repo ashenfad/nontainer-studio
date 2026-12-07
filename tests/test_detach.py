@@ -4,9 +4,9 @@ running so the agent can answer them, and how it ended reaches the
 agent as a report that wakes the session if it is idle by then."""
 
 import asyncio
+import dataclasses
 import json
 import struct
-import threading
 import time
 import zlib
 from types import SimpleNamespace
@@ -214,20 +214,46 @@ def test_a_report_may_wake_an_idle_session(registry):
 
 
 def test_a_stop_kills_the_calls_its_turn_left_running(registry):
-    """The stop button ends what the turn set going: a call it started
-    that still runs is killed, so nothing it changes lands. One an
-    earlier turn started goes on."""
+    """The stop button ends what the turn set going: a call its turn
+    attempt started that still runs is killed, so nothing it changes
+    lands, and one on its way starts nothing. One an earlier turn
+    started goes on."""
+    from nontainer import ScopeClosed
+
     session = registry.open("s1")
     table = session.call_table
-    earlier = table.start("terminal", "python train.py")
-    session.turn_started = time.time()
-    time.sleep(0.01)
-    this_turn = table.start("run_python", "import time; time.sleep(60)")
-    assert turns._stop_calls(session) == [this_turn.id]
+    earlier = table.start("terminal", "python train.py", scope="turn-a", run="r1")
+    this_turn = table.start(
+        "run_python", "import time; time.sleep(60)", scope="turn-b", run="r2"
+    )
+    turns._close_scope(session, "turn-b")
     assert this_turn.killed
     assert not earlier.killed
+    with pytest.raises(ScopeClosed):
+        table.start("terminal", "ls", scope="turn-b", run="r2")
     for live in (earlier, this_turn):
         live.release()
+
+
+def test_a_stop_closes_the_open_turns_scope(registry):
+    """The stop reads the scope off the turn open on the workspace, so a
+    call its turn starts after the stop is refused."""
+    from nontainer import ScopeClosed
+
+    session = registry.open("s1")
+
+    class Driver:
+        async def cancel(self, run_id, reason):
+            pass
+
+    session.driver = Driver()
+    turn = session.ws.turns.begin("r1")
+    try:
+        asyncio.run(turns.stop(session))
+        with pytest.raises(ScopeClosed):
+            session.call_table.start("terminal", "ls", scope=turn.scope)
+    finally:
+        turn.end("cancelled")
 
 
 def test_a_report_waiting_goes_with_the_person_s_next_message(registry):
@@ -271,41 +297,30 @@ def test_taking_reports_leaves_what_the_person_queued(registry):
     assert turns._take_reports(session) == []
 
 
-def test_an_edit_unsays_the_calls_started_after_its_message(registry, monkeypatch):
-    """Rewinding to a message unsays the calls started after it: one
-    still running is killed, and what any of them reports is withdrawn,
-    then or later, instead of waking the session. A call started before
-    the message goes on."""
+def test_an_edit_unsays_the_calls_its_cut_turns_started(registry, monkeypatch):
+    """Rewinding past a turn unsays the calls it started: one still
+    running is stopped quietly, and what any of them reported is
+    withdrawn instead of waking the session. A call an earlier turn
+    started goes on, and what the person queued stays."""
     monkeypatch.setattr(sessions_mod, "UNSAY_WAIT", 0.1)
     session = registry.open("s1")
     table = session.call_table
-    earlier = table.start("terminal", "python train.py")
-    time.sleep(0.01)
-    since = time.time()
-    time.sleep(0.01)
-    running = table.start("run_python", "import time; time.sleep(60)")
-    ended = table.start("terminal", "ls")
-    ended.finish("done", output="ok")
-    session.inbox.put(
-        f"Call {ended.id} (terminal: ls) finished.",
-        id=f"call-{ended.id}-end.{table.owner}",
-        kind="mechanism",
-        label="ws-ps",
+    earlier = table.start("terminal", "python train.py", scope="turn-a", run="r1")
+    running = table.start(
+        "run_python", "import time; time.sleep(60)", scope="turn-b", run="r2"
     )
+    ended = table.start("terminal", "ls", scope="turn-b", run="r2")
+    ended.finish("done", output="ok", detached=True)
+    table.reconcile()  # puts the note a detached call's end owes
+    assert [n.call for n in session.reports()] == [ended.id]
     queued = session.inbox.put("and then?")
 
-    unsaid = registry.unsay_calls_since(session, since)
-    assert unsaid == sorted([running.id, ended.id])
+    unsaid = registry.unsay_runs(session, ["r2"])
+    assert unsaid == [running.id]
     assert running.killed
     assert not earlier.killed
+    assert table.get(ended.id).quiet
     assert [n.id for n in session.inbox.pending()] == [queued.id]
-
-    session.inbox.put(
-        f"Call {running.id} (run_python) was killed.",
-        id=f"call-{running.id}-end.{table.owner}",
-        kind="mechanism",
-        label="ws-ps",
-    )
     assert session.reports() == []
     assert not registry.may_wake(session)
     message, _, reports = turns._take_waiting(session)
@@ -350,7 +365,7 @@ def test_an_edit_stops_a_call_the_rewound_turn_left_running(scripted):
     time.sleep(1)  # past the moment the call would have reported
 
     assert session.call_table.get(call.id).state == "killed"
-    assert call.id in session.unsaid_calls
+    assert session.call_table.get(call.id).quiet
     events = _events(client, "s1", after)
     assert not any(e["type"] in ("report", "wake") for e in events)
     assert session.inbox.pending() == []
@@ -406,61 +421,6 @@ def test_a_stop_leaves_a_call_an_earlier_turn_left_running(scripted, monkeypatch
     assert "slept well" in report.text
 
 
-def test_a_stop_kills_a_call_whose_row_comes_after_it(registry, monkeypatch):
-    """A tool begins before its call's row is written. A stop in between
-    finds nothing to kill, so it looks again until the row appears, and
-    kills that call; it does not touch a turn started after it."""
-    monkeypatch.setattr(turns, "LATE_CALL_POLL", 0.02)
-    session = registry.open("s1")
-    table = session.call_table
-    session.turn_started = time.time()
-
-    async def stop_then_start():
-        watch = asyncio.create_task(
-            turns._stop_late_call(session, session.turn_started)
-        )
-        await asyncio.sleep(0.1)
-        late = table.start("run_python", "import time; time.sleep(60)")
-        await asyncio.wait_for(watch, timeout=5)
-        return late
-
-    late = asyncio.run(stop_then_start())
-    assert late.killed
-    late.release()
-
-    async def next_turn_starts():
-        watch = asyncio.create_task(
-            turns._stop_late_call(session, session.turn_started)
-        )
-        await asyncio.sleep(0.05)
-        session.turn_started = time.time()
-        fresh = table.start("terminal", "ls")
-        await asyncio.wait_for(watch, timeout=5)
-        return fresh
-
-    fresh = asyncio.run(next_turn_starts())
-    assert not fresh.killed
-    fresh.release()
-
-    # the loop's own stop got there first: nothing left to watch for
-    session.turn_started = time.time()
-
-    async def loop_kills_it():
-        watch = asyncio.create_task(
-            turns._stop_late_call(session, session.turn_started)
-        )
-        await asyncio.sleep(0.05)
-        theirs = table.start("run_python", "import time; time.sleep(60)")
-        table.kill(theirs.id)
-        started = time.monotonic()
-        await asyncio.wait_for(watch, timeout=5)
-        return theirs, time.monotonic() - started
-
-    theirs, took = asyncio.run(loop_kills_it())
-    assert took < 1
-    theirs.release()
-
-
 def test_a_stop_cancels_the_run_before_it_kills_the_calls(registry, monkeypatch):
     """A killed call returns at once: the run must be cancelled by then,
     or it reads the result and goes on as though nobody stopped it."""
@@ -473,7 +433,7 @@ def test_a_stop_cancels_the_run_before_it_kills_the_calls(registry, monkeypatch)
 
     session.driver = Driver()
     monkeypatch.setattr(
-        turns, "_stop_calls", lambda session, since=None: order.append("kill") or []
+        turns, "_close_scope", lambda session, scope: order.append("kill")
     )
     asyncio.run(turns.stop(session))
     assert order == ["cancel", "kill"]
@@ -492,24 +452,31 @@ def _listen(session, registry, monkeypatch) -> list:
     return woken
 
 
-def test_an_end_note_after_the_call_stops_running_still_wakes(registry, monkeypatch):
-    """nontainer records a call's end before it puts the note saying so:
-    the listener that finds no call running listens a moment more."""
+def test_a_delegate_s_run_owes_its_note_until_it_is_put(registry):
+    """nontainer records a delegate's run as ended a moment before it
+    puts the note with its answer, so a row not yet noted still counts
+    as work out: the listener keeps listening for it."""
     session = registry.open("s1")
+    table = session.call_table
+    live = table.start("terminal", "make")
+    live.finish("done", output="ok")
+    assert not session.calls_running()  # a call returned, nothing owed
 
-    def ended_just_now():
-        threading.Timer(
-            0.3,
-            lambda: session.inbox.put(
-                "Call t1 (terminal: make) finished after 9 s.",
-                kind="mechanism",
-                label="ws-ps",
-            ),
-        ).start()
-        return False
+    def as_delegate_run(rows, read):
+        call = rows.calls[live.id]
+        rows.calls[live.id] = dataclasses.replace(call, child="s1.kid", noted=False)
+        return None, {}, set()
 
-    session.calls_running = ended_just_now
-    assert _listen(session, registry, monkeypatch) == ["s1"]
+    table.records.change(as_delegate_run)
+    assert session.calls_running()
+
+    def noted(rows, read):
+        call = rows.calls[live.id]
+        rows.calls[live.id] = dataclasses.replace(call, noted=True)
+        return None, {}, set()
+
+    table.records.change(noted)
+    assert not session.calls_running()
 
 
 def test_a_lost_call_s_note_wakes_the_session(registry, monkeypatch):
@@ -526,8 +493,7 @@ def test_a_lost_call_s_note_wakes_the_session(registry, monkeypatch):
 
 
 def test_with_nothing_to_report_the_listener_ends(registry, monkeypatch):
-    """No call running and nothing coming: it ends after the grace."""
-    monkeypatch.setattr(turns, "END_NOTE_GRACE", 0.2)
+    """No call running and nothing owed: it ends at once."""
     session = registry.open("s1")
     session.calls_running = lambda: False
     started = time.monotonic()
@@ -600,9 +566,9 @@ def test_opening_reads_the_table_before_looking_for_reports(registry, monkeypatc
 
 
 def test_what_an_edit_unsaid_stays_unsaid_across_a_restart(tmp_path, monkeypatch):
-    """A call that ignores its kill for longer than the edit waits may
-    outlive a restart, and nontainer then reports it lost: that report
-    is withdrawn too, not delivered to the new conversation."""
+    """A call that ignores its stop for longer than the edit waits may
+    outlive a restart. Its row says it was unsaid, so nontainer never
+    reports it, lost or ended."""
     from nontainer_studio.dummy import DummyModel
 
     monkeypatch.setattr(sessions_mod, "UNSAY_WAIT", 0.1)
@@ -616,53 +582,45 @@ def test_what_an_edit_unsaid_stays_unsaid_across_a_restart(tmp_path, monkeypatch
 
     first = studio()
     session = first.open("s1")
-    since = time.time()
-    time.sleep(0.01)
-    stuck = session.call_table.start("web", "fetch https://example.com/slow")
-    assert first.unsay_calls_since(session, since) == [stuck.id]
+    stuck = session.call_table.start(
+        "web", "fetch https://example.com/slow", scope="turn-b", run="r2"
+    )
+    assert first.unsay_runs(session, ["r2"]) == [stuck.id]
     stuck.release()
     first.close()
 
     registry = studio()
     try:
         session = registry.open("s1")
-        assert session.unsaid_calls == {stuck.id}
-        session.inbox.put(
-            f"Call {stuck.id} (web) was lost.",
-            id=f"call-{stuck.id}-lost",
-            kind="mechanism",
-            label="ws-ps",
-        )
+        assert session.call_table.get(stuck.id).quiet
         assert session.reports() == []
-        _, _, reports = turns._take_waiting(session)
-        assert reports == []
     finally:
         registry.close()
 
 
-def test_the_retention_sweep_takes_kept_and_lost_calls_work(registry):
-    """A kept call's scratch session (its change no longer applied)
-    holds work the agent was told about; once it is older than the
+def test_the_retention_sweep_takes_held_and_lost_calls_work(registry):
+    """A held call's scratch session (its change no longer applied)
+    holds work the agent was told about; once it has been idle for the
     delegate TTL the sweep deletes it. A running call's goes on."""
     session = registry.open("s1")
     store = registry._store
     table = session.call_table
-    kept = table.start("terminal", "make")
+    held = table.start("terminal", "make")
     store.scratch(f"s1@{session.ws.head}", "s1.call-aaaaaa").close()
-    kept.finish("kept", output="conflict", error=True, kept="s1.call-aaaaaa")
+    held.finish("held", output="conflict", error=True, held="s1.call-aaaaaa")
     running = table.start("terminal", "python train.py")
 
-    assert registry.sweep_calls() == []  # inside the TTL
+    assert registry.sweep() == []  # inside the TTL
     registry.delegate_ttl_hours = 1e-6
     time.sleep(0.01)
-    assert registry.sweep_calls() == ["s1.call-aaaaaa"]
+    assert registry.sweep() == ["s1.call-aaaaaa"]
     assert not store.exists("s1.call-aaaaaa")
     assert {c.id: c.state for c in table.calls()} == {
-        kept.id: "kept",
+        held.id: "held",
         running.id: "running",
     }
     registry.delegate_ttl_hours = 0
-    assert registry.sweep_calls() == []  # 0 keeps everything
+    assert registry.sweep() == []  # 0 keeps everything
     running.finish("done")
 
 

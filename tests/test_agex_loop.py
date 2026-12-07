@@ -257,7 +257,7 @@ def test_a_delegate_runs_on_its_parents_loop(studio, monkeypatch):
     # the answer came back as the tool's result, which delivered it: no
     # turn is woken to deliver it again
     assert [e["type"] for e in events].count("delegate") == 1
-    assert registry.get("s1").answered_delegates() == []
+    assert registry.get("s1").answers() == []
     (child,) = [n for n in registry._manifest()["delegates"] if n.startswith("s1.")]
     # its conversation is one agex wrote: reopened, it stays on agex
     assert registry.open(child).loop == "agex"
