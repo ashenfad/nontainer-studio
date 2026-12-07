@@ -325,9 +325,14 @@ class Session:
             return shown(_read_log(self.log_path))
         return False
 
-    def redeliver(self, names: Iterable[str]) -> list[str]:
-        """Queue again the latest answers of delegates ``names``, which
-        the conversation as it stands has not read; the names queued.
+    def redeliver(self, cut: Iterable[tuple[str, Any]]) -> list[str]:
+        """Queue again the answers ``cut`` names, which the conversation
+        as it stands has not read; the names of the delegates queued.
+
+        Each is a delegate's name and when the run that answered started
+        (a `delegate` event's ``started``, nontainer's ``Call.started``),
+        so a delegate that answered twice gets both answers back; with no
+        start, its latest run stands for it.
 
         Two things unsay a delivery. An edit cuts the turn an answer
         reached, out of the files, the agent's memory and the visible
@@ -336,28 +341,33 @@ class Session:
         back when the tool returns it, so a run cut short before the
         call's result landed drops an answer nobody read. Either way the
         next turn has to carry it, or the conversation is missing it for
-        good. A delegate whose ask was unsaid too, or that is at work
-        again (its next answer is on its way), is left alone, and so is
-        one whose answer is still waiting to be read."""
+        good. An answer whose ask was unsaid too is left alone, and so is
+        one still waiting to be read."""
         table = self.call_table
         if table is None:
             return []
-        latest: dict[str, Any] = {}
+        runs: dict[str, list[Any]] = {}
         for call in table.calls():  # oldest first
             if call.child is not None:
-                latest[call.child] = call
+                runs.setdefault(call.child, []).append(call)
+        unsaid = {name for name, child in table.children().items() if child.unsaid}
         waiting = {note.call for note in self.inbox.pending()}
-        queued = []
-        for name in sorted(set(names)):
-            row = latest.get(name)
-            if row is None or row.running or row.quiet or row.id in waiting:
+        rows: dict[str, Any] = {}
+        for name, started in cut:
+            mine = runs.get(name) or []
+            if isinstance(started, (int, float)):
+                row = next((r for r in mine if r.started == started), None)
+            else:
+                row = mine[-1] if mine else None
+            if row is None or name in unsaid:
                 continue
+            if row.running or row.quiet or row.id in waiting:
+                continue
+            rows[row.id] = row
+        queued = []
+        for row in sorted(rows.values(), key=lambda r: r.started):
             try:
-                output = (
-                    table.records.outputs([row.id]).get(row.id)
-                    if row.state == "done"
-                    else None
-                )
+                output = table.output(row.id) if row.state == "done" else None
                 text, label, extra = note_parts(row, output)
                 self.inbox.put(
                     text, kind="mechanism", label=label, call=row.id, **extra
@@ -366,11 +376,11 @@ class Session:
                 log.warning(
                     "%s: could not queue %s's answer again",
                     self.name,
-                    name,
+                    row.child,
                     exc_info=True,
                 )
                 continue
-            queued.append(name)
+            queued.append(row.child)
         return queued
 
     def requeue_returned(self) -> list[str]:
@@ -378,7 +388,10 @@ class Session:
         ending, no longer held: the model never read them
         (:meth:`redeliver`)."""
         with self._returned:
-            held = [answer.branch for _, answer in self.returned_answers]
+            held = [
+                (answer.branch, (answer.provenance or {}).get("started"))
+                for _, answer in self.returned_answers
+            ]
             self.returned_answers = []
         return self.redeliver(held) if held else []
 

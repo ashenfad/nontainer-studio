@@ -698,6 +698,32 @@ def test_an_edited_turn_gets_the_delegates_answer_again(registry):
     assert [r["delegates"] for r in registry.list() if r["name"] == "boss"] == [0]
 
 
+def test_an_edit_gives_back_each_answer_it_cut(registry):
+    """A delegate resumed before its answer was read answers twice, and
+    one turn reads both. Each answer is its own run's: an edit of that
+    turn hands both back, not just the delegate's latest."""
+    parent = registry.open("boss")
+    _turn(parent, ASK_ASYNC)
+    _await_delegates(parent)
+    parent.delegates.ask("!text Found more.", resume="scout")
+    deadline = time.monotonic() + 20
+    while len(parent.answers()) < 2 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert [n.answer.text for n in parent.answers()] == ["Found it.", "Found more."]
+
+    delivered = _turn(parent, "what did the scout say?")
+    cut = [e for e in delivered if e["type"] == "delegate"]
+    assert [e["name"] for e in cut] == ["boss.scout", "boss.scout"]
+    assert cut[0]["started"] != cut[1]["started"]
+
+    seq = next(e["seq"] for e in delivered if e["type"] == "user")
+    again = _edit(registry, parent, seq, "actually, what did the scout say?")
+    back = [e for e in again if e["type"] == "delegate"]
+    assert [e["started"] for e in back] == [e["started"] for e in cut]
+    assert "Found it." in back[0]["text"] and "Found more." in back[1]["text"]
+    assert not any(e["type"] == "delegate" for e in _turn(parent, "!text ok"))
+
+
 def test_an_edit_before_the_ask_unsays_the_delegate(registry):
     """Rewinding to a message from before a delegate was asked for puts
     the conversation back to where nobody had asked: its answer is not
