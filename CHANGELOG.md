@@ -570,6 +570,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A streamed reply no longer stops short.** A page that had read part
+  of a reply when the rest of it landed kept showing only that part
+  until a reload; it now gets the rest, after a dropped stream too.
+
 - **Resuming a delegate before its answer was read keeps that answer.**
   It is folded into the delegate's next answer, and kept if that run is
   cancelled, so the parent's next turn delivers it rather than losing

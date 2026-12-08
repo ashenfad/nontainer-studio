@@ -6,11 +6,13 @@ delivered.
 from __future__ import annotations
 
 import asyncio
+import bisect
 import json
 import logging
 import sqlite3
 import threading
 import time
+from array import array
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -60,21 +62,31 @@ class ReservedSessionError(SessionIdError):
 _DELTA_TYPES = ("text", "thinking")
 
 
-def _compact(events: list[dict]) -> list[dict]:
+def _compact(events: list[dict], cuts: dict[int, array] | None = None) -> list[dict]:
     """Merge contiguous same-type delta runs into single events. The
     merged event keeps the FIRST seq of its run (monotonicity for
     followers). Delta granularity is a wire concern; storing it 1:1
-    inflated logs 10-40x — a reasoning turn is thousands of chunks."""
+    inflated logs 10-40x — a reasoning turn is thousands of chunks.
+
+    ``cuts``, when given, gets where each chunk of a merged run starts
+    in the merged delta, keyed by the run's seq. ``events`` must then
+    carry consecutive seqs (a transcript's unflushed tail does), so the
+    run's chunk ``k`` is the one whose seq was the run's plus ``k``."""
     out: list[dict] = []
+    starts: array | None = None  # the chunk starts of the run at out[-1]
     for e in events:
         t = e.get("type")
         if out and t in _DELTA_TYPES and out[-1].get("type") == t:
-            out[-1] = {
-                **out[-1],
-                "delta": out[-1].get("delta", "") + e.get("delta", ""),
-            }
+            run = out[-1]
+            delta = run.get("delta", "")
+            if cuts is not None and "seq" in run:
+                if starts is None:
+                    starts = cuts[run["seq"]] = array("L", [0])
+                starts.append(len(delta))
+            out[-1] = {**run, "delta": delta + e.get("delta", "")}
         else:
             out.append(e)
+            starts = None
     return out
 
 
@@ -498,6 +510,15 @@ class Session:
     buffer in memory until the next non-delta event compacts + flushes
     them — disk only ever carries the compacted form."""
 
+    _cuts: dict[int, array] = field(default_factory=dict, repr=False)
+    """Where each chunk of a merged delta run starts in its delta, keyed
+    by the run's seq, for the runs still in ``events``. A reader whose
+    cursor is inside a run that merged after it read part of it (a
+    follower a chunk behind when the run's boundary arrived, or a page
+    resubscribing from where its stream dropped mid-reply) is handed the
+    rest of the run from these. Without them it skips to the event after
+    the run, and the reply it shows stays cut short for good."""
+
     _sink: threading.Lock = field(default_factory=threading.Lock, repr=False)
     """Guards the transcript's state (``events``, ``next_seq``,
     ``flush_idx``, ``_waiters``). A thread lock rather than an asyncio
@@ -549,12 +570,58 @@ class Session:
         with self._sink:
             return list(self.events), self.next_seq
 
+    def read_from(self, since: int) -> tuple[list[dict], int]:
+        """The events from seq ``since`` on, and the seq the next event
+        will get, read together (see :meth:`snapshot_with_next`). When
+        ``since`` is inside a delta run that has merged, the first event
+        is the rest of that run (see :meth:`_rest`)."""
+        with self._sink:
+            rest, idx = self._rest(since)
+            events = self.events[idx:]
+            if rest is not None:
+                events.insert(0, rest)
+            return events, self.next_seq
+
+    def _rest(self, cursor: int) -> tuple[dict | None, int]:
+        """Caller holds ``_sink``. Where a reader at seq ``cursor``
+        picks up: the rest of a merged delta run the cursor is inside,
+        or ``None``, and the index of the first event after that.
+
+        A run merges at its boundary under its first chunk's seq. A
+        reader that had part of it before then holds a cursor past that
+        seq but short of the event after the run, and gets the rest of
+        the run as one delta, under the seq of the run's last chunk."""
+        idx = bisect.bisect_left(self.events, cursor, key=lambda e: e["seq"])
+        if idx:
+            run = self.events[idx - 1]
+            starts = self._cuts.get(run["seq"])
+            # the chunk the cursor names; at least 1, since the run's own
+            # seq is below the cursor
+            k = cursor - run["seq"]
+            if starts is not None and k < len(starts):
+                rest = {
+                    **run,
+                    "seq": self._last_seq(run),
+                    "delta": run["delta"][starts[k] :],
+                }
+                return rest, idx
+        return None, idx
+
+    def _last_seq(self, event: dict) -> int:
+        """Caller holds ``_sink``. The last seq ``event`` covers: its
+        last chunk's, for a run merged in memory; its own otherwise.
+        What a follower hands it out under, so a reader that has the
+        whole run resumes after the run, where a cursor inside it would
+        be taken for a reader that had only its first chunk."""
+        starts = self._cuts.get(event["seq"])
+        return event["seq"] + len(starts) - 1 if starts else event["seq"]
+
     def _compact_and_flush(self) -> None:
         """Caller holds ``_sink``. Compact the unflushed tail,
         append it to the jsonl, then trim memory to the tail window
         (flushed events only — nothing is ever dropped before it's on
         disk)."""
-        tail = _compact(self.events[self.flush_idx :])
+        tail = _compact(self.events[self.flush_idx :], self._cuts)
         self.events[self.flush_idx :] = tail
         if self.log_path is not None:
             with self.log_path.open("a") as f:
@@ -564,17 +631,21 @@ class Session:
         if len(self.events) > MAX_EVENTS:
             del self.events[: len(self.events) - MAX_EVENTS]
             self.flush_idx = len(self.events)
+            # runs merge in seq order, so the ones the window dropped
+            # are the oldest cuts
+            if self._cuts:
+                first = self.events[0]["seq"]
+                while self._cuts and next(iter(self._cuts)) < first:
+                    del self._cuts[next(iter(self._cuts))]
 
     async def follow(self, since: int):
         """Yield ``(seq, event)`` from seq ``since``, then live. Runs
         forever; the subscriber disconnecting is the exit path. The
         cursor is re-resolved against the list each step (bisect on
-        seq) because compaction may reshape it between yields; a
-        follower that was lagging INSIDE a delta run when its turn
-        compacted skips the run's merged remainder — the price of
-        first-seq merging, paid only by slow consumers mid-turn."""
-        import bisect
-
+        seq) because compaction may reshape it between yields. A run
+        merged in memory is handed out under its last chunk's seq (see
+        :meth:`_last_seq`), and a follower that had part of a run when
+        it merged gets the rest of it next (see :meth:`_rest`)."""
         cursor = max(0, since)
         loop = asyncio.get_running_loop()
         while True:
@@ -594,14 +665,14 @@ class Session:
                 continue
             while True:
                 with self._sink:
-                    idx = bisect.bisect_left(
-                        self.events, cursor, key=lambda e: e["seq"]
-                    )
-                    event = self.events[idx] if idx < len(self.events) else None
+                    event, idx = self._rest(cursor)
+                    if event is None and idx < len(self.events):
+                        event = self.events[idx]
+                    seq = None if event is None else self._last_seq(event)
                 if event is None:
                     break
-                yield event["seq"], event
-                cursor = event["seq"] + 1
+                yield seq, event
+                cursor = seq + 1
 
     @property
     def busy(self) -> bool:

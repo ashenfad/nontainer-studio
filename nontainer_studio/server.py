@@ -605,10 +605,8 @@ def build_app(registry: Registry) -> Starlette:
             return JSONResponse({"error": "since must be an integer"}, status_code=400)
 
         if request.query_params.get("wait") == "0":
-            events, after = session.snapshot_with_next()
-            return JSONResponse(
-                {"events": [e for e in events if e["seq"] >= since], "next": after}
-            )
+            events, after = session.read_from(since)
+            return JSONResponse({"events": events, "next": after})
 
         async def stream() -> AsyncIterator[str]:
             async for cursor, event in session.follow(since):
