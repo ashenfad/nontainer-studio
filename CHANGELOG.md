@@ -10,8 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Calls running in the background show above the composer**, each
   with how long it has run and a stop: the agent hears that it was
-  stopped. Requires the nontainer release that marks a call detached
-  as it comes back.
+  stopped. Requires nontainer 0.21.4, whose rows say a call is
+  detached while it runs on.
 
 - **A message gets an answer while a long tool call runs.** The call
   comes back still running, and its report starts a turn when it ends
@@ -225,7 +225,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **Requires nontainer 0.21.3 and agex 0.17.1.** The studio keeps
+- **Requires nontainer 0.21.4 and agex 0.17.1.** The studio keeps
   delegates in nontainer's call table and hands their answers on through
   `Sessions.collect`; agex 0.17.1 is the agex loop on that table, whose
   stop refuses a call on a fork that was still starting.

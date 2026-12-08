@@ -15,9 +15,10 @@ dependencies = [
     # reach that run's calls, and hands a delegate's answer on itself
     # through `Sessions.collect`. Its calls run on forks and come back
     # still running, so it counts on the table keeping a long call's row as
-    # the call ends, and on a call nested in another leaving that call's
-    # directory alone.
-    "nontainer[agno,apps]>=0.21.3",
+    # the call ends, on a call nested in another leaving that call's
+    # directory alone, and on a call's row saying it is detached while it
+    # runs on, which is how the page lists calls in the background.
+    "nontainer[agno,apps]>=0.21.4",
     # A turn that hits a provider error resumes in place through agno
     # 3's continue of an errored run; agno 2 has no such path, and the
     # nontainer extra alone only guarantees agno 2.1.
