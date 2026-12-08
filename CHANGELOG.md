@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **A call that ran on in the background shows how it ended as a card**:
+  what it ran, whether it finished, failed, ended with an error or was
+  stopped, and after how long, opening to its result; a change held on
+  its fork says so, and where.
+
 - **Calls running in the background show above the composer**, each
   with how long it has run and a stop: the agent hears that it was
   stopped. Requires nontainer 0.21.4, whose rows say a call is
@@ -224,6 +229,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     the agent edited is left alone.
 
 ### Changed
+
+- **A message the agent read mid-turn is labelled "Sent mid-turn"**, and
+  a queued one says it reaches the agent with its next step.
 
 - **Requires nontainer 0.21.4 and agex 0.17.1.** The studio keeps
   delegates in nontainer's call table and hands their answers on through
