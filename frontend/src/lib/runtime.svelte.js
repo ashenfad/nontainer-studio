@@ -203,6 +203,10 @@ export async function createSession() {
 const ARTIFACT_NOTE = /\[ui artifacts: ([^\]]+)\]/
 const IMAGE_PATHS = /\/[\w./-]+\.(?:png|jpe?g|gif|webp)\b/g
 
+// The events after which the calls running on in the background may
+// have changed.
+const BACKGROUND_MOVES = new Set(['tool_end', 'report', 'user', 'wake', 'done', 'truncate'])
+
 const ENDS_THINKING = new Set(['text', 'tool_start', 'tool_end', 'interject', 'report', 'user', 'wake', 'error', 'done'])
 
 export class SessionRuntime {
@@ -217,6 +221,11 @@ export class SessionRuntime {
      * (a `sessions` result), or one's answer arrived (`delegate`,
      * `wake`). The delegate strip refreshes off it. */
     delegateTick = $state(0)
+    /** bumps when this session's background calls likely changed: a
+     * call came back (`tool_end`, perhaps still running), one's end was
+     * reported (`report`), a turn started or ended, or an edit unsaid
+     * the calls after it. The background strip refreshes off it. */
+    backgroundTick = $state(0)
     attachments = $state([])
     lastError = $state(null)
     /** latest model-call context size: {input_tokens, cached_tokens} */
@@ -322,6 +331,7 @@ export class SessionRuntime {
             (ev.type === 'tool_end' && ev.name === 'sessions')
         )
             this.delegateTick++
+        if (BACKGROUND_MOVES.has(ev.type)) this.backgroundTick++
         // Thinking lasts until the agent does something else: close its
         // span on the next event that adds to the transcript (a usage
         // or notice event arriving between chunks is not that).
@@ -744,6 +754,19 @@ export async function loadSession(name) {
  * it. */
 export async function loadDelegates(name) {
     return (await api(`/api/sessions/${name}/delegates`)).delegates
+}
+
+/** The calls a session's agent left running in the background, oldest
+ * first: {id, tool, summary, started} each, `started` in epoch
+ * seconds. */
+export async function loadBackground(name) {
+    return (await api(`/api/sessions/${name}/background`)).calls
+}
+
+/** Stop one of a session's background calls; the agent hears that it
+ * was stopped. Rejects when it had already ended. */
+export async function stopBackground(name, id) {
+    await api(`/api/sessions/${name}/background/${id}/stop`, {})
 }
 
 /** Pin a delegate's branch against the retention sweep, or let it go

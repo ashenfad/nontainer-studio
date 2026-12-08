@@ -461,6 +461,20 @@ class Session:
             for call in table.calls()
         )
 
+    def background(self) -> list[Any]:
+        """The calls running on in the background, oldest first: each one
+        the person spoke over, which came back to the agent while it ran
+        and whose end the agent hears in a note. A delegate's run is not
+        one of them; the delegate strip shows those."""
+        table = self.call_table
+        if table is None:
+            return []
+        return [
+            call
+            for call in table.calls()
+            if call.running and call.detached and call.child is None
+        ]
+
     log_path: Path | None = None
     """Durable transcript: the COMPACTED event stream, appended at
     each non-delta boundary; open() reloads the tail. Replay-vs-live
