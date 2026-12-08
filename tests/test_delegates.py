@@ -599,6 +599,15 @@ def _await_delegates(session, timeout=20):
     raise AssertionError("no delegate answered in time")
 
 
+def _await_let_go(session, timeout=20):
+    """Wait until the runs behind ``session``'s waiting answers are over.
+    A run's note is put a moment before its helper lets go of the run,
+    and a sweep in that moment finds the run in flight and spares it."""
+    for note in session.answers():
+        call = session.call_table.wait(note.call, timeout=timeout)
+        assert not call.running, f"{note.call} never let go"
+
+
 def test_a_delegates_answer_reaches_the_parent_on_its_next_turn(registry):
     parent = registry.open("boss")
     _turn(parent, ASK_ASYNC)  # cross-turn: the tool returns at once
@@ -1269,6 +1278,7 @@ def test_a_swept_delegate_is_not_deliverable(registry):
     parent = registry.open("boss")
     _turn(parent, ASK_ASYNC)
     _await_delegates(parent)
+    _await_let_go(parent)
     assert [r["delegates"] for r in registry.list() if r["name"] == "boss"] == [1]
 
     assert parent.call_table.sweep(idle=0, min_age=0) == ["boss.scout"]
@@ -1478,6 +1488,7 @@ def test_a_delegate_nobody_read_is_swept_after_the_ttl(tmp_path):
         parent = registry.open("boss")
         _turn(parent, ASK_ASYNC, registry)
         _await_delegates(parent)
+        _await_let_go(parent)
         child = "boss.scout"
         assert (tmp_path / "events" / f"{child}.jsonl").exists()
 
