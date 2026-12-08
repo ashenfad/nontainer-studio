@@ -6969,8 +6969,11 @@ def test_the_server_sweeps_on_a_timer(tmp_path, monkeypatch):
     )
     _fake(registry)
     try:
+        # The delegate is made before the server starts its timer: with
+        # a TTL this short, a pass that lands while the ask waits on its
+        # answer takes the branch before the ask can read it.
+        child = _delegate(registry)
         with TestClient(server.build_app(registry)):
-            child = _delegate(registry)
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
                 if child not in registry._store.sessions():
