@@ -2832,6 +2832,72 @@ def test_transcript_compacts_deltas_and_survives_reload(studio):
     assert loaded[1]["delta"] == "ab"
 
 
+def test_a_reader_inside_a_merged_run_gets_the_rest_of_it(studio):
+    """A delta run merges at its boundary under its first chunk's seq.
+    A reader that had part of the run before then (a follower a chunk
+    behind when the boundary landed, or a page resubscribing from where
+    its stream dropped mid-reply) gets the rest of the run next, as one
+    delta, then the event after it: the reply it shows ends whole
+    instead of cut off where it was. The feed hands a merged run out
+    under its last chunk's seq, so a reader that had it whole resumes
+    after it and never gets its tail twice."""
+    client, registry = studio
+    client.post("/api/sessions", json={"name": "s1"})
+    session = registry.get("s1")
+    s = session.next_seq
+
+    async def follow(since: int, *, then=None) -> list:
+        """What the feed gives from ``since`` up to ``done``, as
+        (cursor, type, delta), with ``then`` run after the first."""
+        follower = session.follow(since)
+        got = []
+        while not got or got[-1][1] != "done":
+            cursor, e = await asyncio.wait_for(anext(follower), 5)
+            got.append((cursor, e["type"], e.get("delta", "")))
+            if then is not None and len(got) == 1:
+                then()
+        await follower.aclose()
+        return got
+
+    def rest_of_the_reply():
+        session.publish({"type": "text", "delta": "second "})
+        session.publish({"type": "text", "delta": "reply."})
+        session.publish({"type": "done"})
+
+    session.publish({"type": "user", "text": "go"})
+    session.publish({"type": "thinking", "delta": "hm"})
+    session.publish({"type": "text", "delta": "The "})
+    # the follower reads the reply's first chunk, and the rest of it
+    # lands with the boundary that merges the run before it reads on
+    assert asyncio.run(follow(s + 2, then=rest_of_the_reply)) == [
+        (s + 2, "text", "The "),
+        (s + 4, "text", "second reply."),
+        (s + 5, "done", ""),
+    ]
+
+    done = (s + 5, "done", "")
+    # resubscribing from inside the run, after any of its chunks
+    assert asyncio.run(follow(s + 3)) == [(s + 4, "text", "second reply."), done]
+    assert asyncio.run(follow(s + 4)) == [(s + 4, "text", "reply."), done]
+    # from before the run: the run whole, under its last chunk's seq;
+    # from there on, nothing of it again
+    assert asyncio.run(follow(s)) == [
+        (s, "user", ""),
+        (s + 1, "thinking", "hm"),
+        (s + 4, "text", "The second reply."),
+        done,
+    ]
+    assert asyncio.run(follow(s + 5)) == [done]
+
+    def polled(since: int) -> list[tuple[str, str]]:
+        r = client.get(f"/api/sessions/s1/events?since={since}&wait=0")
+        return [(e["type"], e.get("delta", "")) for e in r.json()["events"]]
+
+    # a poller resuming from inside the run too
+    assert polled(s + 3) == [("text", "second reply."), ("done", "")]
+    assert polled(s + 2) == [("text", "The second reply."), ("done", "")]
+
+
 def test_memory_window_drops_head_but_seqs_stay_monotonic(studio, monkeypatch):
     """The in-memory list is a tail WINDOW, not a lifetime cap: old
     (flushed) events fall off, seqs keep counting, and a poller asking
