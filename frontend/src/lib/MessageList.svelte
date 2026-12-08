@@ -4,9 +4,11 @@
     // the visible transcript — the edited prompt runs as a fresh turn
     // from there. One mental model: everything below gets replaced.
     import AgentMessage from './AgentMessage.svelte'
+    import CallEndCard from './CallEndCard.svelte'
     import Markdown from './Markdown.svelte'
     import { answerPreview, leaf, said, workedFor } from './delegates.js'
     import { latestOnly } from './latest.js'
+    import { callEnd } from './reports.js'
     import { voiceLines } from './persona-bridge.js'
     import SpokenLines from './SpokenLines.svelte'
     import { loadDelegates, published } from './runtime.svelte.js'
@@ -72,9 +74,10 @@
     // The composer prepends "[attached: /a, /b]" for the AGENT's
     // benefit; humans get chips. Split it back out for display.
     // the size a compaction marker's tooltip gives: "~84k → ~3k tokens"
-    // "Call t3 (terminal: python slow.py) finished after 15s." — the
-    // note's first sentence, without the "Its result:" that leads into
-    // the body. Another kind of report shows its first line, labelled.
+    // A report that is not a background call's end (a lost call's
+    // note, an event from outside the session): its first line,
+    // labelled unless it is the workspace's own, without an "Its
+    // result:" that leads into a body.
     function reportLine(msg) {
         const first = (msg.text.split('\n')[0] ?? '').replace(/\s*Its result:\s*$/, '')
         const label = msg.label && msg.label !== 'ws-ps' ? `${msg.label}: ` : ''
@@ -218,6 +221,11 @@
             {:else}
             <div class="user-row">
                 <div class="user-bubble">
+                    {#if msg.mid_turn}
+                        <!-- it reached the agent with a tool result, inside
+                             a turn already running -->
+                        <span class="bubble-label">Sent mid-turn</span>
+                    {/if}
                     {#if parts.files.length}
                         <div class="attach-chips">
                             {#each parts.files as p (p)}
@@ -328,12 +336,18 @@
                 <div class="compaction-summary"><Markdown text={msg.summary} /></div>
             </details>
         {:else if msg.role === 'report'}
-            <!-- A call the agent left running reporting how it ended: one
-                 line, unfolding to the result the agent read. -->
-            <details class="report">
-                <summary>{reportLine(msg)}</summary>
-                <pre class="report-text">{msg.text}</pre>
-            </details>
+            <!-- A call the agent left running reporting how it ended: a
+                 card, unfolding to the result the agent read. Any other
+                 report is one quiet line, unfolding to its text. -->
+            {@const end = msg.label === 'ws-ps' ? callEnd(msg.text) : null}
+            {#if end}
+                <CallEndCard {end} images={msg.images} />
+            {:else}
+                <details class="report">
+                    <summary>{reportLine(msg)}</summary>
+                    <pre class="report-text">{msg.text}</pre>
+                </details>
+            {/if}
         {:else if msg.role === 'notice'}
             <div class="notice">{msg.text}</div>
         {:else if msg.role === 'error'}
@@ -351,7 +365,7 @@
     {#each rt.queued as q (q.id)}
         <div class="user-row queued-row">
             <div class="user-bubble queued">
-                <span class="queued-label">queued</span>
+                <span class="bubble-label">Queued · reaches the agent with its next step</span>
                 <span class="user-text">{q.text}</span>
             </div>
             {#if !readonly}
@@ -476,7 +490,7 @@
         opacity: 0.55;
         border: 1px dashed var(--border);
     }
-    .queued-label {
+    .bubble-label {
         display: block;
         font-size: 0.62rem;
         text-transform: uppercase;
