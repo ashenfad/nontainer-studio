@@ -38,6 +38,7 @@ from .sessions import Registry
 from .turns import (
     _run_turn,
     stop,
+    stop_background,
 )
 
 log = logging.getLogger(__name__)
@@ -550,6 +551,44 @@ def build_app(registry: Registry) -> Starlette:
                 {"error": "turn not started yet; try again"}, status_code=409
             )
         await stop(session)
+        return JSONResponse({"ok": True})
+
+    @with_session
+    async def background(request: Any, session: Any) -> JSONResponse:
+        """The calls the session's agent left running in the background,
+        oldest first: what the strip above the composer shows, each with
+        a way to stop it."""
+        calls = await anyio.to_thread.run_sync(session.background)
+        return JSONResponse(
+            {
+                "calls": [
+                    {
+                        "id": call.id,
+                        "tool": call.tool,
+                        "summary": call.summary,
+                        "started": call.started,
+                    }
+                    for call in calls
+                ]
+            }
+        )
+
+    @with_session
+    async def stop_call(request: Any, session: Any) -> JSONResponse:
+        """Stop a call running in the background; the agent hears that it
+        was stopped. 404 for no such call, 409 for one that ended first."""
+        call_id = request.path_params["id"]
+        try:
+            stopped = await anyio.to_thread.run_sync(stop_background, session, call_id)
+        except KeyError:
+            return JSONResponse(
+                {"error": f"no call {call_id!r} runs in the background"},
+                status_code=404,
+            )
+        if not stopped:
+            return JSONResponse(
+                {"error": f"call {call_id!r} has already ended"}, status_code=409
+            )
         return JSONResponse({"ok": True})
 
     @with_session
@@ -1152,6 +1191,12 @@ def build_app(registry: Registry) -> Starlette:
             Route("/api/sessions/{name}/queue/{id}", unqueue, methods=["DELETE"]),
             Route("/api/sessions/{name}/edit", edit, methods=["POST"]),
             Route("/api/sessions/{name}/cancel", cancel, methods=["POST"]),
+            Route("/api/sessions/{name}/background", background, methods=["GET"]),
+            Route(
+                "/api/sessions/{name}/background/{id}/stop",
+                stop_call,
+                methods=["POST"],
+            ),
             Route("/api/sessions/{name}/events", events, methods=["GET"]),
             Route("/api/sessions/{name}/a2ui", a2ui, methods=["GET"]),
             Route("/api/sessions/{name}/upload", upload, methods=["POST"]),

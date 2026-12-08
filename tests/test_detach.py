@@ -706,3 +706,89 @@ def test_an_ask_sent_off_without_waiting_says_its_answer_wakes(registry, monkeyp
     tool = registry._sessions_tool("s1", session.delegates)
     assert tool("ask", task="read it") == "delegated"
     assert seen["wakes"] is True
+
+
+# A call that runs until something stops it, and stops at once when
+# interrupted (a busy loop: an interrupt reaches python between steps).
+UNTIL_STOPPED = (
+    "!tool run_python "
+    + json.dumps(
+        {
+            "code": "import time\nt = time.time()\n"
+            "while time.time() - t < 60:\n    pass\nprint('ran out')"
+        }
+    )
+    + "\n!text Started it."
+)
+
+
+def test_a_call_spoken_over_runs_in_the_background_until_stopped(scripted):
+    """While its turn waits on it, a call is not in the background. Once
+    the person speaks over it, it is, and a stop there kills it: it
+    leaves the list, the agent hears that it was stopped, and a second
+    stop finds it already ended."""
+    client, registry = scripted
+    client.post("/api/sessions", json={"name": "s1"})
+    session = registry.get("s1")
+
+    started = client.post("/api/sessions/s1/chat", json={"message": UNTIL_STOPPED})
+    since = started.json()["since"]
+    _await(lambda: any(c.running for c in session.call_table.calls()))
+    assert client.get("/api/sessions/s1/background").json() == {"calls": []}
+
+    client.post("/api/sessions/s1/chat", json={"message": "how is it going?"})
+    _await(lambda: _dones(_events(client, "s1", since)) >= 1)
+    (row,) = client.get("/api/sessions/s1/background").json()["calls"]
+    assert row["tool"] == "run_python"
+    assert row["summary"].startswith("import time")
+    assert row["started"] <= time.time()
+
+    stopped = client.post(f"/api/sessions/s1/background/{row['id']}/stop")
+    assert stopped.status_code == 200
+    _await(lambda: session.call_table.get(row["id"]).state == "killed")
+    assert client.get("/api/sessions/s1/background").json() == {"calls": []}
+    again = client.post(f"/api/sessions/s1/background/{row['id']}/stop")
+    assert again.status_code == 409
+
+    _await(lambda: any(e["type"] == "report" for e in _events(client, "s1", since)))
+    (report,) = [e for e in _events(client, "s1", since) if e["type"] == "report"]
+    assert "was stopped" in report["text"]
+
+
+def test_only_a_call_in_the_background_is_stopped_there(registry):
+    """A call its turn still waits on is the turn's stop's to end, and
+    an unknown one is nobody's: both are refused, and neither is
+    touched."""
+    session = registry.open("s1")
+    waited_on = session.call_table.start("terminal", "make", scope="turn-a", run="r1")
+    try:
+        with TestClient(server.build_app(registry)) as client:
+            assert client.get("/api/sessions/s1/background").json() == {"calls": []}
+            for call_id in (waited_on.id, "t99"):
+                refused = client.post(f"/api/sessions/s1/background/{call_id}/stop")
+                assert refused.status_code == 404
+        assert not waited_on.killed
+    finally:
+        waited_on.release()
+
+
+def test_a_background_stop_stops_its_fork_s_task_helpers(registry, monkeypatch):
+    """The helpers a call's agent-defined tasks run are outside the
+    sandbox a kill interrupts: a stop sees to those on the call's fork."""
+    import agex
+
+    session = registry.open("s1")
+    live = session.call_table.start("run_python", "work()", fork="s1-t1")
+    live.mark_detached()
+    seen = []
+    monkeypatch.setattr(turns, "tasks_enabled", lambda: True)
+    monkeypatch.setattr(
+        agex, "cancel_tasks", lambda ws, forks=(): seen.append((ws, set(forks)))
+    )
+    try:
+        assert [c.id for c in session.background()] == [live.id]
+        assert turns.stop_background(session, live.id) is True
+        assert live.killed
+        assert seen == [(session.ws, {"s1-t1"})]
+    finally:
+        live.release()

@@ -161,6 +161,31 @@ def _cancel_tasks(session: Any, scope: str | None) -> None:
     cancel_tasks(session.ws, forks=forks)
 
 
+def stop_background(session: Any, call_id: str) -> bool:
+    """Stop ``session``'s background call ``call_id``
+    (:meth:`~nontainer_studio.session.Session.background`) at the
+    person's word: it is killed, so a change it was making lands
+    nothing, and the note telling the agent how it ended says it was
+    stopped. The helpers its agent-defined tasks run on its fork stop
+    too, as a turn's stop stops its calls' helpers: a kill interrupts
+    the sandbox, and they run outside it. False when the call ended, or
+    began to land its change, first; ``KeyError`` when no call of the
+    session's runs in the background as ``call_id``."""
+    table = session.call_table
+    if table is None:
+        raise KeyError(call_id)
+    call = table.get(call_id)
+    if not call.detached or call.child is not None:
+        raise KeyError(call_id)
+    if not call.running or not table.kill(call_id):
+        return False
+    if call.fork and tasks_enabled():
+        from agex import cancel_tasks
+
+        cancel_tasks(session.ws, forks={call.fork})
+    return True
+
+
 def _naming(delegates: list[str]) -> str:
     """``its delegate `a``` or ``its delegates `a` and `b```."""
     names = [f"`{name.rsplit('.', 1)[-1]}`" for name in delegates]

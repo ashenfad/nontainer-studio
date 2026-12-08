@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Calls running in the background show above the composer**, each
+  with how long it has run and a stop: the agent hears that it was
+  stopped. Requires the nontainer release that marks a call detached
+  as it comes back.
+
 - **A message gets an answer while a long tool call runs.** The call
   comes back still running, and its report starts a turn when it ends
   if the session is idle by then (`NONTAINER_STUDIO_DETACH`).
