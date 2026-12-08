@@ -88,7 +88,11 @@
             console.warn(`${who}: stopping call ${id} failed:`, e)
             stopping = new Set([...stopping].filter((x) => x !== id))
         }
-        load(who)
+        // Only while its session is still the one shown: requests share
+        // one sequence, so a refresh for a session switched away from
+        // would supersede the shown session's own and leave its rows
+        // empty.
+        if (who === name) load(who)
     }
 </script>
 
