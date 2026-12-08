@@ -13,8 +13,11 @@ dependencies = [
     # surface with no compatibility layer. It keeps delegates as rows of
     # 0.21's call table, opens a turn per agno run so stops and edits
     # reach that run's calls, and hands a delegate's answer on itself
-    # through `Sessions.collect`, new in 0.21.1.
-    "nontainer[agno,apps]>=0.21.1",
+    # through `Sessions.collect`. Its calls run on forks and come back
+    # still running, so it counts on the table keeping a long call's row as
+    # the call ends, and on a call nested in another leaving that call's
+    # directory alone.
+    "nontainer[agno,apps]>=0.21.3",
     # A turn that hits a provider error resumes in place through agno
     # 3's continue of an errored run; agno 2 has no such path, and the
     # nontainer extra alone only guarantees agno 2.1.
@@ -41,12 +44,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The agex loop (NONTAINER_STUDIO_LOOP=agex). 0.17 is the first release
-# on nontainer 0.21, which the studio's own floor needs: a stop of a
-# turn stops the delegates it asked, and their answers arrive as notes.
-# It also has AgexTraces, which `ws-git worktree add --trace` reads agex
-# runs through.
-agex = ["agex>=0.17.0"]
+# The agex loop (NONTAINER_STUDIO_LOOP=agex), on nontainer 0.21 as the
+# studio is: a stop of a turn stops the delegates it asked, their answers
+# arrive as notes, and a call on a fork still starting when the stop came
+# runs nothing. It also has AgexTraces, which `ws-git worktree add
+# --trace` reads agex runs through.
+agex = ["agex>=0.17.1"]
 dev = [
     "ruff",
     "pytest",
@@ -56,7 +59,7 @@ dev = [
     # the browser tests; run `uv run playwright install chromium` once
     "playwright",
     # the tests drive both loops
-    "agex>=0.17.0",
+    "agex>=0.17.1",
     # writes a store in the disk layout nontainer 0.16 and earlier kept
     "diskcache",
 ]
