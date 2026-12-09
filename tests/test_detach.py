@@ -231,8 +231,6 @@ def test_a_stop_kills_the_calls_its_turn_left_running(registry):
     assert not earlier.killed
     with pytest.raises(ScopeClosed):
         table.start("terminal", "ls", scope="turn-b", run="r2")
-    for live in (earlier, this_turn):
-        live.release()
 
 
 def test_a_stop_closes_the_open_turns_scope(registry):
@@ -326,8 +324,6 @@ def test_an_edit_unsays_the_calls_its_cut_turns_started(registry, monkeypatch):
     message, _, reports = turns._take_waiting(session)
     assert message == "and then?"
     assert reports == []
-    for live in (earlier, running):
-        live.release()
 
 
 def test_an_edit_stops_a_call_the_rewound_turn_left_running(scripted):
@@ -586,7 +582,6 @@ def test_what_an_edit_unsaid_stays_unsaid_across_a_restart(tmp_path, monkeypatch
         "web", "fetch https://example.com/slow", scope="turn-b", run="r2"
     )
     assert first.unsay_runs(session, ["r2"]) == [stuck.id]
-    stuck.release()
     first.close()
 
     registry = studio()
@@ -761,15 +756,12 @@ def test_only_a_call_in_the_background_is_stopped_there(registry):
     touched."""
     session = registry.open("s1")
     waited_on = session.call_table.start("terminal", "make", scope="turn-a", run="r1")
-    try:
-        with TestClient(server.build_app(registry)) as client:
-            assert client.get("/api/sessions/s1/background").json() == {"calls": []}
-            for call_id in (waited_on.id, "t99"):
-                refused = client.post(f"/api/sessions/s1/background/{call_id}/stop")
-                assert refused.status_code == 404
-        assert not waited_on.killed
-    finally:
-        waited_on.release()
+    with TestClient(server.build_app(registry)) as client:
+        assert client.get("/api/sessions/s1/background").json() == {"calls": []}
+        for call_id in (waited_on.id, "t99"):
+            refused = client.post(f"/api/sessions/s1/background/{call_id}/stop")
+            assert refused.status_code == 404
+    assert not waited_on.killed
 
 
 def test_a_background_stop_stops_its_fork_s_task_helpers(registry, monkeypatch):
@@ -785,10 +777,7 @@ def test_a_background_stop_stops_its_fork_s_task_helpers(registry, monkeypatch):
     monkeypatch.setattr(
         agex, "cancel_tasks", lambda ws, forks=(): seen.append((ws, set(forks)))
     )
-    try:
-        assert [c.id for c in session.background()] == [live.id]
-        assert turns.stop_background(session, live.id) is True
-        assert live.killed
-        assert seen == [(session.ws, {"s1-t1"})]
-    finally:
-        live.release()
+    assert [c.id for c in session.background()] == [live.id]
+    assert turns.stop_background(session, live.id) is True
+    assert live.killed
+    assert seen == [(session.ws, {"s1-t1"})]
