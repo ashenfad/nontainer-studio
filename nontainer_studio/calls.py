@@ -385,7 +385,6 @@ class CallsMixin:
                 session.delegates,
                 wsgit=session.wsgit,
                 inbox=session.inbox,
-                call_table=session.call_table,
                 loop=session.loop,
                 call=context,
             )
