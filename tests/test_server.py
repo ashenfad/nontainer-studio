@@ -8479,9 +8479,14 @@ def test_a_stop_leaves_the_next_turn_alone(scripted, monkeypatch):
 class _Blocks:
     """A host object whose call blocks in the host, where a stop can't
     cut it short, as a ``web`` or ``media`` call does (a sandboxed
-    ``time.sleep`` ends on a stop)."""
+    ``time.sleep`` ends on a stop). ``entered`` is set once a call is
+    blocking in it."""
+
+    def __init__(self) -> None:
+        self.entered = threading.Event()
 
     def sleep(self, seconds: float) -> None:
+        self.entered.set()
         time.sleep(seconds)
 
 
@@ -8490,9 +8495,8 @@ def test_a_stop_says_what_it_is_waiting_on(scripted, monkeypatch):
     transcript says what the stop waits on rather than look ignored.
     The call is killed, so it lands nothing when it runs out."""
     monkeypatch.setattr(turns, "STOP_NOTICE_AFTER", 0.3)
-    monkeypatch.setattr(
-        sessions_mod, "_agent_host_objects", lambda: {"blocks": _Blocks()}
-    )
+    blocks = _Blocks()
+    monkeypatch.setattr(sessions_mod, "_agent_host_objects", lambda: {"blocks": blocks})
     client, registry = scripted
     client.post("/api/sessions", json={"name": "s1"})
     session = registry.get("s1")
@@ -8501,7 +8505,9 @@ def test_a_stop_says_what_it_is_waiting_on(scripted, monkeypatch):
         "/api/sessions/s1/chat",
         json={"message": '!tool run_python {"code": "blocks.sleep(3)"}'},
     )
-    _await(lambda: session.running_call is not None)
+    # blocking in the host, not only reported started: a call stopped
+    # before it reaches its thread never runs, and leaves nothing to wait on
+    _await(blocks.entered.is_set)
     assert client.post("/api/sessions/s1/cancel", json={}).status_code == 200
     events = _collect_until_done(client, "s1", since=started.json()["since"])
 
