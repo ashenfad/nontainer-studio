@@ -233,10 +233,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A message the agent read mid-turn is labelled "Sent mid-turn"**, and
   a queued one says it reaches the agent with its next step.
 
-- **Requires nontainer 0.21.4 and agex 0.17.1.** The studio keeps
-  delegates in nontainer's call table and hands their answers on through
-  `Sessions.collect`; agex 0.17.1 is the agex loop on that table, whose
-  stop refuses a call on a fork that was still starting.
+- **Requires nontainer 0.22.0 and agex 0.18.0.** The studio keeps
+  delegates in nontainer's call table, attached to the session's
+  workspace, and hands their answers on through `Sessions.collect`; an
+  edit unsays the runs it cuts with `CallTable.unsay`, and the rail
+  reads each delegate through `jobs(table)`. agex 0.18.0 is the agex
+  loop on that release.
 
 - **Breaking: delegates live in nontainer's call table.** Listing,
   pinning, the sweep and delivery all read a delegate's row there and its
