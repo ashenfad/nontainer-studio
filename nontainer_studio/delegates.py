@@ -43,7 +43,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from nontainer import Answer, conversation
-from nontainer.sessions import auntil_settled, render_answer
+from nontainer.sessions import auntil_settled, jobs, render_answer
 
 if TYPE_CHECKING:
     from .session import Session
@@ -958,23 +958,27 @@ class DelegationMixin:
             return None
         return self._store.calls(name)
 
-    def _delegates_in(self, parent: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _delegates_in(
+        self, parent: str
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
         """``parent``'s children as its call table records them, by
-        name, and each one's latest run's row. Both empty for a table
-        that can't be read: the manifest still says who forked whom."""
+        name, each one's latest run's row, and each one's job (unsaid
+        ones included). All empty for a table that can't be read: the
+        manifest still says who forked whom."""
         try:
             table = self._table_of(parent)
             if table is None:
-                return {}, {}
+                return {}, {}, {}
             children = table.children()
             latest: dict[str, Any] = {}
             for call in table.calls():  # oldest first
                 if call.child is not None:
                     latest[call.child] = call
+            found = {job.name: job for job in jobs(table, unsaid=True)}
         except Exception as e:  # noqa: BLE001 - the manifest answers instead
             log.info("delegates: %s's call table could not be read (%s)", parent, e)
-            return {}, {}
-        return children, latest
+            return {}, {}, {}
+        return children, latest, found
 
     def child_record(self, parent: str, name: str) -> Any:
         """``parent``'s call table's record of child ``name``, or
@@ -1114,7 +1118,7 @@ class DelegationMixin:
         manifest = self._manifest()
         record = manifest["delegates"]
         session = self._sessions.get(name)
-        children, latest = self._delegates_in(name)
+        children, latest, found = self._delegates_in(name)
         # Answers still waiting in the inbox: not yet read by any turn.
         waiting: set[str] = set()
         if session is not None:
@@ -1139,10 +1143,11 @@ class DelegationMixin:
             row = latest.get(child_name)
             if child is not None and child.unsaid and not unsaid:
                 continue
-            status = _status(child, row)
+            job = found.get(child_name)
+            status = job.status if job is not None else "answered"
             running = status == "running"
             pinned = bool(child is not None and child.pinned)
-            touched = _touched(child, row)
+            touched = job.touched if job is not None else _untracked_touched(row)
             rows.append(
                 {
                     "name": child_name,
@@ -1278,33 +1283,12 @@ class DelegationMixin:
         return sorted(stopped)
 
 
-def _status(child: Any, row: Any) -> str:
-    """A delegate's status as its rail row shows it, from its record in
-    the parent's call table and its latest run's row: ``running``, the
-    answer's status (``answered``, ``declined``, ``capped``,
-    ``failed``), ``killed``, ``lost`` or ``expired``. One the table does
-    not know reads ``answered``: it was asked, and its branch is here."""
-    if child is None:
-        return "answered"
-    if child.expired:
-        return "expired"
+def _untracked_touched(row: Any) -> float:
+    """When a delegate its parent's table keeps no record of was last
+    dealt with: the end of its latest run, or its start. One the table
+    knows reads its job's ``touched``, which is what the sweep counts
+    from; this one is never swept. It reads ``answered``: it was asked,
+    and its branch is here."""
     if row is None:
-        return "killed"
-    if row.running:
-        return "killed" if row.kill_requested else "running"
-    if row.state == "done":
-        return row.answered or "answered"
-    if row.state in ("killed", "lost"):
-        return row.state
-    return "failed"
-
-
-def _touched(child: Any, row: Any) -> float:
-    """When a delegate was last dealt with, as the sweep counts idle
-    time: its last ask, resume or pin, or the end of its last run."""
-    touched = float(child.touched) if child is not None else 0.0
-    if row is not None and row.finished is not None:
-        touched = max(touched, float(row.finished))
-    if child is None and row is not None:
-        touched = max(touched, float(row.started))
-    return touched
+        return 0.0
+    return float(row.finished if row.finished is not None else row.started)
