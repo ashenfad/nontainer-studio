@@ -202,14 +202,14 @@ async def _interrupt_until_done(
     session, waking it), and a next turn may already be running by
     then: its calls are not the ones stopped.
 
-    The session's runtime stops a call running in place; one running
-    on a fork stops as its scope closes, which is closed again each
-    pass for a call whose row came after the last close."""
+    The session's runtime stops a call running in place. One running
+    on a fork stopped as the stop closed its scope, and a call that
+    reaches the closed scope later runs nothing, so the scope needs no
+    closing again here."""
     stopped = time.monotonic()
     told = False
     while session.run_id == run_id and not task.done():
         session.ws.runtime.interrupt()
-        await asyncio.to_thread(_close_scope, session, scope)
         await asyncio.to_thread(_cancel_tasks, session, scope)
         call = session.running_call
         if (
