@@ -79,10 +79,6 @@ class DriverSpec:
     """A ``nontainer.compaction.Policy``, or ``None`` for never."""
     tool_calls: int | None
     """The tool calls a turn may spend, or ``None`` for no cap."""
-    call_table: Any = None
-    """The session's ``CallTable``: the calls its tools run, which
-    ``ws-ps`` reads and the stop button kills. The session holds it, so
-    a model switch's rebuild keeps the calls a turn left running."""
     detach: bool | float = False
     """Whether a call may come back still running when the person
     speaks while it runs, its end arriving as a note later: nontainer's
@@ -104,7 +100,6 @@ def call_options(spec: DriverSpec) -> dict[str, Any]:
     return {
         "inbox": spec.inbox,
         "calls": "fork",
-        "call_table": spec.call_table,
         "detach": spec.detach,
         "wakes": True,
     }
