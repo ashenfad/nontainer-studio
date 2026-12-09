@@ -645,11 +645,10 @@ class Registry(
         and a delegate asked for, belong to the conversation being
         unsaid: a report or an answer would wake the session to tell the
         new turn about work nobody in it asked for, and a change landing
-        would land on the files the edit puts back. So nontainer's quiet
-        cancel (``CallTable.cancel(runs=, quiet=True)``) stops what still
-        runs, withdraws what they reported and keeps them from reporting
-        again, and unsays the delegates those turns asked for, so no
-        listing shows them. Their branches stay, and age out like any
+        would land on the files the edit puts back. So nontainer's
+        ``CallTable.unsay(runs)`` stops what still runs, withdraws what
+        they reported and keeps them from reporting again, and unsays
+        the delegates those turns asked for, so no listing shows them. Their branches stay, and age out like any
         other. What was stopped is waited for, up to ``UNSAY_WAIT``
         seconds, with the helpers its agent-defined tasks run stopped
         too."""
@@ -657,7 +656,7 @@ class Registry(
         if table is None or not runs:
             return []
         try:
-            stopped = table.cancel(runs=runs, quiet=True)
+            stopped = table.unsay(runs)
         except Exception as e:  # noqa: BLE001 - an unreadable table unsays nothing
             log.info("calls: %s's turns could not be unsaid (%s)", session.name, e)
             return []
