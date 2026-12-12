@@ -3262,8 +3262,61 @@ def test_terminal_delegation_after_a_tool_conversation(tmp_path, monkeypatch):
         registry.close()
 
 
-def test_terminal_delegation_wait_gives_way_to_a_person(registry, monkeypatch):
-    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
+@pytest.fixture(params=["sessions", "terminal"])
+def delegation_tool(request, monkeypatch):
+    monkeypatch.setenv(
+        "NONTAINER_STUDIO_SESSIONS", "on" if request.param == "sessions" else "terminal"
+    )
+    monkeypatch.delenv("NONTAINER_STUDIO_WSGIT")
+    return request.param
+
+
+def _delegation_script(tool, command, **args):
+    if tool == "terminal":
+        return _terminal("ws-sessions " + command)
+    return _sessions_call(**args)
+
+
+def test_delegation_resume_and_merge(registry, delegation_tool):
+    parent = registry.open("boss")
+
+    def call(command, **args):
+        script = _delegation_script(delegation_tool, command, **args)
+        events = _turn(parent, script, registry)
+        (result,) = _tool_results(events, delegation_tool)
+        return result, [e["name"] for e in events if e["type"] == "delegate"]
+
+    first = "!text Ready."
+    result, answers = call(
+        f"ask --name scout --wait {shlex.quote(first)}",
+        action="ask",
+        name="scout",
+        wait=True,
+        task=first,
+    )
+    assert "Ready." in result and answers == ["boss.scout"]
+    result, answers = call(
+        f"ask --resume scout --wait {shlex.quote(WRITE_A_NOTE)}",
+        action="ask",
+        resume="scout",
+        wait=True,
+        task=WRITE_A_NOTE,
+    )
+    assert "Wrote the note." in result and answers == ["boss.scout"]
+    assert "ws-git merge boss.scout" in result
+    assert [job.name for job in parent.delegates.list()] == ["boss.scout"]
+    result, answers = call("result scout", action="result", name="scout")
+    assert "Wrote the note." in result and not answers
+    assert not parent.ws.files.fs.exists("/workspace/from_delegate.md")
+    merged = _turn(parent, _terminal("ws-git merge boss.scout"), registry)
+    assert (
+        parent.ws.files.fs.read("/workspace/from_delegate.md") == b"delegate was here"
+    )
+    assert not any(e["type"] == "delegate" for e in merged)
+    assert not parent.answers()
+
+
+def test_delegation_wait_gives_way_to_a_person(registry, monkeypatch, delegation_tool):
     release = threading.Event()
     entered = threading.Event()
 
@@ -3276,19 +3329,39 @@ def test_terminal_delegation_wait_gives_way_to_a_person(registry, monkeypatch):
     with _studio(registry) as client:
         client.post("/api/sessions", json={"name": "boss"})
         parent = registry.get("boss")
-        ask = _terminal("ws-sessions ask --name scout --wait '!text Later.'")
+        ask = _delegation_script(
+            delegation_tool,
+            "ask --name scout --wait '!text Later.'",
+            action="ask",
+            name="scout",
+            wait=True,
+            task="!text Later.",
+        )
         url = "/api/sessions/boss/chat"
         since = client.post(url, json={"message": ask}).json()["since"]
         try:
             assert entered.wait(10)
             assert client.post(url, json={"message": "Progress?"}).status_code == 202
             events = _until_done(client, "boss", since, timeout=12)
-            assert "stopped waiting" in _tool_results(events, "terminal")[0]
+            assert "stopped waiting" in _tool_results(events, delegation_tool)[0]
             assert [e["text"] for e in events if e["type"] == "interject"] == [
                 "Progress?"
             ]
             assert not any(e["type"] == "delegate" for e in events)
             assert registry.delegate_rows("boss")[0]["status"] == "running"
+            for command, args, expected in (
+                ("list", {"action": "list"}, "boss.scout"),
+                (
+                    "result scout",
+                    {"action": "result", "name": "scout"},
+                    "still running",
+                ),
+            ):
+                script = _delegation_script(delegation_tool, command, **args)
+                since = client.post(url, json={"message": script}).json()["since"]
+                events = _until_done(client, "boss", since)
+                assert expected in _tool_results(events, delegation_tool)[0]
+                assert not any(e["type"] == "delegate" for e in events)
         finally:
             release.set()
         _await_delegates(parent)
