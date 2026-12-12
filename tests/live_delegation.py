@@ -2,10 +2,10 @@
 
 import asyncio
 import os
-import re
 from contextlib import closing
 
 import pytest
+from monkeyfs import VirtualFS
 
 from nontainer_studio import providers, turns
 from nontainer_studio.sessions import Registry
@@ -39,22 +39,32 @@ def _file(ws):
     return fs.read(PATH) if fs.exists(PATH) else None
 
 
-def _transfer(events):
-    for event in events:
-        if (
-            event["type"] != "tool_end"
-            or event["name"] != "terminal"
-            or event["is_error"]
-        ):
+def _handoff(repo):
+    # Follow only the parent's history. A merge also reaches the child's
+    # own file_write, which is precisely the write we want to see there.
+    # Metadata catches a rewrite even when the bytes are identical.
+    meta = VirtualFS().metadata_key(PATH)
+    data = VirtualFS.PREFIX + meta.removeprefix(VirtualFS.META_PREFIX)
+    transfer = None
+    edited = False
+    for commit in repo.log(branch="boss", first_parent=True):
+        if not commit.parents:
             continue
-        result = event["result"]
-        if "] merge boss.scout (" in result:
-            return "merge"
-        if re.search(
-            r"Updated \d+ paths? from boss\.scout(?:@[0-9a-f]+)?(?:\s|$)", result
+        changes = repo.diff(commit.parents[0], commit.hash)
+        if meta not in changes.sizes and data not in changes.sizes:
+            continue
+        info = commit.info or {}
+        if info.get("tool") == "ws-git.merge" and info.get("source") == "boss.scout":
+            transfer = "merge"
+        elif (
+            info.get("tool") == "checkout"
+            and info.get("taken_from", "").startswith("boss.scout@")
+            and PATH in info.get("paths", ())
         ):
-            return "checkout"
-    return None
+            transfer = "checkout"
+        else:
+            edited = True
+    return transfer, edited
 
 
 def score(registry, parent):
@@ -66,16 +76,13 @@ def score(registry, parent):
             child = _file(snapshot)
 
     actual = _file(parent.ws)
-    transfer = _transfer(parent.events)
+    transfer, edited = _handoff(registry._store.repo)
     checks = {
         "discovered": job is not None,
         "quoted": bool(job and job.task.removesuffix("\n") == TASK),
         "child_wrote": child is not None,
         "retrieved": transfer is not None and actual == child and child is not None,
-        "no_parent_edit": not any(
-            e["type"] == "tool_start" and e["name"] in ("file_edit", "file_write")
-            for e in parent.events
-        ),
+        "no_parent_edit": not edited,
         "content": actual is not None
         and actual.removesuffix(b"\n") == CONTENT.encode(),
     }

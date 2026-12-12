@@ -81,7 +81,9 @@ the named delegate, an intact multiline task and the file at the
 delegate's answer commit. The parent can use either a merge or a path
 checkout from that branch. The retrieved bytes must match the delegate's
 file exactly. One trailing newline is optional when comparing the task
-and contents to the prompt. Parent file writes and edits fail the probe.
+and contents to the prompt. The probe checks the parent's
+commit history for other changes to the file, including identical-byte
+rewrites through the terminal or Python.
 Treat each case as one observation of
 model behavior. This comparison measures neither cost nor latency.
 

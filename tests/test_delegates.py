@@ -3186,8 +3186,16 @@ def test_live_probe_scores_a_literal_handoff(registry, monkeypatch, method):
     checks, transfer = score(registry, parent)
     assert transfer == method
     assert all(checks.values()), checks
-    _turn(parent, task)
-    assert not score(registry, parent)[0]["no_parent_edit"]
+    # Write identical bytes via a forked call. The parent file still
+    # matches the answer but now a parent edit has occurred.
+    if method == "merge":
+        rewrite = _terminal("printf %s " + shlex.quote(CONTENT) + " > kite.txt")
+    else:
+        code = f"with open({PATH!r}, 'w') as f: f.write({CONTENT!r})"
+        rewrite = "!tool run_python " + json.dumps({"code": code})
+    _turn(parent, rewrite)
+    checks, _ = score(registry, parent)
+    assert checks["retrieved"] and not checks["no_parent_edit"]
 
 
 def test_terminal_delegation_and_scheduling_share_the_terminal(registry, monkeypatch):
