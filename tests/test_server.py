@@ -5350,7 +5350,7 @@ def test_delete_forgets_the_title_and_birthday(studio):
     assert registry.title_of("s1") == "New session"
 
 
-def test_v1_manifest_format_tolerated(studio, tmp_path):
+def test_v1_manifest_format_tolerated(tmp_path):
     (tmp_path / "sessions.json").write_text('["old-style"]')
     reborn = sessions_mod.Registry(model_factory=lambda *a: None, store=tmp_path)
     _fake(reborn)
