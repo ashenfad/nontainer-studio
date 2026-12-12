@@ -255,8 +255,7 @@ def test_asking_another_session_by_name_reaches_the_agent_there(registry):
     _turn(maker, "!text Built the dashboard.")
     builder = registry.open("builder")
     ask = {"action": "ask", "name": "q", "fork_from": "maker", "task": "!text Yes."}
-    _turn(builder, "!tool sessions " + json.dumps(ask) + "\n!text Asked.")
-    _await_delegates(builder)
+    _answer_after_turn(builder, "!tool sessions " + json.dumps(ask) + "\n!text Asked.")
 
     child = registry.open("builder.q")
     texts = [e.get("text", "") for e in child.events if e["type"] == "user"]
@@ -600,6 +599,25 @@ def _await_delegates(session, timeout=20):
     raise AssertionError("no delegate answered in time")
 
 
+def _answer_after_turn(parent, message, registry=None):
+    # A quick child can ride back on the very tool result that asked it.
+    # When a test needs an unread answer, let the parent finish first.
+    release = threading.Event()
+
+    async def held_scout(plan):
+        if plan.text.startswith("[delegated by"):
+            await asyncio.to_thread(release.wait, 30)
+
+    with pytest.MonkeyPatch.context() as patch:
+        loops.patch_reply(patch, held_scout)
+        try:
+            events = _turn(parent, message, registry)
+        finally:
+            release.set()
+        _await_delegates(parent)
+    return events
+
+
 def _await_let_go(session, timeout=20):
     """Wait until the runs behind ``session``'s waiting answers are over.
     A run's note is put a moment before its helper lets go of the run,
@@ -611,8 +629,7 @@ def _await_let_go(session, timeout=20):
 
 def test_a_delegates_answer_reaches_the_parent_on_its_next_turn(registry):
     parent = registry.open("boss")
-    _turn(parent, ASK_ASYNC)  # cross-turn: the tool returns at once
-    _await_delegates(parent)
+    _answer_after_turn(parent, ASK_ASYNC)
 
     # the rail says an answer is waiting on a session nobody is watching
     assert [r["delegates"] for r in registry.list() if r["name"] == "boss"] == [1]
@@ -689,8 +706,7 @@ def test_a_dropped_reread_of_a_delivered_answer_is_not_delivered_again(
     given. When the run drops that call's result, the conversation
     still has the answer from that turn, so the next turn gets nothing."""
     parent = registry.open("boss")
-    _turn(parent, ASK_ASYNC)
-    _await_delegates(parent)
+    _answer_after_turn(parent, ASK_ASYNC)
     _turn(parent, "what did the scout say?")  # delivered
     assert parent.answers() == []
 
@@ -725,8 +741,7 @@ def test_an_edited_turn_gets_the_delegates_answer_again(registry):
     of the visible transcript — so the replacement turn has to carry it
     again or the rewound conversation is missing it for good."""
     parent = registry.open("boss")
-    _turn(parent, ASK_ASYNC)
-    _await_delegates(parent)
+    _answer_after_turn(parent, ASK_ASYNC)
 
     delivered = _turn(parent, "what did the scout say?")
     assert [e["name"] for e in delivered if e["type"] == "delegate"] == ["boss.scout"]
@@ -745,8 +760,7 @@ def test_an_edit_gives_back_each_answer_it_cut(registry):
     one turn reads both. Each answer is its own run's: an edit of that
     turn hands both back, not just the delegate's latest."""
     parent = registry.open("boss")
-    _turn(parent, ASK_ASYNC)
-    _await_delegates(parent)
+    _answer_after_turn(parent, ASK_ASYNC)
     parent.delegates.ask("!text Found more.", resume="scout")
     deadline = time.monotonic() + 20
     while len(parent.answers()) < 2 and time.monotonic() < deadline:
@@ -774,8 +788,7 @@ def test_an_edit_before_the_ask_unsays_the_delegate(registry):
     parent = registry.open("boss")
     _turn(parent, "!text before any delegate")
     first = next(e["seq"] for e in parent.events if e["type"] == "user")
-    _turn(parent, ASK_ASYNC)
-    _await_delegates(parent)
+    _answer_after_turn(parent, ASK_ASYNC)
     _turn(parent, "what did the scout say?")  # delivered
 
     again = _edit(registry, parent, first, "!text an edited first message")
@@ -864,8 +877,7 @@ def test_pinning_an_unsaid_delegate_answers_with_its_row(registry):
     parent = registry.open("boss")
     _turn(parent, "!text before any delegate")
     first = next(e["seq"] for e in parent.events if e["type"] == "user")
-    _turn(parent, ASK_ASYNC)
-    _await_delegates(parent)
+    _answer_after_turn(parent, ASK_ASYNC)
     _edit(registry, parent, first, "!text an edited first message")
 
     row = registry.pin_delegate("boss", "boss.scout", True)
@@ -880,14 +892,14 @@ def test_resuming_an_unsaid_delegate_brings_it_back(registry):
     parent = registry.open("boss")
     _turn(parent, "!text before any delegate")
     first = next(e["seq"] for e in parent.events if e["type"] == "user")
-    _turn(parent, ASK_ASYNC)
-    _await_delegates(parent)
+    _answer_after_turn(parent, ASK_ASYNC)
     _edit(registry, parent, first, "!text an edited first message")
     assert registry.delegate_rows("boss") == []
 
     resume = {"action": "ask", "resume": "boss.scout", "task": "!text Looked again."}
-    _turn(parent, "!tool sessions " + json.dumps(resume) + "\n!text Asked again.")
-    _await_delegates(parent)
+    _answer_after_turn(
+        parent, "!tool sessions " + json.dumps(resume) + "\n!text Asked again."
+    )
     assert [r["name"] for r in registry.delegate_rows("boss")] == ["boss.scout"]
     delivered = _turn(parent, "what did it say this time?")
     assert [e["name"] for e in delivered if e["type"] == "delegate"] == ["boss.scout"]
@@ -1011,8 +1023,7 @@ def test_a_session_that_asked_another_says_so(registry):
     _turn(maker, "!text Built the dashboard.")
     asker = registry.open("asker")
     ask = {"action": "ask", "name": "q", "fork_from": "maker", "task": "!text Yes."}
-    _turn(asker, "!tool sessions " + json.dumps(ask) + "\n!text Asked.")
-    _await_delegates(asker)
+    _answer_after_turn(asker, "!tool sessions " + json.dumps(ask) + "\n!text Asked.")
 
     assert registry.child_record("asker", "asker.q").origin[0] == "maker"
     rows = {r["name"]: r for r in registry.others("boss")}
@@ -1032,8 +1043,7 @@ def test_an_ask_an_edit_unsaid_is_not_listed(registry):
     _turn(asker, "!text before any ask")
     first = next(e["seq"] for e in asker.events if e["type"] == "user")
     ask = {"action": "ask", "name": "q", "fork_from": "maker", "task": "!text Yes."}
-    _turn(asker, "!tool sessions " + json.dumps(ask) + "\n!text Asked.")
-    _await_delegates(asker)
+    _answer_after_turn(asker, "!tool sessions " + json.dumps(ask) + "\n!text Asked.")
     assert {r["name"]: r for r in registry.others("boss")}["asker"]["asked"] == [
         "maker"
     ]
@@ -1045,8 +1055,7 @@ def test_an_ask_an_edit_unsaid_is_not_listed(registry):
 
 def test_a_delegate_of_ones_own_names_no_source(registry):
     parent = registry.open("boss")
-    _turn(parent, ASK_ASYNC)
-    _await_delegates(parent)
+    _answer_after_turn(parent, ASK_ASYNC)
     assert registry.child_record("boss", "boss.scout").origin is None
 
 
@@ -1286,8 +1295,7 @@ def test_a_swept_delegate_is_not_deliverable(registry):
     something the next turn can deliver and not something the rail
     should count."""
     parent = registry.open("boss")
-    _turn(parent, ASK_ASYNC)
-    _await_delegates(parent)
+    _answer_after_turn(parent, ASK_ASYNC)
     _await_let_go(parent)
     assert [r["delegates"] for r in registry.list() if r["name"] == "boss"] == [1]
 
@@ -1496,8 +1504,7 @@ def test_a_delegate_nobody_read_is_swept_after_the_ttl(tmp_path):
     registry = _tiny_ttl(tmp_path)
     try:
         parent = registry.open("boss")
-        _turn(parent, ASK_ASYNC, registry)
-        _await_delegates(parent)
+        _answer_after_turn(parent, ASK_ASYNC, registry)
         _await_let_go(parent)
         child = "boss.scout"
         assert (tmp_path / "events" / f"{child}.jsonl").exists()
@@ -1586,8 +1593,7 @@ def test_a_pin_the_agent_asked_for_survives_a_restart(tmp_path):
     registry = _tiny_ttl(tmp_path, hours=24)
     try:
         parent = registry.open("boss")
-        _turn(parent, ASK_ASYNC, registry)
-        _await_delegates(parent)
+        _answer_after_turn(parent, ASK_ASYNC, registry)
         parent.delegates.pin("boss.scout")  # what the tool's pin calls
     finally:
         registry.close()
@@ -1609,8 +1615,7 @@ def test_reading_an_answer_does_not_move_the_delegates_clock(tmp_path):
     registry = _tiny_ttl(tmp_path, hours=24)
     try:
         parent = registry.open("boss")
-        _turn(parent, ASK_ASYNC, registry)
-        _await_delegates(parent)
+        _answer_after_turn(parent, ASK_ASYNC, registry)
         (row,) = registry.delegate_rows("boss")
         time.sleep(0.01)
 
@@ -1630,8 +1635,7 @@ def test_a_row_says_when_the_sweep_may_take_it(tmp_path):
     registry = _tiny_ttl(tmp_path, hours=24)
     try:
         parent = registry.open("boss")
-        _turn(parent, ASK_ASYNC, registry)
-        _await_delegates(parent)
+        _answer_after_turn(parent, ASK_ASYNC, registry)
         row = registry.delegate_rows("boss")[0]
         assert row["expires"] == pytest.approx(row["touched"] + 24 * 3600)
 
@@ -1656,8 +1660,7 @@ def test_unpinning_takes_the_pin_back(tmp_path):
     registry = _tiny_ttl(tmp_path, hours=24)
     try:
         parent = registry.open("boss")
-        _turn(parent, ASK_ASYNC, registry)
-        _await_delegates(parent)
+        _answer_after_turn(parent, ASK_ASYNC, registry)
         registry.pin_delegate("boss", "boss.scout", True)
         assert parent.delegates.list()[0].pinned is True
 
@@ -1749,8 +1752,7 @@ def test_the_rows_say_what_became_of_each_delegate(tmp_path):
     registry = _tiny_ttl(tmp_path, hours=24)
     try:
         parent = registry.open("boss")
-        _turn(parent, ASK_ASYNC, registry)
-        _await_delegates(parent)
+        _answer_after_turn(parent, ASK_ASYNC, registry)
 
         (row,) = registry.delegate_rows("boss")
         assert row["name"] == "boss.scout"
@@ -2034,8 +2036,7 @@ def _asked_before_a_restart(tmp_path):
     registry = _reborn(tmp_path)
     try:
         parent = registry.open("boss")
-        _turn(parent, ASK_ASYNC, registry)
-        _await_delegates(parent)
+        _answer_after_turn(parent, ASK_ASYNC, registry)
     finally:
         registry.close()
 
@@ -2059,10 +2060,9 @@ def test_a_delegate_from_before_a_restart_can_be_resumed(tmp_path):
             {"action": "resume", "name": "scout", "task": "!text more"},
             {"action": "ask", "resume": "boss.scout", "task": "!text again"},
         ):
-            events = _turn(parent, _sessions_call(**call), registry)
+            events = _answer_after_turn(parent, _sessions_call(**call), registry)
             (said,) = _tool_results(events, "sessions")
             assert said.startswith("sent to boss.scout")
-            _await_delegates(parent)
     finally:
         registry.close()
 
@@ -2317,8 +2317,7 @@ def test_an_answer_a_shutdown_left_unread_arrives_after_the_restart(
     registry = _reborn(tmp_path)
     try:
         parent = registry.open("boss")
-        _turn(parent, ASK_ASYNC, registry)
-        _await_delegates(parent)
+        _answer_after_turn(parent, ASK_ASYNC, registry)
         hold.set()
         # the helper's own resume: a turn would collect the answer first
         parent.delegates.ask("!text Again.", resume="boss.scout")
@@ -2586,30 +2585,12 @@ def _wake(session, registry):
     return started, [e for e in session.events if e.get("seq", -1) >= since]
 
 
-def _answer_after_turn(parent, message, monkeypatch, registry=None):
-    # A quick child can ride back on the very tool result that asked it.
-    # Wake tests need the other ordering, with the parent already idle.
-    release = threading.Event()
-
-    async def held_scout(plan):
-        if plan.text.startswith("[delegated by"):
-            await asyncio.to_thread(release.wait, 30)
-
-    with monkeypatch.context() as patch:
-        loops.patch_reply(patch, held_scout)
-        try:
-            _turn(parent, message, registry)
-        finally:
-            release.set()
-        _await_delegates(parent)
-
-
 def _idle_with_an_answer(registry, monkeypatch, wakes="10"):
     """A parent whose delegate answered after its turn ended: asked with
     waking off, so nothing has delivered the answer yet, then given a
     budget as a human message would."""
     parent = registry.open("boss")
-    _answer_after_turn(parent, ASK_ASYNC, monkeypatch, registry)
+    _answer_after_turn(parent, ASK_ASYNC, registry)
     monkeypatch.setenv("NONTAINER_STUDIO_DELEGATE_WAKES", wakes)
     parent.human_spoke()
     return parent
@@ -2658,7 +2639,6 @@ def test_a_resumed_delegates_next_answer_wakes_the_parent_and_is_delivered(
     _answer_after_turn(
         parent,
         "!tool sessions " + json.dumps(resume) + "\n!text Sent it back.",
-        monkeypatch,
     )
     assert [note.answer.branch for note in parent.answers()] == ["boss.scout"]
 
