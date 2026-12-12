@@ -84,6 +84,7 @@ class DriverSpec:
     speaks while it runs, its end arriving as a note later: nontainer's
     ``Toolset(detach=)``, ``True`` for its grace window or a number of
     seconds for another."""
+    terminal_delegation: bool = False
 
 
 def call_options(spec: DriverSpec) -> dict[str, Any]:
@@ -97,7 +98,11 @@ def call_options(spec: DriverSpec) -> dict[str, Any]:
     inbox. ``wakes`` tells the agent to end its turn rather than wait
     on work that goes on after a call returns: the studio starts a turn
     when that work reports (``turns``)."""
+    options = {}
+    if spec.terminal_delegation:
+        options.update(sessions=spec.delegates, sessions_interface="terminal")
     return {
+        **options,
         "inbox": spec.inbox,
         "calls": "fork",
         "detach": spec.detach,

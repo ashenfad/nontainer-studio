@@ -197,10 +197,11 @@ negative value falls back to 0.
 | name | default | what it does |
 |---|---|---|
 | `NONTAINER_STUDIO_WSGIT` | off | gives the agent the `ws-git` terminal verb |
-| `NONTAINER_STUDIO_SESSIONS` | off | gives the agent the `sessions` tool, and turns `ws-git` on with it |
+| `NONTAINER_STUDIO_SESSIONS` | off | `on` offers the `sessions` tool, `terminal` offers `ws-sessions`. Both enable `ws-git` |
 
-Both are flags: `1`, `true`, `yes` or `on` (any case) turn one on, and
-anything else, including unset, leaves it off.
+Both accept `1`, `true`, `yes` or `on` in any case. Only
+`NONTAINER_STUDIO_SESSIONS` also accepts `terminal`. Other values,
+including unset, leave the flag off.
 
 `ws-git` is the agent's own git over its session — status, commit, log,
 diff, branch, merge, checkout. It is off for now while the app-building
@@ -209,14 +210,11 @@ tool call still commits, and the human's rewind, fork, publish and
 restore are host-side verbs over that history. This decides what the
 *agent* can type, nothing about what the studio can do.
 
-`NONTAINER_STUDIO_SESSIONS` hands the agent the `sessions` tool, its
-handle on delegation and on what you have published. It turns `ws-git` on
-as well, since that verb is how a delegate's work comes back and nothing
-else is; `NONTAINER_STUDIO_WSGIT` on its own is versioning without
-delegation. With the tool off, the session's delegation helper is still
-built — the retention sweep, the drill-down routes and the delegates
-listing all read it — and with no tool to fork through they simply find
-nothing.
+Set `NONTAINER_STUDIO_SESSIONS=terminal` for [terminal delegation](delegation.md#terminal-delegation)
+on either loop. Restart Studio to apply the setting. Earlier conversations
+keep their history. With delegation disabled, Studio still builds the
+helper for retention and the delegates listing. `NONTAINER_STUDIO_WSGIT`
+by itself enables versioning without delegation.
 
 With `ws-git` on, an agent can read another session's conversation as
 well as its files: `ws-git worktree add <dir> <session> --trace` mounts

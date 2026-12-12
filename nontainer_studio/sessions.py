@@ -79,6 +79,7 @@ from .config import (
     loop_choice,
     sessions_tool_enabled,
     tasks_enabled,
+    terminal_delegation,
     trace_sources,
     wsgit_enabled,
 )
@@ -88,6 +89,7 @@ from .manifest import ManifestMixin
 from .prompts import (
     SESSIONS_TOOL_DESCRIPTION,
     STUDIO_PRIMER,
+    TERMINAL_DELEGATION,
     _delegation_primer,
     _depth_primer,
     _depth_refusal,
@@ -109,6 +111,7 @@ from .session import (
     _visible,
 )
 from .skills import SkillsMixin
+from .terminal_delegation import TerminalSessions, register_catalog
 from .titles import (
     TitlesMixin,
     _title_cursor,
@@ -913,14 +916,18 @@ class Registry(
         # nothing else could close the workers. Its jobs are rows in the
         # same table, and each answer is a note in the same inbox, which
         # is how it reaches the agent and how it wakes the session.
-        delegates = Sessions(
-            ws,
-            StudioRunner(self, name, self._delegate_turns),
+        runner = StudioRunner(self, name, self._delegate_turns)
+        options = dict(
             budget=self._delegate_turns,
             loop=self.delegate_loop(),
             calls=call_table,
             inbox=inbox,
         )
+        if terminal_delegation():
+            register_catalog(ws, self, name)
+            delegates = TerminalSessions(ws, runner, registry=self, **options)
+        else:
+            delegates = Sessions(ws, runner, **options)
         loop = self._loop_of(name, ws)
         # No call is about a session that is only now opening; what it
         # starts with is whether the server can make calls at all. Its
@@ -1077,7 +1084,8 @@ class Registry(
         # call finding out. NONTAINER_STUDIO_SESSIONS is the studio's
         # own gate on top of that — the helper is built either way, and
         # with the knob off nothing hands the agent a name for it.
-        delegation = delegates is not None and sessions_tool_enabled()
+        terminal = isinstance(delegates, TerminalSessions)
+        delegation = delegates is not None and (terminal or sessions_tool_enabled())
         # A turn's tool loop has no bound of its own. A human's session
         # needs none — somebody is watching it and the stop button
         # reaches it — but a delegate's turn has neither, so the calls
@@ -1104,9 +1112,19 @@ class Registry(
                 STUDIO_PRIMER
                 + _versioning_primer(wsgit)
                 + _unit_test_primer(ws)
-                + _delegation_primer(delegation, wsgit)
-                + _depth_primer(delegation and self.at_depth_cap(name))
-                + (_retention_primer(self.delegate_ttl_hours) if delegation else "")
+                + (
+                    TERMINAL_DELEGATION
+                    if terminal
+                    else _delegation_primer(delegation, wsgit)
+                )
+                + _depth_primer(
+                    delegation and self.at_depth_cap(name), terminal=terminal
+                )
+                + (
+                    _retention_primer(self.delegate_ttl_hours, terminal=terminal)
+                    if delegation
+                    else ""
+                )
                 + voice_primer(call)
             ),
             # text-only models must not receive screenshot media — the
@@ -1115,7 +1133,10 @@ class Registry(
             # switches rebuild the driver, so this stays correct.
             vision=providers.supports_vision(spec_model),
             python_primer=_python_primer(),
-            sessions_tool=self._sessions_tool(name, delegates) if delegation else None,
+            terminal_delegation=terminal,
+            sessions_tool=self._sessions_tool(name, delegates)
+            if delegation and not terminal
+            else None,
             say=self._say(name, call.voice) if call.voice is not None else None,
             compaction=providers.compaction_policy(spec_model),
             tool_calls=tool_calls or None,
@@ -1229,11 +1250,6 @@ class Registry(
         toolkit = WorkspaceTools(
             ws,
             apps=runtime,
-            # No `sessions` here. The studio registers a tool of that
-            # name itself, over the session's own helper, because one
-            # of its actions reads the app registry; passing a helper
-            # here would register nontainer's beside it and the model
-            # would be handed the name twice.
             python_primer=spec.python_primer,
             # The conversation commits with the files. Naming the db
             # here is what stands the toolkit's own turn hook down:
@@ -1247,12 +1263,9 @@ class Registry(
             vision=spec.vision,  # see _driver_spec
             **call_options(spec),
         )
-        # Assigned rather than passed as `sessions=`: the toolkit reads
-        # this to take delegate answers at a tool result — the answer
-        # arrives mid-turn instead of on the next one — while passing
-        # it to the constructor would ALSO register nontainer's own
-        # `sessions` tool beside the studio's.
-        if delegates is not None:
+        # In tool mode Studio registers its own tool. In terminal mode
+        # call_options already supplied the helper to the toolkit.
+        if delegates is not None and not spec.terminal_delegation:
             toolkit.sessions = delegates
 
         # Compaction: past a per-model budget, every earlier turn is

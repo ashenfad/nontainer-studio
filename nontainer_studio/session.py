@@ -20,7 +20,7 @@ from typing import Any
 
 from nontainer import Workspace
 from nontainer.apps import AppRuntime
-from nontainer.calltable import note_parts
+from nontainer.calltable import Call, note_parts
 from nontainer.errors import SessionIdError
 from nontainer.inbox import Inbox, Note
 
@@ -286,32 +286,49 @@ class Session:
         self.wake_cap_noted = False
 
     returned_answers: list = field(default_factory=list, repr=False)
-    """Delegates' answers the `sessions` tool has returned as a call's
-    result, held as ``(result, answer)`` until the run reports that call
-    ended (see :meth:`take_returned`)."""
+    """Collected answers held until a tool ends. The key is the
+    dedicated tool's result or the enclosing terminal Call."""
 
     _returned: threading.Lock = field(default_factory=threading.Lock, repr=False)
     """Guards ``returned_answers``: the tool adds to it on its worker
     thread while the turn takes from it on the loop."""
 
-    def hold_returned(self, result: str, answers: list[Any]) -> None:
-        """Hold ``answers`` the `sessions` tool is returning as
-        ``result``, until the run reports the call ended: the transcript
-        shows each as a `delegate` event then, and a run cut short
-        before then may have dropped the result."""
+    def hold_returned(self, result: str | Call, answers: list[Any]) -> None:
+        """Hold collected answers until the run reports the call ended.
+        A run cut short before then may have dropped the result."""
         with self._returned:
             self.returned_answers.extend((result, answer) for answer in answers)
 
-    def take_returned(self, result: str) -> list[Any]:
+    def take_returned(self, result: str | None) -> list[Any]:
         """The answers held for a `sessions` call that ended with
         ``result``, no longer held. A loop may send the result on with
         delivered notes after it, so a held result is matched within the
-        one reported."""
+        one reported. For a terminal end (None), take the answers
+        whose terminal calls finished. A pipe may consume every byte of
+        output, and a stopped call may drop the answer entirely."""
+
+        def landed(key: str | Call) -> bool:
+            if isinstance(key, str):
+                return result is not None and key in result
+            if result is not None:
+                return False
+            try:
+                row = self.call_table.get(key.id)
+            except KeyError:
+                # The terminal ended and its row was trimmed. The
+                # collected Answer still identifies the delegate run.
+                return True
+            return row.state in ("done", "held")
+
+        taken = []
         with self._returned:
-            taken = [a for r, a in self.returned_answers if r in result]
-            self.returned_answers = [
-                held for held in self.returned_answers if held[0] not in result
-            ]
+            keep = []
+            for key, answer in self.returned_answers:
+                if landed(key):
+                    taken.append(answer)
+                else:
+                    keep.append((key, answer))
+            self.returned_answers = keep
         return taken
 
     def shows(self, answer: Any) -> bool:
