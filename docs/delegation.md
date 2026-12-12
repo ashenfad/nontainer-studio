@@ -46,6 +46,26 @@ delegates. A completed wait or `result` collects the answer even when
 its output goes to a file or pipeline. The transcript shows the answer
 once. Published apps receive no delegation grant.
 
+### Trying the switch
+
+Keep terminal delegation opt-in while evaluating it with your model.
+The scripted tests on Agno and agex exercise both interfaces with the
+same tasks. They check that a resumed scout writes on its own branch,
+that a reread adds no second answer, and that an interrupted wait leaves
+a running job inspectable until its answer arrives. They also cover
+resuming a tool-created delegate after switching to the terminal.
+
+Run the comparison with both loops installed from the Studio checkout.
+
+```sh
+pytest -q tests/test_delegates.py -k 'delegation_resume_and_merge or delegation_wait_gives or terminal_delegation_after_a_tool_conversation'
+```
+
+The scripts supply the calls. Before switching a team, check whether
+your model discovers the commands, quotes multiline tasks correctly
+and follows the merge hint without prompting. These tests measure
+neither provider cost nor latency.
+
 ## The `sessions` tool
 
 One tool with an action argument:
