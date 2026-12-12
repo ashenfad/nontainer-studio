@@ -128,13 +128,13 @@
             class="verb danger"
             class:armed={armed === `unpublish:${app.token}`}
             disabled={busy != null}
-            title="removes every version and the app's database and stops scheduled work"
+            title="Removes every version and stops scheduling. Shared databases stay available to other sessions and apps."
             onclick={unpublish}
         >
             {armed === `unpublish:${app.token}`
                 ? app.scheduled || app.schedules_enabled
-                    ? 'really unpublish — stop schedules and delete all versions and the database'
-                    : `really unpublish — ${app.versions.length} version${app.versions.length === 1 ? '' : 's'}, its database, and the link stop working`
+                    ? 'really unpublish — stop schedules and remove every version'
+                    : `really unpublish — ${app.versions.length} version${app.versions.length === 1 ? '' : 's'} and the link stop working`
                 : 'unpublish'}
         </button>
     </div>
