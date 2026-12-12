@@ -91,7 +91,9 @@
     // Only asked with no app published: once there is one, the apps row
     // answers everything this pane shows and a file listing would be a
     // second fetch per tick for nothing.
-    let firstCount = $state(null)
+    let firstFiles = $state.raw(null)
+    const firstCount = $derived(firstFiles?.length)
+    const hasPage = $derived(firstFiles?.includes(APP_DIR + 'index.html'))
     $effect(() => {
         if (app) return
         void rt.version
@@ -100,12 +102,12 @@
         api(`/api/sessions/${session}/files`)
             .then((d) => {
                 if (!stale)
-                    firstCount = d.files.filter((p) =>
+                    firstFiles = d.files.filter((p) =>
                         p.startsWith(APP_DIR),
-                    ).length
+                    )
             })
             .catch(() => {
-                if (!stale) firstCount = null
+                if (!stale) firstFiles = null
             })
         return () => (stale = true)
     })
@@ -155,8 +157,8 @@
     <div class="head">
         {#if !app}
             <span class="what"
-                >nothing published yet — publishing puts {firstCount ?? '…'}
-                file{firstCount === 1 ? '' : 's'} behind a URL</span
+                >nothing published yet — {firstCount ?? '…'}
+                file{firstCount === 1 ? '' : 's'} {hasPage ? 'behind a URL' : 'to publish'}</span
             >
         {:else}
             <span class="what">changes since <code>{newest}</code></span>

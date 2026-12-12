@@ -336,7 +336,7 @@
                 >
                     <span class="app-name" title={a.title}>{a.title}</span>
                     <span class="app-meta">
-                        {a.current} · {a.versions.length} version{a.versions
+                        {#if a.headless}View runs · {/if}{a.current} · {a.versions.length} version{a.versions
                             .length === 1
                             ? ''
                             : 's'} · {ago(a.published)}

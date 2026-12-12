@@ -2,10 +2,8 @@
     // The app pane, in two modes. LIVE is the session's authoring
     // runtime — a sandboxed iframe (opaque origin, so app code can't
     // reach the studio API) that reloads on the runtime's version tick.
-    // PUBLISHED is the app's own URL: frozen code at the version that
-    // URL currently serves, over the app's own db, with the version
-    // strip under it. The toggle is the whole point — what you are
-    // building beside what people have.
+    // PUBLISHED shows the frozen version, with its own database.
+    // A background app needs no page in either mode.
     import { api } from './api.js'
     import PublishedView from './PublishedView.svelte'
 
@@ -54,8 +52,8 @@
             : changed?.count
               ? `changed since ${newest}:\n${changed.paths.join('\n')}`
               : app
-                ? `add a version to ${app.title} — the URL moves to it, the old versions stay`
-                : 'freeze this app behind a URL of its own that keeps serving while you keep working',
+                ? `add a version to ${app.title} and make it current`
+                : 'publish a frozen version independent of this session',
     )
     // The route refuses a publish while a turn runs (the version would
     // race the commit), so the controls wait rather than offer a click
@@ -117,15 +115,19 @@
     // probe from the shell: no /app yet → friendly empty state. The
     // probe endpoint 200s either way (a /preview/ probe would console-
     // log a 404 on every empty session).
-    let hasApp = $state(false)
+    let probe = $state(null)
     $effect(() => {
-        void src
+        const key = src
         let dead = false
         api(`/api/sessions/${rt.name}/app`)
-            .then((d) => !dead && (hasApp = d.exists))
+            .then((d) => !dead && (probe = { ...d, key }))
             .catch(() => {})
         return () => (dead = true)
     })
+    const live = $derived(probe?.key === src ? probe : null)
+    const openURL = $derived(mode === 'published' && app
+        ? !app.headless && app.url
+        : live?.exists && !live.headless && `/preview/${rt.name}/`)
 </script>
 
 <div class="preview">
@@ -139,19 +141,16 @@
                 class:on={mode === 'published'}
                 disabled={!app}
                 title={app
-                    ? `serving ${app.current} at ${app.url}`
+                    ? app.headless ? `View runs for ${app.current}` : `serving ${app.current} at ${app.url}`
                     : 'nothing published from this session yet'}
                 onclick={() => (mode = 'published')}>published</button
             >
         </div>
         <span class="grow"></span>
         <button class="small" onclick={() => manual++}>reload</button>
-        <a
-            class="small open"
-            href={mode === 'published' && app ? app.url : `/preview/${rt.name}/`}
-            target="_blank"
-            rel="noopener">open ↗</a
-        >
+        {#if openURL}
+            <a class="small open" href={openURL} target="_blank" rel="noopener">open ↗</a>
+        {/if}
         {#if readonly}
             <!-- nothing to offer: the publish route refuses this
                  session, and a button whose only outcome is a refusal
@@ -207,7 +206,21 @@
             {onSwitch}
             onChanged={() => rt.syncApps()}
         />
-    {:else if hasApp}
+    {:else if live?.headless}
+        <div class="no-app">
+            <div>
+                <h3>Background app</h3>
+                <p>Schedules stay off in preview.</p>
+                {#if app?.headless}
+                    <button class="small runs" onclick={() => (mode = 'published')}>
+                        View runs · {app.current}
+                    </button>
+                {:else}
+                    <p>Publish this version to manage its runs.</p>
+                {/if}
+            </div>
+        </div>
+    {:else if live?.exists}
         {#key src}
             <!-- allow-modals: agent apps use alert()/confirm() for
                  error surfacing; a localhost demo pane gains nothing
@@ -367,6 +380,7 @@
         text-align: center;
         color: var(--text-muted);
     }
+    .runs { margin-top: 0.7rem; }
     .no-app h3 {
         color: var(--text);
         margin-bottom: 0.4rem;

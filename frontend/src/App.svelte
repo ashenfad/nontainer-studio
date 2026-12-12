@@ -395,7 +395,7 @@
                     <SplitPane>
                         {#snippet left()}
                             <div class="chat">
-                                <MessageList {rt} readonly={!!delegate} onSwitch={switchTo} />
+                                <MessageList {rt} readonly={!!delegate} onSwitch={switchTo} onOpenApp={openApp} />
                                 <BackgroundCalls {rt} name={active} />
                                 <DelegateStrip {rt} name={active} onSwitch={switchTo} />
                                 {#if delegate}
@@ -454,7 +454,7 @@
                 {:else}
                     <!-- full-width mode: cap the column so lines stay readable -->
                     <div class="chat solo">
-                        <MessageList {rt} readonly={!!delegate} onSwitch={switchTo} />
+                        <MessageList {rt} readonly={!!delegate} onSwitch={switchTo} onOpenApp={openApp} />
                         <BackgroundCalls {rt} name={active} />
                         <DelegateStrip {rt} name={active} onSwitch={switchTo} />
                         {#if delegate}
