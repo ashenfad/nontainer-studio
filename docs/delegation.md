@@ -61,10 +61,24 @@ Run the comparison with both loops installed from the Studio checkout.
 pytest -q tests/test_delegates.py -k 'delegation_resume_and_merge or delegation_wait_gives or terminal_delegation_after_a_tool_conversation'
 ```
 
-The scripts supply the calls. Before switching a team, check whether
-your model discovers the commands, quotes multiline tasks correctly
-and follows the merge hint without prompting. These tests measure
-neither provider cost nor latency.
+The scripts supply the calls. To see what a model chooses, run this
+separate, billable probe with your provider key set. Normal test
+discovery skips this file.
+
+```sh
+STUDIO_PROBE_MODEL=openai:gpt-4.1-mini pytest -q -s tests/live_delegation.py
+```
+
+With both loops installed, this runs four cases in separate temporary
+stores. Each parent gets the same request to delegate, wait and bring
+back a file, without naming a tool or command. Each case allows 90
+seconds for the turn, six tool calls per agent and one level of
+delegation. The report shows the parent's tool names and checks for
+the named delegate, an intact multiline task, a file on the delegate's
+branch, a successful merge and the expected contents. A single trailing
+newline is optional in the task and file. A parent writing the right
+file itself fails the probe. Treat each case as one observation of
+model behavior. This comparison measures neither cost nor latency.
 
 ## The `sessions` tool
 
