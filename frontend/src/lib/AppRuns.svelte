@@ -101,13 +101,15 @@
                     even after the session is deleted. Approval carries over to new versions and rollbacks.
                 </p>
             {/if}
-            {#if snapshot.discovery_error}
+            {#if snapshot.discovering}
+                <p role="status">Reading schedules…</p>
+            {:else if snapshot.discovery_error}
                 <p class="issue">Discovery failed · {snapshot.discovery_error}</p>
             {/if}
             {#each Object.entries(snapshot.ignored ?? {}) as [index, reason]}
                 <p class="issue">Ignored entry {index} · {reason}</p>
             {/each}
-            {#each snapshot.schedules as job}
+            {#each snapshot.discovering ? [] : snapshot.schedules as job}
                 <article>
                     <div class="row">
                         <strong>{job.id}</strong>
@@ -136,7 +138,7 @@
                     {/if}
                 </article>
             {:else}
-                {#if app.scheduled && snapshot.enabled && !snapshot.discovery_error}
+                {#if app.scheduled && snapshot.enabled && !snapshot.discovering && !snapshot.discovery_error}
                     <p>No schedules discovered yet.</p>
                 {/if}
             {/each}
