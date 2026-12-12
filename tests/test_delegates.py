@@ -3391,36 +3391,46 @@ def test_delegation_wait_gives_way_to_a_person(registry, monkeypatch, delegation
 
 def test_terminal_delegation_cancel_reports_once(registry, monkeypatch):
     monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
-    parent = registry.open("boss")
-    task = shlex.quote(f"!tool run_python {SLOW_MINUTE}\n!text Never.")
-    events = _turn(parent, _terminal("ws-sessions ask --name scout " + task))
-    assert "boss.scout" in _tool_results(events, "terminal")[0]
+    # Keep both parent turns and the delegate on the server loop. The
+    # synchronous _turn helper closes its loop after each message, even
+    # while the scout is still running. Bound the wait for each reply.
+    with _studio(registry) as client:
+        client.post("/api/sessions", json={"name": "boss"})
+        parent = registry.get("boss")
 
-    # The registry publishes a session before its turn starts and releases
-    # it when the turn ends. Cancel an actual call, and surface an early
-    # worker failure instead of polling for a session that has gone away.
-    def running():
-        (job,) = parent.delegates.list()
-        assert job.status == "running", _tool_results(
-            registry.open(job.name).events, "run_python"
-        )
-        scout = registry.get("boss.scout")
-        return scout is not None and any(
-            c.running and c.tool == "run_python" for c in scout.call_table.calls()
-        )
+        def chat(message):
+            response = client.post("/api/sessions/boss/chat", json={"message": message})
+            return _until_done(client, "boss", response.json()["since"], timeout=20)
 
-    _until(running)
-    started = time.monotonic()
-    events = _turn(parent, _terminal("ws-sessions cancel scout"))
-    assert "cancelled" in _tool_results(events, "terminal")[0]
-    if not any(e["type"] == "delegate" for e in events):
-        _await_delegates(parent)
-        events += _turn(parent, "!text ok")
-    assert time.monotonic() - started < 20  # not the scout's minute
-    (answer,) = [e for e in events if e["type"] == "delegate"]
-    assert answer["status"] == "failed" and "stopped" in answer["text"]
-    assert parent.delegates.list()[0].status == "killed"
-    assert not parent.answers()
+        task = shlex.quote(f"!tool run_python {SLOW_MINUTE}\n!text Never.")
+        events = chat(_terminal("ws-sessions ask --name scout " + task))
+        assert "boss.scout" in _tool_results(events, "terminal")[0]
+
+        # The registry publishes a session before its turn starts and releases
+        # it when the turn ends. Cancel an actual call, and surface an early
+        # worker failure instead of polling for a session that has gone away.
+        def running():
+            (job,) = parent.delegates.list()
+            assert job.status == "running", _tool_results(
+                registry.open(job.name).events, "run_python"
+            )
+            scout = registry.get("boss.scout")
+            return scout is not None and any(
+                c.running and c.tool == "run_python" for c in scout.call_table.calls()
+            )
+
+        _until(running)
+        started = time.monotonic()
+        events = chat(_terminal("ws-sessions cancel scout"))
+        assert "cancelled" in _tool_results(events, "terminal")[0]
+        if not any(e["type"] == "delegate" for e in events):
+            _await_delegates(parent)
+            events += chat("!text ok")
+        assert time.monotonic() - started < 20  # not the scout's minute
+        (answer,) = [e for e in events if e["type"] == "delegate"]
+        assert answer["status"] == "failed" and "stopped" in answer["text"]
+        assert parent.delegates.list()[0].status == "killed"
+        assert not parent.answers()
 
 
 def test_terminal_delegation_after_terminal_row_trim(registry, monkeypatch):
