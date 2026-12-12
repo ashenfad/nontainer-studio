@@ -26,9 +26,12 @@ excludes the private document even when the title contains a matching word.
 
 ## Distinguishing changes
 
-Each successful lookup returns a receipt with the worker, resolved version,
-immutable publication ref and index revision. The host keeps a copy without
-the keyword or matches. The test changes one thing at a time.
+Each successful lookup returns a receipt with the worker, resolved
+version, immutable publication ref and index revision. Before the first
+refresh, the revision is null and the result is empty. A real snapshot
+with no matches still returns its revision. The host keeps a copy of each
+receipt without the keyword or matches. The test changes one thing at a
+time.
 
 | Action | Query | Version | Revision | Matching IDs |
 | --- | --- | --- | --- | --- |
@@ -47,9 +50,10 @@ Reusing the original name and version for other code also fails.
 
 Keep this binding local to the host. A skill can explain result handling
 and a vendored library can parse a title with the caller's grants. Neither
-needs to ship the source database to workers. The service pays the indexing
-cost once per occurrence and can disclose facts about documents callers
-cannot read directly. Review the released code, sharing filter and permitted
+needs to ship the source database to workers. Workers share one snapshot
+per due time. A replay repeats the indexing work but cannot replace that
+snapshot. The service can disclose facts about documents callers cannot
+read directly. Review the released code, sharing filter and permitted
 outputs together. Even a list of IDs can reveal membership.
 
 This is a sequential experiment. It dispatches fixed due times directly,
