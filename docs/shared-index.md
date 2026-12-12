@@ -66,7 +66,7 @@ No Studio routes, grants, catalog or defaults change.
 
 ## Repeat offline
 
-From the repository root with Studio dependencies and nontainer 0.23.0,
+From the repository root with Studio dependencies and nontainer 0.24.0,
 run either command. No provider keys or running Studio instance are needed.
 
 ```sh

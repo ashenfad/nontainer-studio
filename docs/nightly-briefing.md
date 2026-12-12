@@ -59,7 +59,7 @@ nontainer.
 
 ## Repeat offline
 
-Run from the repository root with Studio dependencies and nontainer 0.23.0
+Run from the repository root with Studio dependencies and nontainer 0.24.0
 installed. Both commands use scripted replies and require no keys.
 
 ```sh

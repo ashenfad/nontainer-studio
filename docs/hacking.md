@@ -2,7 +2,7 @@
 
 ## Working with a local nontainer checkout
 
-Studio uses nontainer 0.23.0 or later from PyPI. To work on both
+Studio uses nontainer 0.24.0 or later from PyPI. To work on both
 projects together, install the two checkouts in the same environment.
 
 ```sh
