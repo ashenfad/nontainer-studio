@@ -1,0 +1,338 @@
+"""Studio lifecycle over real frozen publications, workers and SQLite."""
+
+import sqlite3
+import time
+from contextlib import closing
+from datetime import UTC, datetime
+
+import pytest
+from starlette.testclient import TestClient
+
+from nontainer_studio.app_schedules import DiscoveryDb
+from nontainer_studio.server import build_app
+from nontainer_studio.sessions import Registry
+
+
+def studio(path):
+    registry = Registry(store=path, model_factory=lambda *a: None)
+    registry._build_agent = lambda *a, **kw: None
+    return registry
+
+
+def seed(session):
+    session.db.execute("CREATE TABLE writes (fire TEXT)")
+    session.db.execute("CREATE TABLE reminders (id TEXT, due TEXT)")
+    session.ws.files.write(
+        "app/api/_cron.py",
+        """from host import db
+
+def get():
+    return [{"id": key, "at": due, "route": "_send"} for key, due in db.query("SELECT * FROM reminders")]
+""",
+    )
+    session.ws.files.write(
+        "app/api/_send.py",
+        """from host import db, cron
+from datetime import datetime
+
+def post(req):
+    db.execute("INSERT INTO writes VALUES (?)", (req.cron.fire,))
+    datetime.fromisoformat(req.cron.due)
+    cron.changed()
+    return {"ok": True}
+""",
+    )
+
+
+def remind(session, due):
+    session.db.execute(
+        "INSERT INTO reminders VALUES (?, ?)",
+        ("send", datetime.fromtimestamp(due, UTC).isoformat()),
+    )
+
+
+def test_headless_author_deletion_and_restart(tmp_path):
+    now = int(time.time())
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        remind(session, now)
+        app = reg.publish("author")
+        token = app["token"]
+        entry = reg._manifest()["apps"][token]
+        deployment = entry["deployment"]
+        assert deployment not in (token, entry["db"], "v1", "author")
+        assert app["scheduled"] and app["headless"]
+        host = reg.app_schedules
+        assert not host.tick(now)
+        assert not reg.app_schedule_status(token)["enabled"]
+        pending = reg.app_schedule_status(token, "enable")
+        assert pending["discovering"] and pending["discovery_error"] is None
+        reg.delete(session)
+        assert len(host.tick(now)) == 1, reg.app_schedule_status(token)
+        host.clock.drain()
+        assert not reg.app_schedule_status(token)["discovering"]
+        row = reg.app_schedule_status(token)["schedules"][0]
+        assert row["last"]["state"] == "ok", row
+        assert row["next_due"] is None
+    with closing(studio(tmp_path)) as reg:
+        assert reg._manifest()["apps"][token]["deployment"] == deployment
+        assert not reg.app_schedules.tick(now + 1)
+        assert reg.app_schedule_status(token)["history"][0]["version"] == "v1"
+        assert len(reg._app_db(entry).query("SELECT * FROM writes")) == 1
+
+
+def test_version_switch_holds_and_db_refresh(tmp_path):
+    now = int(time.time())
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        token = reg.publish("author")["token"]
+        host = reg.app_schedules
+        reg.app_schedule_status(token, "enable")
+        assert not host.tick(now)
+        remind(session, now + 2)
+        assert not host.tick(now + 1)
+        assert reg.app_schedule_status(token)["schedules"][0]["next_due"] == now + 2
+        reg.app_schedule_status(token, "pause", "send")
+        session.ws.files.write("app/index.html", "dashboard")
+        assert not reg.publish("author")["headless"]
+        assert not host.tick(now + 2)
+        assert reg.app_schedule_status(token)["schedules"][0]["hold"]
+        reg.app_schedule_status(token, "resume", "send")
+        assert len(host.tick(now + 3)) == 1
+        host.clock.drain()
+        assert reg.set_current(token, "v1")["headless"]
+        assert not host.tick(now + 4)
+        assert len(session.db.query("SELECT * FROM writes")) == 1
+        assert reg.app_schedule_status(token)["history"][0]["version"] == "v2"
+        session.ws.files.fs.remove("/workspace/app/api/_cron.py")
+        assert not reg.publish("author")["scheduled"]
+        assert reg.app_schedule_status(token)["schedules"] == []
+        reg.set_current(token, "v2")
+        assert not host.tick(now + 5)
+        assert len(session.db.query("SELECT * FROM writes")) == 1
+
+
+def test_unpublish_cancels_old_job_but_keeps_visitor_db_until_release(tmp_path):
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        now = int(time.time())
+        remind(session, now)
+        session.ws.files.write(
+            "app/api/_send.py",
+            """from host import db
+def post(req):
+    db.execute("INSERT INTO writes VALUES ('started')")
+    while True:
+        db.query("SELECT 1")
+""",
+        )
+        token = reg.publish("author")["token"]
+        entry = reg._manifest()["apps"][token]
+        reg.app_schedule_status(token, "enable")
+        host = reg.app_schedules
+        (run,) = host.tick(now)
+        deadline = time.monotonic() + 5
+        while not session.db.query("SELECT * FROM writes"):
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        session.ws.files.write("app/api/status.py", "def get(req): return {}")
+        reg.publish("author")
+        assert not host.tick(now + 1)
+        assert host.retired
+        visitor = reg.acquire_snapshot(token)
+        reg.delete(session)
+        reg.unpublish(token)
+        assert not host.tick(now + 2)
+        host.clock.drain()
+        assert host.registry.snapshot(run.deployment).history[0].state == "cancelled"
+        assert not host.tick(now + 3)
+        assert not host.active and not host.retired
+        assert session.db.query("SELECT * FROM writes") == [("started",)]
+        reg.release_snapshot(visitor)
+        assert entry["db"] not in reg._dbs
+
+
+def test_discovery_sqlite_read_only(tmp_path):
+    path = tmp_path / "live.sqlite"
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE t(value)")
+    reader = DiscoveryDb(path)
+    for sql in [
+        "INSERT INTO t VALUES(1) RETURNING value",
+        "DROP TABLE t",
+        "PRAGMA query_only=OFF",
+        "ATTACH ':memory:' AS other",
+        "CREATE TEMP TABLE scratch(value)",
+    ]:
+        with pytest.raises(sqlite3.DatabaseError):
+            reader.query(sql)
+    assert reader.query("SELECT * FROM t") == []
+
+
+def test_http_controls_and_private_routes(tmp_path):
+    reg = studio(tmp_path)
+    with TestClient(build_app(reg)) as client:
+        session = reg.open("author")
+        seed(session)
+        session.ws.files.write(
+            "app/api/_cron.py",
+            """def get():
+    return [{"id":"daily", "cron":"@daily", "route":"_send"}, {"id":"bad"}]
+""",
+        )
+        assert client.get("/api/sessions/author/app").json()["headless"]
+        app = client.post("/api/sessions/author/publish", json={}).json()
+        assert app["headless"] and app["scheduled"]
+        assert client.get("/api/apps").json()["apps"][0]["headless"]
+        for name in ("_send", "_cron"):
+            assert client.post(app["url"] + "api/" + name).status_code == 404
+        url = f"/api/apps/{app['token']}/schedules"
+        assert not client.get(url).json()["enabled"]
+        assert client.post(url + "/enable", data={"enable": "yes"}).status_code == 415
+        for origin in ("null", "https://external.invalid"):
+            response = client.post(url + "/enable", json={}, headers={"Origin": origin})
+            assert response.status_code == 403
+        assert not client.get(url).json()["enabled"]
+        assert client.post(
+            url + "/enable", json={}, headers={"Origin": "http://testserver"}
+        ).json()["enabled"]
+        deadline = time.monotonic() + 8
+        while not (rows := client.get(url).json()["schedules"]):
+            assert time.monotonic() < deadline, client.get(url).json()
+            time.sleep(0.1)
+        assert rows[0]["error"]
+        assert rows[1]["next_due"] > time.time()
+        assert client.post(url + "/daily/pause", json={}).json()["schedules"][1]["hold"]
+        assert not client.post(url + "/daily/resume", json={}).json()["schedules"][1][
+            "hold"
+        ]
+        assert client.post(url + "/missing/pause", json={}).status_code == 404
+        assert not client.post(url + "/disable", json={}).json()["enabled"]
+
+
+def test_cold_dud_host_suspends_instead_of_weakening_deadlines(tmp_path, monkeypatch):
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        token = reg.publish("author")["token"]
+        reg.app_schedule_status(token, "enable")
+    monkeypatch.setenv("NONTAINER_STUDIO_EXECUTOR", "dud")
+    with closing(studio(tmp_path)) as reg:
+        assert "hard deadlines" in reg.app_schedule_status(token)["discovery_error"]
+        assert not reg.app_schedules.desired
+        reg.app_schedule_status(token, "disable")
+        with pytest.raises(ValueError, match="hard deadlines"):
+            reg.app_schedule_status(token, "enable")
+
+
+def test_read_only_discovery_failures_never_dispatch(tmp_path):
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        for action in [
+            'db.query("INSERT INTO writes VALUES (1) RETURNING fire")',
+            "from host import cron",
+            "from host import testdb",
+        ]:
+            session.ws.files.write(
+                "app/api/_cron.py",
+                f"from host import db\ndef get():\n    {action}\n    return []",
+            )
+            token = reg.publish("author")["token"]
+            reg.app_schedule_status(token, "enable")
+            assert not reg.app_schedules.tick()
+            error = reg.app_schedule_status(token)["discovery_error"]
+            assert error and error != "awaiting discovery"
+        assert session.db.query("SELECT * FROM writes") == []
+
+
+def test_cached_visitor_hint_after_reenable_and_periodic_refresh(tmp_path):
+    from nontainer.apps import AppRuntime, request
+
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        session.ws.files.write(
+            "app/api/hint.py",
+            """from host import cron
+def post(req):
+    cron.changed()
+    return {}
+""",
+        )
+        token = reg.publish("author")["token"]
+        visitor = AppRuntime(reg.resolve(token), reg.apps, frozen=True)
+        host = reg.app_schedules
+        dep = reg._manifest()["apps"][token]["deployment"]
+        now = time.time()
+        reg.app_schedule_status(token, "enable")
+        host.tick(now)
+        reg.app_schedule_status(token, "disable")
+        host.tick(now + 1)
+        reg.app_schedule_status(token, "enable")
+        host.tick(now + 2)
+
+        def generation():
+            return host.registry.snapshot(dep).generation
+
+        previous = generation()
+        assert visitor.dispatch(request("POST", "/api/hint")).status == 200
+        host.tick(now + 3)
+        assert generation() == previous + 1
+        host.tick(now + 4)
+        assert generation() == previous + 1
+        host.tick(now + 304)
+        assert generation() == previous + 2
+
+
+def test_legacy_private_module_never_runs_without_opt_in(tmp_path):
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        token = reg.publish("author")["token"]
+        session.ws.files.write("app/index.html", "dashboard")
+        reg.publish("author")
+        manifest = reg._manifest()
+        entry = manifest["apps"][token]
+        del entry["deployment"]
+        for row in entry["versions"].values():
+            del row["headless"], row["scheduled"]
+        reg._save_manifest(manifest)
+    with closing(studio(tmp_path)) as reg:
+        (app,) = reg.list_apps()
+        assert app["scheduled"] and not app["headless"]
+        assert not app["schedules_enabled"]
+        assert reg.set_current(token, "v1")["headless"]
+        assert not reg.app_schedules.desired
+        assert not reg.app_schedules.tick()
+        assert reg.app_schedule_status(token)["schedules"] == []
+
+
+def test_recycled_version_name_reopens_the_new_publication(tmp_path):
+    now = int(time.time())
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        token = reg.publish("author")["token"]
+        host = reg.app_schedules
+        reg.app_schedule_status(token, "enable")
+        assert not host.tick(now)
+        session.ws.files.write("app/index.html", "dashboard")
+        reg.publish("author")
+        reg.delete_version(token, "v1")
+        session.ws.files.write(
+            "app/api/_send.py",
+            """from host import db
+def post(req):
+    db.execute("INSERT INTO writes VALUES ('replacement')")
+    return {}
+""",
+        )
+        reg.publish("author", version="v1")
+        remind(session, now + 1)
+        assert len(host.tick(now + 1)) == 1
+        host.clock.drain()
+        assert session.db.query("SELECT * FROM writes") == [("replacement",)]

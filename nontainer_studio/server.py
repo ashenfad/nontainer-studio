@@ -32,6 +32,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from .app_schedules import app_flags
 from .calls import call_routes
 from .scheduling import StudioSchedules
 from .session import ReservedSessionError, SweptSessionError
@@ -830,11 +831,13 @@ def build_app(registry: Registry) -> Starlette:
         /preview/ itself means a console-logged 404 on every empty
         session (browsers log failed responses even when handled)."""
 
-        def check() -> bool:
+        def check() -> dict:
             with session.ws.lock:
-                return bool(session.ws.files.fs.isdir(f"{session.ws.root}/app"))
+                exists = bool(session.ws.files.fs.isdir(f"{session.ws.root}/app"))
+                flags = app_flags(session.ws)
+                return {"exists": exists, **(flags if flags["scheduled"] else {})}
 
-        return JSONResponse({"exists": await anyio.to_thread.run_sync(check)})
+        return JSONResponse(await anyio.to_thread.run_sync(check))
 
     # -- live preview: dispatch into the AUTHORING runtime ---------------
     # Mutable (unlike frozen /apps serving): the iframe shows the app as
@@ -966,6 +969,8 @@ def build_app(registry: Registry) -> Starlette:
             {
                 "type": "publish",
                 "token": published["token"],
+                "headless": published["headless"],
+                "scheduled": published["scheduled"],
                 "version": published["version"],
                 "title": published["title"],
                 "url": published["url"],
@@ -1009,6 +1014,37 @@ def build_app(registry: Registry) -> Starlette:
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         return JSONResponse(change)
+
+    async def app_schedule_status(request: Any) -> JSONResponse:
+        if request.method == "POST":
+            # An opaque preview can send a simple POST even without CORS.
+            # Control belongs to Studio, outside the published /apps mount.
+            origin = request.headers.get("origin")
+            if (
+                origin is not None
+                and origin != f"{request.url.scheme}://{request.url.netloc}"
+            ):
+                return JSONResponse(
+                    {"error": "cross-origin control refused"}, status_code=403
+                )
+            media = request.headers.get("content-type", "").partition(";")[0]
+            if media.strip().lower() != "application/json":
+                return JSONResponse(
+                    {"error": "expected application/json"}, status_code=415
+                )
+        params = request.path_params
+        try:
+            result = await anyio.to_thread.run_sync(
+                registry.app_schedule_status,
+                params["token"],
+                params.get("action"),
+                params.get("name"),
+            )
+        except KeyError:
+            return JSONResponse({"error": "unknown app or schedule"}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse(result)
 
     async def list_apps(request: Any) -> JSONResponse:
         return JSONResponse(
@@ -1187,6 +1223,7 @@ def build_app(registry: Registry) -> Starlette:
         registry.serve_on(asyncio.get_running_loop())
         schedules = app.state.schedules = StudioSchedules(registry)
         schedules.start()
+        registry.app_schedules.thread.start()
         # The sweep needs a loop to be scheduled on, and this is the
         # only place the studio has one for the life of the server. No
         # TTL, no timer: 0 is retention off, not retention every hour
@@ -1260,6 +1297,17 @@ def build_app(registry: Registry) -> Starlette:
                 methods=["POST"],
             ),
             Route("/api/apps", list_apps, methods=["GET"]),
+            Route("/api/apps/{token}/schedules", app_schedule_status, methods=["GET"]),
+            Route(
+                "/api/apps/{token}/schedules/{action}",
+                app_schedule_status,
+                methods=["POST"],
+            ),
+            Route(
+                "/api/apps/{token}/schedules/{name}/{action}",
+                app_schedule_status,
+                methods=["POST"],
+            ),
             Route("/api/apps/{token}/current", set_current, methods=["POST"]),
             Route(
                 "/api/apps/{token}/description",

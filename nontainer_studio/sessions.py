@@ -61,6 +61,7 @@ from nontainer.inbox import Inbox
 from nontainer.sessions import Sessions, run_action
 from nontainer.wsgit import register_wsgit
 
+from .app_schedules import AppSchedules
 from .calls import Call, CallContext, CallsMixin, calls_offered, voice_primer
 from .config import (
     AGENT_PYTHON_TIMEOUT,
@@ -269,7 +270,7 @@ class Registry(
         # dropped from `_published` while held: those close when the
         # last request holding them lets go (see acquire_snapshot).
         self._holds: dict[int, int] = {}
-        self._retired: dict[int, Workspace] = {}
+        self._retired: dict[int, tuple[Workspace, str]] = {}
         # store-relative db path -> the ONE open handle to that file.
         # A fork, a delegate and a published app name the db of the
         # session they came from, so several rows name one file;
@@ -302,6 +303,8 @@ class Registry(
         self._migrate_published()
         self._migrate_publications()
         self._reconcile_pointers()
+        self.app_schedules = AppSchedules(self)
+        self._restore_deployments()
         # Last: the migrations above write rows that name db files, and
         # a file named by nothing is only an orphan once they have.
         self.sweep_dbs()
@@ -797,7 +800,9 @@ class Registry(
             loop.call_soon_threadsafe(watch_reports, session, self)
 
     @staticmethod
-    def _python_config(db: Db, *, agent: bool = False) -> PythonConfig:
+    def _python_config(
+        db: Db, *, agent: bool = False, scheduled: bool = False
+    ) -> PythonConfig:
         """Safe stdlib + the data stack when installed (opportunistic:
         `pip install pandas matplotlib` and the agent's Python grows —
         the run_python tool description self-updates from the grants).
@@ -832,6 +837,9 @@ class Registry(
         # subprocess rung refuses an ask for containment it cannot give.
         if os.getenv("NONTAINER_STUDIO_EXECUTOR", "").lower() in ("dud", "dud-vm"):
             isolation = "none"
+        if scheduled and isolation == "none":
+            # Scheduled calls require killable workers for hard deadlines.
+            isolation = "process"
         extra = _agent_host_objects() if agent else {}
         return PythonConfig(
             modules=modules,
@@ -845,7 +853,7 @@ class Registry(
             # same three methods plus reset().
             host_objects={
                 "db": db,
-                "testdb": Db(":memory:", live=db),
+                **({} if scheduled else {"testdb": Db(":memory:", live=db)}),
                 **extra,
             },
             # Longer where web and media are on, whose code does more
@@ -1899,6 +1907,7 @@ class Registry(
         # hold that wait for the rest of its turns. Stopping the runs
         # is what turns Ctrl-C into a wait of seconds.
         self.stop_delegate_runs()
+        self.app_schedules.close()
         # Sessions go OUTSIDE the lock. Closing one waits for its
         # delegates' runs, and a run still starting is inside
         # `open_delegate` on a thread, waiting for this same lock —
@@ -1914,7 +1923,7 @@ class Registry(
             self._published.clear()
             # Shutting down: a request still holding one of these is
             # being cut off with the server anyway.
-            for snapshot in self._retired.values():
+            for snapshot, _ in self._retired.values():
                 snapshot.close()
             self._retired.clear()
             self._holds.clear()
