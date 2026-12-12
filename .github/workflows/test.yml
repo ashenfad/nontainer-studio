@@ -9,10 +9,7 @@ on:
 jobs:
   # The python matrix: no browser, no node — every test that needs one
   # skips cleanly without chromium, so this stays fast and the `browser`
-  # job below is what actually runs them. Installed with `uv pip`, which
-  # honours [tool.uv.sources]: while pyproject pins nontainer to a commit
-  # of its main (between releases), CI tests that commit, as the studio
-  # runs on it; with no pin, the RELEASED core, as a fresh install gets.
+  # job below is what actually runs them.
   test:
     strategy:
       matrix:
@@ -55,6 +52,18 @@ jobs:
     - name: Check formatting
       run: |
         ruff format --check nontainer_studio/ tests/
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: astral-sh/setup-uv@v6
+    - name: Build and smoke-test the installed wheel outside the source tree
+      run: |
+        uv build
+        uv venv --python 3.12
+        uv pip install dist/*.whl
+        .venv/bin/python -I scripts/check_wheel.py
 
   # Everything that needs a browser, in one job against the COMMITTED
   # bundle (no npm build here, deliberately: it's what ships, so it's

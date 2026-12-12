@@ -182,10 +182,11 @@ class SkillsMixin:
 
     @staticmethod
     def _skill_root() -> Path:
-        return Path(
-            os.getenv("NONTAINER_STUDIO_SKILLS")
-            or Path(__file__).resolve().parent.parent / "skills"
-        ).expanduser()
+        if override := os.getenv("NONTAINER_STUDIO_SKILLS"):
+            return Path(override).expanduser()
+        package = Path(__file__).resolve().parent
+        bundled = package / "_starter_skills"
+        return bundled if bundled.is_dir() else package.parent / "skills"
 
     @staticmethod
     def _skill_seeds(*, wsgit: bool, tasks: bool = False) -> list[Path]:
@@ -221,7 +222,11 @@ class SkillsMixin:
         out: dict[str, bytes] = {}
         for seed in SkillsMixin._skill_seeds(wsgit=wsgit, tasks=tasks):
             for path in sorted(p for p in seed.rglob("*") if p.is_file()):
-                rel = f"{seed.name}/{path.relative_to(seed).as_posix()}"
+                # Wheel installers can compile the Python example files.
+                relative = path.relative_to(seed)
+                if "__pycache__" in relative.parts or path.suffix == ".pyc":
+                    continue
+                rel = f"{seed.name}/{relative.as_posix()}"
                 try:
                     data = path.read_bytes()
                 except OSError:

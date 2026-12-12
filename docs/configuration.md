@@ -77,7 +77,7 @@ risks a turn that spends it all thinking and ends before its tool call.
 |---|---|---|
 | `NONTAINER_STUDIO_PORT` | `8321` | the port uvicorn binds on `127.0.0.1` |
 | `NONTAINER_STUDIO_STORE` | `~/.nontainer-studio` | where sessions, apps and the manifest live |
-| `NONTAINER_STUDIO_SKILLS` | the repo's `skills/` | directory of starter skills every session is given, read-only |
+| `NONTAINER_STUDIO_SKILLS` | Studio’s bundled skills | directory of starter skills every session is given, read-only |
 | `NONTAINER_STUDIO_APP_ASSETS` | `nontainer_studio/appassets/` | the browser libraries served to agent-authored apps at `vendor/` |
 | `NONTAINER_STUDIO_CSP` | derived | the content-security policy published apps carry; `none` drops it |
 | `NONTAINER_STUDIO_COMPACT_TOKENS` | per-model | the request size at which earlier turns are compacted into one summary; `off` never compacts |
