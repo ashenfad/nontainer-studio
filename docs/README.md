@@ -10,7 +10,7 @@
   behaves as it does: the workspace, the app `db`, the conversation.
   Also apps as publications, generated titles, mid-turn messages, and
   a2ui egress.
-- [Delegation](delegation.md) — the `sessions` tool, how a delegate's
+- [Delegation](delegation.md) — terminal and tool interfaces, how a delegate's
   work comes back, and the budget, depth and retention caps around it.
 - [Hacking](hacking.md) — the frontend dev loop, the architecture map,
   the HTTP routes, the event log's event types, and the tests.

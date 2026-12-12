@@ -126,8 +126,8 @@ parent gave them.
 
 Publishing generates a second thing from the same transcript: a sentence
 or two on what the app IS, kept on the app rather than on any one
-version. The rail shows it under the app row, and the `sessions` tool's
-`published` listing hands it to an agent weighing where to start. It
+version. The rail shows it under the app row, and the `ws-studio published`
+listing hands it to an agent weighing where to start. It
 follows the same two tiers, so your own words outrank it.
 
 The generator is stateless by construction — no db, no history, no tools

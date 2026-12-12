@@ -3,24 +3,21 @@
 An agent can hand a task to a fork of itself and collect the answer a
 turn or two later. Choose one interface for the agent on either loop.
 
-## The knob
+## Enabling delegation
 
-`NONTAINER_STUDIO_SESSIONS` is **off by default for now**, while the
-app-building path is polished. On, it registers the `sessions` tool and
-turns the `ws-git` verb on with it, since that verb is how a delegate's
-work comes back and nothing else is. Off, the tool is not registered and
-the primer says nothing about delegating or about published apps — but
-the session's helper is still built, so the retention sweep, the
-drill-down routes and the delegates listing all keep working and simply
-find nothing new. See [Configuration](configuration.md).
+Delegation is **off by default**. Set `NONTAINER_STUDIO_SESSIONS=on` and
+restart Studio to enable it on Agno and agex. The agent gets `ws-sessions`
+and `ws-studio` through its terminal. The values `1`, `true`, `yes` and
+`terminal` do the same.
+
+If you used a truthy value for the dedicated `sessions` tool, switch
+to `NONTAINER_STUDIO_SESSIONS=tool` to keep it. Both interfaces enable
+`ws-git` so the parent can bring back a delegate's changes. Conversations,
+jobs, answers and branch names survive the switch. With delegation off,
+Studio still lists existing delegates and maintains their retention.
+See [Configuration](configuration.md).
 
 ## Terminal delegation
-
-With a version of nontainer that supports `sessions_interface="terminal"`,
-set `NONTAINER_STUDIO_SESSIONS=terminal` and restart Studio. Agno and
-agex offer delegation through the terminal alone and enable `ws-git`.
-Turns saved with the dedicated tool remain readable. Use `on` to switch
-back. Jobs, answers and branch names survive the switch.
 
 ```sh
 ws-studio published
@@ -49,9 +46,8 @@ delegates. A completed wait or `result` collects the answer even when
 its output goes to a file or pipeline. The transcript shows the answer
 once. Published apps receive no delegation grant.
 
-### Trying the switch
+### Comparing the interfaces
 
-Keep terminal delegation opt-in while evaluating it with your model.
 The scripted tests on Agno and agex exercise both interfaces with the
 same tasks. They check that a resumed scout writes on its own branch,
 that a reread adds no second answer, and that an interrupted wait leaves
@@ -89,7 +85,7 @@ model behavior. This comparison measures neither cost nor latency.
 
 ## The `sessions` tool
 
-One tool with an action argument:
+With `NONTAINER_STUDIO_SESSIONS=tool`, the agent gets a single tool with an action argument.
 
 ```
 sessions ask        task=... [name=] [paths=] [inherit=] [wait=]
@@ -184,9 +180,9 @@ waiting count and the delivery record read one fact rather than two.
 An answer does not wait for the human to say something. When one lands
 and the parent is idle, it starts the parent's next turn itself, so the
 parent can merge what is done and ask again for what failed while other
-delegates are still working. The agent is told as much: after `sessions
-ask` it keeps working or ends its turn saying what it is waiting for,
-and never polls.
+delegates are still working. After an asynchronous `ws-sessions ask`, the
+agent keeps working or ends its turn saying what it is waiting for.
+There is no need to poll.
 
 - **No polling.** nontainer calls the session helper's `on_answer` the
   moment an answer is recorded (nontainer 0.8.4), and an idle parent is
@@ -239,9 +235,9 @@ still holds. A delegate's own session closes when it answers and its
 table is kept the same way, so it can resume a delegate of its own when
 it is asked again.
 
-A run the shutdown stopped (see below) reads `killed`, and its note
-says it was stopped before it answered and that `sessions ask` with
-`resume` carries it on; the parent's next turn delivers it once, after
+A run stopped during shutdown reads `killed`. The parent can continue
+it with `ws-sessions ask --resume NAME 'task'`. The parent's next
+turn delivers the stop notice once, after
 any answer from an earlier run that was still waiting. A run the studio
 was killed in the middle of, with no shutdown to stop it, reads `lost`
 once its call table finds the process gone, with a note saying it
@@ -288,7 +284,7 @@ parent's model, with up to four delegates of its own running at once,
 so nesting multiplies rather than adds. `NONTAINER_STUDIO_DELEGATE_DEPTH` counts
 hops from the session a human started: 2 by default, so that session
 delegates and its delegates delegate, and the generation after them reads
-a refusal on `sessions ask` telling it to do the task itself and answer
+a refusal on `ws-sessions ask` telling it to do the task itself and answer
 with what it found. The refusal is written before the fork, since the
 fork is the expensive half. The other actions stay, and only the session
 the cap binds is told about it. `0` turns the cap off.
@@ -301,7 +297,7 @@ has its branch deleted and its answer dropped, so a week of delegating
 does not leave a week of branches.
 
 Idle means not asked, resumed, pinned or unpinned since its last run
-ended: reading an answer does not count. `sessions pin` exempts a
+ended: reading an answer does not count. `ws-sessions pin` exempts a
 delegate for good. The agent is told both, and the rail's ⑂ badge opens
 the same list for the human, with a pin toggle per delegate and an age
 beside it.
@@ -316,7 +312,7 @@ a closed session's included, so its job reads expired rather than
 holding an answer about a branch that is gone; an answer still waiting
 goes with the branch. The same sweep takes the scratch session of a
 detached call that ended held or lost. A pin is the child's record in
-its parent's table, set by the agent's `sessions pin` and the human's
+its parent's table, set by the agent's `ws-sessions pin` and the human's
 toggle alike, so whichever came last stands. `0` turns the whole thing
 off.
 
@@ -329,7 +325,7 @@ as `swept`.
 
 Publishing names the session commit a version came from with a store tag,
 `<token>/<version>/origin`, which outlives the session the way the app
-does. `sessions published` lists what the human has published with those
+does. `ws-studio published` lists what the human has published with those
 tags, and a store tag is a ref wherever `ws-git` takes one:
 
 ```sh
@@ -339,13 +335,11 @@ ws-git diff <tag>                      # compare it with here
 ```
 
 The origin is the SESSION, where a version is `app/` alone — so the
-notes, the uploads and the data beside the app come with it. `sessions
-ask` with `fork_from=<tag>` and `inherit="full"` goes further and puts
+notes, the uploads and the data beside the app come with it.
+`ws-sessions ask --fork-from <tag> --inherit full 'task'` puts
 the task to a clone of the agent that built it, carrying its memory as of
-the publish; `fresh` gives that agent's files and no conversation. So
-"another one like that" starts from the app rather than from a blank
-page. An app whose current version carries no origin tag says so in the
-listing: there is nothing to mount, take from or fork there.
+the publish. Use `--inherit fresh` to start with the same files and a new
+conversation. The listing indicates when a version has no origin tag.
 
 Reading a tag needs `ws-git`, so the skill that teaches this workflow is
 seeded only into sessions that have the verb.

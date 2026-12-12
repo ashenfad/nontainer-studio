@@ -140,7 +140,7 @@ def test_an_agex_session_has_the_studios_tools(studio, monkeypatch):
     """What the agno agent has: test_app, view_image where the model
     takes images, and the studio's own sessions tool, which answers
     `published` from the studio's app registry."""
-    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "1")
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "tool")
     client, registry, scripts = studio
     client.post("/api/sessions", json={"name": "s1"})
     session = registry.get("s1")
@@ -228,7 +228,7 @@ def test_a_stop_pressed_while_waiting_to_resume_is_honored(studio, monkeypatch):
 
 
 def test_a_delegate_runs_on_its_parents_loop(studio, monkeypatch):
-    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "1")
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "tool")
     client, registry, scripts = studio
     client.post("/api/sessions", json={"name": "s1"})
     # the delegate's brief names its parent, so its script is looked up
@@ -267,7 +267,7 @@ def test_a_delegate_runs_on_its_parents_loop(studio, monkeypatch):
 def test_a_delegates_tool_calls_are_capped_per_call(studio, monkeypatch):
     """The cap counts calls, as agno's does: three in one reply under a
     cap of two, and the third is not run."""
-    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "1")
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "tool")
     client, registry, scripts = studio
     client.post("/api/sessions", json={"name": "s1"})
     scripts.steps["SCOUT"] = [

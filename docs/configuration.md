@@ -210,10 +210,10 @@ negative value falls back to 0.
 | name | default | what it does |
 |---|---|---|
 | `NONTAINER_STUDIO_WSGIT` | off | gives the agent the `ws-git` terminal verb |
-| `NONTAINER_STUDIO_SESSIONS` | off | `on` offers the `sessions` tool, `terminal` offers `ws-sessions`. Both enable `ws-git` |
+| `NONTAINER_STUDIO_SESSIONS` | off | `on` offers `ws-sessions` in the terminal. Set `tool` for the dedicated `sessions` tool. Both enable `ws-git` |
 
 Both accept `1`, `true`, `yes` or `on` in any case. Only
-`NONTAINER_STUDIO_SESSIONS` also accepts `terminal`. Other values,
+`NONTAINER_STUDIO_SESSIONS` also accepts `terminal` (same as `on`) and `tool`. Other values,
 including unset, leave the flag off.
 
 `ws-git` is the agent's own git over its session — status, commit, log,
@@ -223,8 +223,10 @@ tool call still commits, and the human's rewind, fork, publish and
 restore are host-side verbs over that history. This decides what the
 *agent* can type, nothing about what the studio can do.
 
-Set `NONTAINER_STUDIO_SESSIONS=terminal` for [terminal delegation](delegation.md#terminal-delegation)
-on either loop. Restart Studio to apply the setting. Earlier conversations
+If you previously enabled delegation with a truthy value, Agno and agex
+now use [terminal delegation](delegation.md#terminal-delegation).
+Set `NONTAINER_STUDIO_SESSIONS=tool` to retain the previous interface.
+Restart Studio to apply the setting. Earlier conversations
 keep their history. With delegation disabled, Studio still builds the
 helper for retention and the delegates listing. `NONTAINER_STUDIO_WSGIT`
 by itself enables versioning without delegation.

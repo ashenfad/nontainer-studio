@@ -60,7 +60,7 @@ default, and a `.env` beside where you launch is loaded at startup.
   — the three kinds of state and why each behaves as it does: the
   workspace, the app `db`, the conversation.
 - [Delegation](https://github.com/ashenfad/nontainer-studio/blob/main/docs/delegation.md)
-  — the `sessions` tool, how a delegate's work comes back, and the
+  — terminal and tool interfaces, how a delegate's work comes back, and the
   budget, depth and retention caps around it.
 - [Hacking](https://github.com/ashenfad/nontainer-studio/blob/main/docs/hacking.md)
   — the frontend dev loop, the architecture map, the HTTP routes, the
