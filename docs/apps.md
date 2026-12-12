@@ -64,6 +64,65 @@ and the conversation stay behind. An app keeps serving over the session's
 live `db`, so a session can be deleted without taking its app down. The
 reasoning behind all of that is in [What owns what](design.md).
 
+## Running scheduled apps
+
+An app can publish just `app/api/_cron.py` and its private POST handlers.
+There is no need for a page or public endpoint. A version with both
+`_cron.py` and `app/index.html` serves a dashboard as well. The
+[app clock](https://github.com/ashenfad/nontainer/blob/main/docs/app-schedule-clock.md)
+runs only in the Studio server. Previewing an app never starts the clock.
+
+**Enable unattended work explicitly for each deployment.** Only enable
+code you trust to write to the live app database. Publishing alone grants
+nothing. The grant follows the current version, including new publishes
+and rollbacks, even after deletion of the authoring session. Switching to
+a version without `_cron.py` clears definitions and retains the grant.
+Disable it to require another opt-in. The random deployment ID, holds,
+claims and run history survive version changes and restarts. Unpublishing
+retires the deployment permanently.
+
+On the local executor, discovery and scheduled POSTs run on separate
+frozen workspaces under process or kernel isolation. Even with
+`NONTAINER_STUDIO_ISOLATION=none`, scheduled work uses process isolation.
+Studio refuses to enable schedules under `dud` or `dud-vm`, which cannot
+enforce the required handler deadlines. Restarting there suspends
+discovery until a supported executor is available.
+
+- Discovery calls `_cron.get()` with read-only `db.query`. Keep the list
+  within 1,000 entries and 1 MB. The wall deadline is three seconds.
+- Scheduled handlers receive `req.cron`, `host.cron.changed()` and the
+  deployment's writable `db`. They can use `query`, `execute` and
+  `executemany`. Each write call commits independently. Both kinds of
+  worker omit model, web, media and test database grants. Scheduled
+  queries can return up to 10,000 rows and 4 MB of data per call
+  (UTF-8 for text, with a minimum of eight bytes per value).
+- One server admits up to two concurrent POSTs. Each has a 20-second
+  execution budget, 40 million ticks and a 30-second wall deadline.
+  SQLite calls have separate lock and progress timeouts. An admitted
+  POST keeps its original code across a version switch. Disable and
+  unpublish request cancellation on the next tick. Already committed
+  writes survive cancellation. Use a business key or `req.cron.fire`
+  for deduplication. After a crash, an unresolved run keeps its claim.
+- The clock polls once per second plus processing time. It checks
+  SQLite's `data_version` for commits on other connections, including
+  changes by a session, visitor or job. A visitor or job can also call
+  `cron.changed()` after a change. The clock refreshes at least every
+  five minutes plus polling and discovery time, and checks again before
+  dispatch. A short late window may expire before a refresh.
+
+Use `GET /api/apps/{token}/schedules` to inspect the current definitions,
+discovery errors, running jobs and latest 50 settled decisions. Timestamps
+are Unix seconds. POST to `/enable` or `/disable` under that endpoint
+for the deployment, or to `/{id}/pause` or `/{id}/resume` for one
+schedule. Send an empty JSON object with `Content-Type: application/json`.
+Browser controls require Studio's own origin. Like other Studio controls,
+these routes assume a trusted local user and have no login. Keep the
+server private. Use the sandboxed preview for untrusted code since a page
+opened directly on Studio's origin can access its API.
+
+Pausing blocks new starts and lets an admitted POST finish.
+Re-enabling excludes occurrences due before re-enable time.
+
 ## Works offline
 
 The libraries an agent's app uses are vendored into

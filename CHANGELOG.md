@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Enable [scheduled apps](docs/apps.md#running-scheduled-apps) per
+  deployment on the local executor. A headless app can keep writing
+  to its live database after its authoring session is gone.
+
 - The Schedules tab beside Files shows scheduled commands, holds and
   failures. Pause, resume or run a command there. The server can run
   schedules and wake Agno or agex while the browser is closed.

@@ -222,6 +222,8 @@ class ManifestMixin:
         manifest = self._manifest()
         if any(self._db_of(n, manifest) == rel for n in self._sessions):
             return True
+        if any(path == rel for _, path in self._retired.values()):
+            return True
         apps = manifest["apps"]
         return any((apps.get(t) or {}).get("db") == rel for t in self._published)
 
@@ -291,7 +293,7 @@ class ManifestMixin:
             swept = []
             for path in files:
                 rel = path.relative_to(root).as_posix()
-                if rel in named:
+                if rel in named or rel in self.app_schedules.pinned:
                     continue
                 if rel in self._dbs:
                     log.info("dbs: %s is named by nothing but open; leaving it", rel)

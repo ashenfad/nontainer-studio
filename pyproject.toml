@@ -100,4 +100,4 @@ testpaths = ["tests"]
 
 # Pin the scheduling and terminal delegation APIs until the next core release.
 [tool.uv.sources]
-nontainer = { git = "https://github.com/ashenfad/nontainer", rev = "9f38865297395782413a4a6b16f21f3905d86494" }
+nontainer = { git = "https://github.com/ashenfad/nontainer", rev = "233581cd46e5e27f2dfbd907e4199ee1b11c6bc3" }

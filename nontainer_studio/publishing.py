@@ -8,8 +8,10 @@ from __future__ import annotations
 import contextlib
 import logging
 import posixpath
+import secrets
 import time
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import Any
 
 from nontainer import (
@@ -20,6 +22,13 @@ from nontainer.apps import mint_token
 from nontainer.apps.dispatch import PUBLISH_EXCLUDE
 from nontainer.errors import WorkspaceError
 
+from .app_schedules import (
+    VisitorHint,
+    app_flags,
+    check_executor,
+    schedule_names,
+    status,
+)
 from .config import _ws_kwargs, tasks_enabled
 from .session import (
     Db,
@@ -132,6 +141,17 @@ def _as_text(data: bytes | None) -> str | None:
         return None
 
 
+def _flags(entry):
+    row = entry["versions"].get(entry["current"], {})
+    return {
+        "scheduled": row.get("scheduled", False),
+        "schedules_enabled": entry.get("enabled", False),
+        "has_schedules": "enabled" in entry
+        or any(v.get("scheduled") for v in entry["versions"].values()),
+        "headless": row.get("headless", False),
+    }
+
+
 class PublishingMixin:
     """Apps and their versions, as part of ``Registry``.
 
@@ -139,6 +159,62 @@ class PublishingMixin:
     ``_sessions``, ``_published``, ``_retired``, ``_holds``) and its
     manifest and session methods, which ``Registry`` brings.
     """
+
+    def _restore_deployments(self):
+        with self._lock:
+            manifest = self._manifest()
+            changed = False
+            for entry in manifest["apps"].values():
+                if "deployment" not in entry:
+                    entry["deployment"] = secrets.token_hex(16)
+                    changed = True
+                for version, row in entry["versions"].items():
+                    if "scheduled" not in row:
+                        try:
+                            with self._version_tree(entry["token"], version) as tree:
+                                if tree:
+                                    row.update(app_flags(tree))
+                                    changed = True
+                        except Exception:
+                            log.warning(
+                                "cannot inspect %s/%s",
+                                entry["token"],
+                                version,
+                                exc_info=True,
+                            )
+            if changed:
+                self._save_manifest(manifest)
+            for entry in manifest["apps"].values():
+                if "enabled" in entry:
+                    self.app_schedules.bind(entry)
+
+    def app_schedule_status(self, token, action=None, name=None):
+        with self._lock:
+            manifest = self._manifest()
+            entry = manifest["apps"][token]
+            deployment = entry["deployment"]
+            registry = self.app_schedules.registry
+            if action in ("enable", "disable") and name is None:
+                if action == "enable":
+                    if not _flags(entry)["scheduled"]:
+                        raise ValueError("current version has no api/_cron.py")
+                    check_executor()
+                elif "enabled" not in entry:
+                    return status(entry, None)
+                entry["enabled"] = action == "enable"
+                self._save_manifest(manifest)
+                self.app_schedules.bind(entry)
+            elif name and action in ("pause", "resume"):
+                view = registry.snapshot(deployment)
+                if not view or name not in schedule_names(view):
+                    raise KeyError(name)
+                registry.set_hold(
+                    deployment, name, "paused in Studio" if action == "pause" else None
+                )
+            elif action:
+                raise KeyError(action)
+            view = registry.snapshot(deployment)
+        return status(entry, view)
 
     def _migrate_published(self) -> None:
         """Bring pre-app publications forward, once, at startup.
@@ -578,6 +654,7 @@ class PublishingMixin:
                 if not entry:
                     entry = {
                         "token": token,
+                        "deployment": secrets.token_hex(16),
                         "pub": pub,
                         "session": name,
                         "created": time.time(),
@@ -615,6 +692,7 @@ class PublishingMixin:
                     "commit": commit,
                     "tree": _head_tree(session.ws),
                     "created": row.created,
+                    **app_flags(session.ws),
                     # The name under which that session commit can be
                     # reached once the session is gone. Absent where
                     # the store would not take the name, and read as
@@ -637,6 +715,7 @@ class PublishingMixin:
                 # that did not happen.
                 self._delete_tags([_origin_tag(pub, version)])
                 raise
+            self.app_schedules.bind(entry)
             if published.current != version:
                 # The row is on disk, so the store can be pointed at
                 # what it names. Skipped for the version that opened
@@ -644,6 +723,7 @@ class PublishingMixin:
                 self._point_store_at(pub, token, version)
             self._drop_snapshots(token)
             return {
+                **_flags(entry),
                 "token": token,
                 "url": f"/apps/{token}/",
                 "version": version,
@@ -702,6 +782,11 @@ class PublishingMixin:
             # nontainer's registry either way, so a version unpublished
             # since is refused rather than served.
             python = self._python_config(self._app_db(entry))
+            if info.get("scheduled"):
+                hint = VisitorHint(self.app_schedules.clock, entry["deployment"])
+                python = replace(
+                    python, host_objects={**python.host_objects, "cron": hint}
+                )
             if tasks_enabled() and self._default_model:
                 # An app built with agex's tasks calls them when served
                 # too, on the studio's default model: the one exception to
@@ -740,7 +825,10 @@ class PublishingMixin:
             self._holds.pop(key, None)
             retired = self._retired.pop(key, None)
         if retired is not None:
-            retired.close()
+            snapshot, rel = retired
+            snapshot.close()
+            with self._lock:
+                self._forget_db(rel)
 
     def _drop_snapshots(self, token: str, version: str | None = None) -> None:
         """Forget an app's cached snapshot — unconditionally, or only if
@@ -760,7 +848,7 @@ class PublishingMixin:
             return
         ws = self._published.pop(token)[1]
         if self._holds.get(id(ws)):
-            self._retired[id(ws)] = ws
+            self._retired[id(ws)] = ws, self._manifest()["apps"][token]["db"]
         else:
             ws.close()
 
@@ -829,6 +917,7 @@ class PublishingMixin:
         versions = entry.get("versions") or {}
         description = entry.get("description") or {}
         return {
+            **_flags(entry),
             "token": entry["token"],
             "title": entry.get("title") or DEFAULT_TITLE,
             # RESOLVED, like the title: the human's own words win, the
@@ -1124,6 +1213,7 @@ class PublishingMixin:
             self._store.set_current(_pub_name(entry, token), version)
             entry["current"] = version
             self._save_manifest(manifest)
+            self.app_schedules.bind(entry)
             self._drop_snapshots(token)
             return self._app_row(entry)
 
@@ -1154,6 +1244,7 @@ class PublishingMixin:
             entry = manifest["apps"].pop(token, None)
             if entry is None:
                 raise KeyError(token)
+            self.app_schedules.bind(entry, remove=True)
             self._drop_snapshots(token)
             self._forget_db(entry["db"])
             pub = _pub_name(entry, token)
