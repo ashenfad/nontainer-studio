@@ -8229,9 +8229,9 @@ def test_a_provider_error_resumes_the_run_where_it_stopped(scripted, caplog):
     file is written once and stays; memory holds one run with both
     halves; the human reads one notice and no error.
 
-    agno runs no pre hook on a continued run, so nontainer's
-    ``begin_turn`` never sees the run id twice and never warns that the
-    run was restarted — because it was not."""
+    Agno may replay its pre-hooks on a continuation. Studio should
+    only begin inbox delivery on the fresh run, so nontainer never
+    sees a second start for this run id."""
 
     client, registry = scripted
     client.post("/api/sessions", json={"name": "s1"})

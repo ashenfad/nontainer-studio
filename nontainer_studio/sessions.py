@@ -1283,6 +1283,15 @@ class Registry(
                 ws, policy, on_fold=lambda fold: self._fold_landed(name, fold)
             )
 
+        def begin_turn(**kwargs: Any) -> None:
+            # Agno can replay pre-hooks on acontinue_run. A continuation
+            # keeps the interrupted run's tool results, including notes
+            # delivered with them. Only a fresh run should requeue notes
+            # left unsettled by an abandoned attempt.
+            turn = ws.turns.current
+            if turn is None or not turn.resume:
+                toolkit.begin_turn(**kwargs)
+
         return Agent(
             model=self._model_factory(model),
             tools=[toolkit]
@@ -1300,11 +1309,7 @@ class Registry(
             # without prose spends one, and running out of turns
             # resolves the answer as `capped`.
             tool_call_limit=spec.tool_calls,
-            # `begin_turn` puts back in the queue any note a run handed
-            # out and then dropped. agno runs pre hooks when a run
-            # starts and not when a run is continued, so a turn resumed
-            # after a provider error does not come through here.
-            pre_hooks=[toolkit.begin_turn],
+            pre_hooks=[begin_turn],
             # `end_turn` commits nothing here — the session db owns the
             # commit — so all it does is settle the notes this turn
             # delivered: the turn that read them is over, and nothing

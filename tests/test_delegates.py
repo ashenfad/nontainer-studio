@@ -3314,3 +3314,26 @@ def test_terminal_delegation_after_terminal_row_trim(registry, monkeypatch):
     (answer,) = [e for e in events if e["type"] == "delegate"]
     assert "Trimmed." in answer["text"]
     assert not parent.answers()
+
+
+@pytest.mark.agno_only("Agno can replay pre-hooks during acontinue_run")
+def test_agno_continuation_keeps_the_terminal_answer(registry, monkeypatch):
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
+    parent = registry.open("boss")
+    toolkit = parent.driver.agent.tools[0]
+    begin = toolkit.begin_turn
+    started = []
+
+    def record(**kwargs):
+        started.append(parent.ws.turns.current.resume)
+        begin(**kwargs)
+
+    monkeypatch.setattr(toolkit, "begin_turn", record)
+    ask = _terminal("ws-sessions ask --name scout --wait '!text Proof.'")
+    events = _turn(parent, ask + "\n!fail provider overloaded")
+    assert any(e["type"] == "notice" and "resuming" in e["text"] for e in events)
+    assert [e["name"] for e in events if e["type"] == "delegate"] == ["boss.scout"]
+    assert "Proof." in loops.tool_results(parent)[0]
+    assert not parent.answers()
+    _turn(parent, "!text Next.")
+    assert started == [False, False]
