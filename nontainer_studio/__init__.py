@@ -17,4 +17,4 @@ import os
 # nontainer's dataframes() preset pins it too; this is the earlier belt.
 os.environ.setdefault("ARROW_DEFAULT_MEMORY_POOL", "system")
 
-__version__ = "0.0.1"
+__version__ = "0.1.0"

@@ -4,9 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.1.0
+
+**Upgrade all writers sharing a store to nontainer 0.23.0 or later
+before enabling schedules.** Keep them upgraded once scheduled runs
+have been recorded. Earlier versions cannot preserve those records.
+See the [nontainer upgrade notes](https://github.com/ashenfad/nontainer/releases/tag/v0.23.0).
 
 ### Added
+
+- Studio wheels include the starter skills, frontend and offline app assets.
+- Browse models from the selected provider or enter a model ID manually.
+  Agno uses the Responses API for GPT-6 models.
 
 - Enable [scheduled apps](docs/apps.md#running-scheduled-apps) per
   deployment on the local executor. A headless app can keep writing
@@ -246,12 +255,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A message the agent read mid-turn is labelled "Sent mid-turn"**, and
   a queued one says it reaches the agent with its next step.
 
-- **Requires nontainer 0.22.0 and agex 0.18.0.** The studio keeps
-  delegates in nontainer's call table, attached to the session's
-  workspace, and hands their answers on through `Sessions.collect`; an
-  edit unsays the runs it cuts with `CallTable.unsay`, and the rail
-  reads each delegate through `jobs(table)`. agex 0.18.0 is the agex
-  loop on that release.
+- **Requires nontainer 0.23.0 and, for the agex loop, agex 0.18.0.**
+  Studio keeps delegates in nontainer's call table and hands their answers
+  on through `Sessions.collect`. An edit unsays the runs it cuts with
+  `CallTable.unsay`, and the rail reads each delegate through `jobs(table)`.
 
 - **Breaking: delegates live in nontainer's call table.** Listing,
   pinning, the sweep and delivery all read a delegate's row there and its

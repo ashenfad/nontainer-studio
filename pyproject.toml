@@ -1,6 +1,6 @@
 [project]
 name = "nontainer-studio"
-version = "0.0.1"
+version = "0.1.0"
 description = "A local AI workbench over nontainer: chat, versioned workspaces, live app preview."
 readme = "README.md"
 license = "MIT"
@@ -9,20 +9,9 @@ authors = [
 ]
 requires-python = ">=3.11"
 dependencies = [
-    # Floors on nontainer are hard: the studio speaks the current
-    # surface with no compatibility layer. It keeps delegates as rows of
-    # 0.21's call table, opens a turn per agno run so stops and edits
-    # reach that run's calls, and hands a delegate's answer on itself
-    # through `Sessions.collect`. Its calls run on forks and come back
-    # still running, so it counts on the table keeping a long call's row as
-    # the call ends, on a call nested in another leaving that call's
-    # directory alone, and on a call's row saying it is detached while it
-    # runs on, which is how the page lists calls in the background. It
-    # attaches the session's call table to the workspace rather than
-    # handing it to the toolset, unsays an edit's runs with
-    # `CallTable.unsay`, and reads a parent's delegates through
-    # `jobs(table)`.
-    "nontainer[agno,apps]>=0.22.0",
+    # Studio uses the workspace scheduler, published app clock and
+    # terminal delegation introduced together in nontainer 0.23.
+    "nontainer[agno,apps]>=0.23.0",
     # A turn that hits a provider error resumes in place through agno
     # 3's continue of an errored run; agno 2 has no such path, and the
     # nontainer extra alone only guarantees agno 2.1.
@@ -49,11 +38,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The agex loop (NONTAINER_STUDIO_LOOP=agex), on nontainer 0.22 as the
-# studio is: a stop of a turn stops the delegates it asked, their answers
-# arrive as notes, and a call on a fork still starting when the stop came
-# runs nothing. It also has AgexTraces, which `ws-git worktree add
-# --trace` reads agex runs through.
+# The agex loop also supplies AgexTraces for ws-git worktree add --trace.
 agex = ["agex>=0.18.0"]
 dev = [
     "ruff",
@@ -88,6 +73,9 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["nontainer_studio"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"skills" = "nontainer_studio/_starter_skills"
+
 [tool.ruff]
 line-length = 88
 
@@ -97,7 +85,3 @@ ignore = ["E731"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-
-# Pin the scheduling and terminal delegation APIs until the next core release.
-[tool.uv.sources]
-nontainer = { git = "https://github.com/ashenfad/nontainer", rev = "233581cd46e5e27f2dfbd907e4199ee1b11c6bc3" }

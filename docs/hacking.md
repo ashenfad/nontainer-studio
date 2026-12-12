@@ -1,15 +1,17 @@
 # Hacking
 
-## Working against the scheduling pre-release
+## Working with a local nontainer checkout
 
-Studio pins a commit of nontainer main via `[tool.uv.sources]`
-for scheduling and terminal delegation. To use your own local copy
-of nontainer main, install it with Studio in the same environment.
+Studio uses nontainer 0.23.0 or later from PyPI. To work on both
+projects together, install the two checkouts in the same environment.
 
 ```sh
 uv venv
-uv pip install --no-sources -e ../nontainer -e '.[dev,dud]'
+uv pip install -e ../nontainer -e '.[dev,dud]'
+uv run --no-sync pytest
 ```
+
+## Workspace schedules
 
 The **schedules** tab beside **files** shows the session's committed
 schedules and offers Pause, Resume, and Run now. Hold and failure reasons
