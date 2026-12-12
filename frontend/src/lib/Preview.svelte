@@ -2,7 +2,7 @@
     // The app pane, in two modes. LIVE is the session's authoring
     // runtime — a sandboxed iframe (opaque origin, so app code can't
     // reach the studio API) that reloads on the runtime's version tick.
-    // PUBLISHED shows the frozen version, with its own database.
+    // PUBLISHED shows the frozen version against the live database.
     // A background app needs no page in either mode.
     import { api } from './api.js'
     import PublishedView from './PublishedView.svelte'
