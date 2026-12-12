@@ -212,7 +212,7 @@ negative value falls back to 0.
 | `NONTAINER_STUDIO_WSGIT` | off | gives the agent the `ws-git` terminal verb |
 | `NONTAINER_STUDIO_SESSIONS` | off | `on` offers `ws-sessions` in the terminal. Set `tool` for the dedicated `sessions` tool. Both enable `ws-git` |
 
-Both accept `1`, `true`, `yes` or `on` in any case. Only
+The two flags above accept `1`, `true`, `yes` or `on` in any case. Only
 `NONTAINER_STUDIO_SESSIONS` also accepts `terminal` (same as `on`) and `tool`. Other values,
 including unset, leave the flag off.
 
@@ -230,6 +230,15 @@ Restart Studio to apply the setting. Earlier conversations
 keep their history. With delegation disabled, Studio still builds the
 helper for retention and the delegates listing. `NONTAINER_STUDIO_WSGIT`
 by itself enables versioning without delegation.
+
+**Unattended delegation is a separate opt-in.** With terminal delegation
+enabled, set `NONTAINER_STUDIO_SCHEDULED_SESSIONS=1` to allow every workspace
+schedule one `ws-sessions ask` per run. A positive integer sets the limit,
+including resumes. `on`, `yes` and `true` mean one. Unset, zero, negative
+and invalid values disable the grant. Restart Studio after changing it.
+Review [scheduled delegation](delegation.md#scheduled-delegation) for
+upgrade requirements, independent costs such as agex tasks in scheduled
+Python scripts, and cancellation behavior.
 
 With `ws-git` on, an agent can read another session's conversation as
 well as its files: `ws-git worktree add <dir> <session> --trace` mounts

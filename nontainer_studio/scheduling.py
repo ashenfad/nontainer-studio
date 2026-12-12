@@ -11,6 +11,7 @@ from dataclasses import asdict
 from nontainer.schedule_fires import kill_fires, run_fire
 from nontainer.scheduler import Scheduler
 
+from .terminal_delegation import TerminalSessions
 from .turns import RESERVED_RETRY, watch_reports
 
 log = logging.getLogger(__name__)
@@ -72,7 +73,12 @@ class StudioSchedules:
             self._active.add(active)
         try:
             with self.registry.schedule_session(name) as session:
-                yield session.ws
+                helper = session.delegates
+                if isinstance(helper, TerminalSessions) and helper.fire_limit:
+                    with helper.scheduled(fire.id) as grant:
+                        yield grant
+                else:
+                    yield session.ws
         finally:
             with self._active_lock:
                 self._active.discard(active)

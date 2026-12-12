@@ -399,6 +399,7 @@ class StudioRunner:
         *,
         budget: Any = None,
         forked_at: str | None = None,
+        origin: dict | None = None,
     ) -> Answer:
         """Run ``task`` as ``session``'s turn(s) and answer with its prose.
 
@@ -436,6 +437,12 @@ class StudioRunner:
             if registry.stopping:
                 return _shut_down()
             brief = await _on_thread(lambda: self._brief(child, forked_at))
+            if origin and origin.get("fire"):
+                brief += (
+                    f"[Workspace schedule `{origin['schedule']}` requested this task. "
+                    "Work from the scheduled snapshot and return a report to the "
+                    "schedule. You cannot delegate further.]\n\n"
+                )
             return await self._answer(child, brief + task, turns)
         finally:
             await _on_thread(lambda: registry.release(session))

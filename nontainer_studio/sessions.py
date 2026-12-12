@@ -66,6 +66,7 @@ from .app_schedules import AppSchedules
 from .calls import Call, CallContext, CallsMixin, calls_offered, voice_primer
 from .config import (
     AGENT_PYTHON_TIMEOUT,
+    DEFAULT_DELEGATE_TOOL_CALLS,
     DEFAULT_STORE,
     WORKSPACE_IGNORE,
     _agent_host_objects,
@@ -80,6 +81,7 @@ from .config import (
     detach_setting,
     executor_runs_commands,
     loop_choice,
+    scheduled_delegate_limit,
     sessions_tool_enabled,
     tasks_enabled,
     terminal_delegation,
@@ -100,6 +102,7 @@ from .prompts import (
     _render_others,
     _render_published,
     _retention_primer,
+    _scheduled_delegation_primer,
     _unit_test_primer,
     _versioning_primer,
 )
@@ -114,7 +117,11 @@ from .session import (
     _visible,
 )
 from .skills import SkillsMixin
-from .terminal_delegation import TerminalSessions, register_catalog
+from .terminal_delegation import (
+    ScheduledChildSessions,
+    TerminalSessions,
+    register_catalog,
+)
 from .titles import (
     TitlesMixin,
     _title_cursor,
@@ -201,6 +208,7 @@ class Registry(
         # one. A studio setting, not nontainer's: nontainer passes the
         # value through and never interprets it (see delegates.py).
         self._delegate_turns = delegate_turns
+        self.scheduled_delegate_limit = scheduled_delegate_limit()
         # Retention for a delegate's branch, in HOURS; 0 is off. A
         # studio setting for the same reason the budget is one:
         # nontainer supplies the sweep and deliberately schedules
@@ -616,7 +624,17 @@ class Registry(
                     "served under its name — unpublish the app to use the "
                     "name again"
                 )
+            # Read the durable owner on each open, including a restart
+            # under a different model loop or delegation interface.
+            parent = self.parent_of(name, manifest)
+            scheduled_child = False
+            if parent is not None and (table := self._table_of(parent)) is not None:
+                scheduled_child = bool(
+                    getattr(table.children().get(name), "fire", None)
+                )
             model = manifest["models"].get(name) or self._default_model
+            if scheduled_child:
+                model = manifest["models"].get(parent) or self._default_model
             # A name that is already a session opens the file its row
             # names — its own, or a parent's. A name that is not is
             # starting empty, and mints a db of its own.
@@ -625,7 +643,11 @@ class Registry(
             ws = None
             try:
                 ws = self._open_workspace(
-                    name, self._python_config(db, agent=True), model, create=create
+                    name,
+                    self._python_config(db, agent=True),
+                    model,
+                    create=create,
+                    scheduled_child=scheduled_child,
                 )
                 _bind_host_objects(ws)
                 # Published before anything can ask: _build_agent
@@ -642,7 +664,9 @@ class Registry(
                     if not ws.files.fs.isdir(f"{ws.root}/ui"):
                         ws.files.fs.makedirs(f"{ws.root}/ui", exist_ok=True)
                         ws.commit(info={"tool": "init"})
-                    session = self._assemble(name, ws, db, model)
+                    session = self._assemble(
+                        name, ws, db, model, scheduled_child=scheduled_child
+                    )
                     loaded = self._load_events(session.log_path)
                     session.events.extend(loaded)
                     session.next_seq = (loaded[-1]["seq"] + 1) if loaded else 0
@@ -891,7 +915,13 @@ class Registry(
         )
 
     def _open_workspace(
-        self, name: str, python: Any, model: str, *, create: bool = True
+        self,
+        name: str,
+        python: Any,
+        model: str,
+        *,
+        create: bool = True,
+        scheduled_child: bool = False,
     ) -> Workspace:
         """Open ``name``'s workspace with its starter skills mounted and
         the studio's ignore patterns, and, where the studio runs with
@@ -905,11 +935,13 @@ class Registry(
         them), so where they differ from the prediction, which takes an
         executor that cannot carry the verb, the workspace is opened
         again with the right set. Opening is cheap: nothing runs until
-        the first tool call. Tasks follow ``NONTAINER_STUDIO_LOOP`` alone
-        (``tasks_enabled``), so they need no prediction.
+        the first tool call. Tasks follow ``tasks_enabled`` except
+        on scheduled children, which cannot start more agents.
         """
         modules = getattr(python, "modules", None) or ()
-        tasks = tasks_enabled()
+        # A schedule's delegates cannot start more model workers through
+        # either the terminal or agex tasks.
+        tasks = tasks_enabled() and not scheduled_child
 
         def opened(commands: bool, wsgit: bool) -> Workspace:
             return self._store.open(
@@ -917,7 +949,10 @@ class Registry(
                 create=create,
                 python=self._with_tasks(python, model) if tasks else python,
                 mounts=self._skill_mounts(
-                    commands=commands, wsgit=wsgit, modules=modules, tasks=tasks
+                    commands=commands,
+                    wsgit=wsgit and not scheduled_child,
+                    modules=modules,
+                    tasks=tasks,
                 ),
                 ignore=WORKSPACE_IGNORE,
                 **_ws_kwargs(),
@@ -979,7 +1014,13 @@ class Registry(
         return wsgit_enabled() and register_wsgit(ws)
 
     def _assemble(
-        self, name: str, ws: Workspace, db: Db, model: str | None = None
+        self,
+        name: str,
+        ws: Workspace,
+        db: Db,
+        model: str | None = None,
+        *,
+        scheduled_child: bool = False,
     ) -> Session:
         # Apps dispatch works on both executors (stage 3c dissolved the
         # LocalExecutor-only sandbox surface into exec_python(view=)).
@@ -1017,7 +1058,9 @@ class Registry(
             calls=call_table,
             inbox=inbox,
         )
-        if terminal_delegation():
+        if scheduled_child:
+            delegates = ScheduledChildSessions(ws, runner, **options)
+        elif terminal_delegation():
             register_catalog(ws, self, name)
             delegates = TerminalSessions(ws, runner, registry=self, **options)
         else:
@@ -1179,7 +1222,12 @@ class Registry(
         # own gate on top of that — the helper is built either way, and
         # with the knob off nothing hands the agent a name for it.
         terminal = isinstance(delegates, TerminalSessions)
-        delegation = delegates is not None and (terminal or sessions_tool_enabled())
+        scheduled_child = isinstance(delegates, ScheduledChildSessions)
+        delegation = (
+            delegates is not None
+            and not scheduled_child
+            and (terminal or sessions_tool_enabled())
+        )
         # A turn's tool loop has no bound of its own. A human's session
         # needs none — somebody is watching it and the stop button
         # reaches it — but a delegate's turn has neither, so the calls
@@ -1188,6 +1236,9 @@ class Registry(
         # written before the open that builds this.
         delegate = self.is_delegate(name)
         tool_calls = self.delegate_tool_calls if delegate else 0
+        if scheduled_child and not tool_calls:
+            # Keep unattended turns bounded even with the interactive cap off.
+            tool_calls = DEFAULT_DELEGATE_TOOL_CALLS
         return DriverSpec(
             session=name,
             ws=ws,
@@ -1208,6 +1259,7 @@ class Registry(
                 + _unit_test_primer(ws)
                 + (
                     TERMINAL_DELEGATION
+                    + _scheduled_delegation_primer(delegates.fire_limit)
                     if terminal
                     else _delegation_primer(delegation, wsgit)
                 )

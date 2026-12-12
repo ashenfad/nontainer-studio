@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 import time
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from nontainer import Answer, Job, Workspace
@@ -17,6 +19,13 @@ if TYPE_CHECKING:
     from .sessions import Registry
 
 
+class ScheduledChildSessions(Sessions):
+    """The runner needs a helper to settle a child, but it cannot ask again."""
+
+    def ask(self, task: str, **options: Any) -> Job | Answer:
+        raise SessionsError("a scheduled delegate cannot delegate further")
+
+
 class TerminalSessions(Sessions):
     """Keep one home helper for terminal calls, the runner and Studio."""
 
@@ -25,6 +34,24 @@ class TerminalSessions(Sessions):
     ):
         self.registry = registry
         super().__init__(ws, runner, **options)
+        self.fire_limit = (
+            0 if registry.is_delegate(ws.session) else registry.scheduled_delegate_limit
+        )
+        self._remaining: dict[str, int] = {}
+        self._fire_lock = threading.Lock()
+
+    @contextmanager
+    def scheduled(self, fire_id: str):
+        """Use the resident helper, with a separate budget per live fire."""
+        from nontainer.adapters.wssessions import scheduled_sessions
+
+        with self._fire_lock:
+            self._remaining[fire_id] = self.fire_limit
+        try:
+            yield scheduled_sessions(self)
+        finally:
+            with self._fire_lock:
+                self._remaining.pop(fire_id, None)
 
     def ask(self, task: str, **options: Any) -> Job | Answer:
         # agex can use the same helper with a runner of its own.
@@ -35,6 +62,13 @@ class TerminalSessions(Sessions):
             raise SessionsError(
                 _depth_refusal(self.registry.delegate_depth, terminal=True)
             )
+        call = getattr(self._terminal, "call", None)
+        if call is not None and call.fire is not None:
+            # Charge before forking. Resumes also start paid runs.
+            with self._fire_lock:
+                if not self._remaining.get(call.id):
+                    raise SessionsError("scheduled delegation budget exhausted")
+                self._remaining[call.id] -= 1
         job = super().ask(task, **options)
         self._refresh()
         return job
@@ -56,7 +90,9 @@ class TerminalSessions(Sessions):
         # Only terminal collections belong to a terminal result. A host
         # may use the same helper for a task of its own.
         call = getattr(self._terminal, "call", None)
-        if call is not None and answer.branch:
+        # A scheduled --wait belongs to the fire, never to a foreground
+        # tool result (which could otherwise requeue it on cancellation).
+        if call is not None and call.fire is None and answer.branch:
             session = self.registry.get(self.workspace.session)
             if session is not None:
                 session.hold_returned(call, [answer])
@@ -76,7 +112,13 @@ def register_catalog(home: Workspace, registry: Registry, owner: str) -> None:
             return
 
         def command(ctx: Any) -> CommandResult | None:
-            if ws.call_id is None or "ws-sessions" not in ws.runtime.commands:
+            # The workspace clock grants only ws-sessions, not the
+            # foreground catalog of other sessions and publications.
+            if (
+                ws.call_id is None
+                or "ws-sessions" not in ws.runtime.commands
+                or ws.call_table.get(ws.call_id).fire is not None
+            ):
                 return CommandResult(
                     exit_code=1, stderr="requires a Studio terminal call\n"
                 )

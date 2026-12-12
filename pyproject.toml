@@ -76,6 +76,10 @@ packages = ["nontainer_studio"]
 [tool.hatch.build.targets.wheel.force-include]
 "skills" = "nontainer_studio/_starter_skills"
 
+# Scheduled delegation is unreleased. Use the merged adapter until 0.24.
+[tool.uv.sources]
+nontainer = { git = "https://github.com/ashenfad/nontainer", rev = "22f25f31260636c5c432a443ee3f0c6a77cf7543" }
+
 [tool.ruff]
 line-length = 88
 

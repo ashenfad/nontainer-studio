@@ -24,6 +24,7 @@ from .prompts import (
 )
 
 DEFAULT_STORE = Path.home() / ".nontainer-studio"
+DEFAULT_DELEGATE_TOOL_CALLS = 60
 
 
 def _executor_factory() -> Callable[[], Any] | None:
@@ -229,10 +230,13 @@ def _delegate_tool_calls() -> int:
     default rather than raising, matching how the other settings
     handle a bad value.
     """
+    raw = os.getenv(
+        "NONTAINER_STUDIO_DELEGATE_TOOL_CALLS", str(DEFAULT_DELEGATE_TOOL_CALLS)
+    )
     try:
-        return max(0, int(os.getenv("NONTAINER_STUDIO_DELEGATE_TOOL_CALLS", "60")))
+        return max(0, int(raw))
     except ValueError:
-        return 60
+        return DEFAULT_DELEGATE_TOOL_CALLS
 
 
 def _delegate_wakes() -> int:
@@ -357,6 +361,27 @@ def terminal_delegation() -> bool:
     """Enabling delegation exposes ws-sessions through the existing terminal."""
     name = "NONTAINER_STUDIO_SESSIONS"
     return _flag(name) or os.getenv(name, "").strip().lower() == "terminal"
+
+
+def scheduled_delegate_limit() -> int:
+    """Explicit host permission for terminal asks per workspace occurrence."""
+    name = "NONTAINER_STUDIO_SCHEDULED_SESSIONS"
+    if not terminal_delegation():
+        return 0
+    try:
+        limit = 1 if _flag(name) else max(0, int(os.getenv(name, "0")))
+    except ValueError:
+        return 0
+    if limit:
+        from nontainer.adapters import wssessions
+
+        if not hasattr(wssessions, "scheduled_sessions"):
+            raise RuntimeError(
+                f"{name} needs nontainer with scheduled_sessions. "
+                "Run uv sync in the Studio checkout to install the pinned revision "
+                "or unset the variable to disable scheduled delegation."
+            )
+    return limit
 
 
 def sessions_tool_enabled() -> bool:
