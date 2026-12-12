@@ -277,6 +277,35 @@ def test_schedules_tab_shows_holds_and_failures_with_details_closed(page, server
     )
 
 
+def test_schedules_tab_shows_expiration_after_reopening(page, server):
+    from nontainer.schedule_specs import ScheduleSpec
+
+    if not hasattr(ScheduleSpec, "until"):
+        pytest.skip("requires nontainer with bounded workspace schedules")
+
+    page.goto(f"{server}/?session=e2e-bounded")
+    command = (
+        "ws-cron add --name watch --every 5m --until +2h 'echo ready'"
+        " && sed -i 's/until=[^ ]*/until=2020-01-01T00:00:00Z/' cron/watch.cron"
+    )
+    _send(page, "!tool terminal " + json.dumps({"command": command}) + "\n!text Ready.")
+    expect(page.locator(".agent-msg .bubble").last).to_contain_text(
+        "Ready.", timeout=15000
+    )
+    page.reload()
+    page.get_by_role("button", name="schedules", exact=True).click()
+    row = page.locator("article").filter(has=page.locator("strong", has_text="watch"))
+    disclosure = row.locator("button[aria-expanded]")
+    expect(disclosure).to_contain_text("Ended")
+    expect(disclosure).to_contain_text("done")
+    expect(disclosure).not_to_contain_text("Next run")
+    expect(row.get_by_role("button", name="Pause")).to_have_count(0)
+    expect(row.get_by_role("button", name="Run now")).to_be_enabled()
+    disclosure.click()
+    expect(row.get_by_text("No starts at or after", exact=False)).to_be_visible()
+    expect(row.get_by_text("No runs yet")).to_be_visible()
+
+
 def test_ui_artifact_renders_from_server_event(page, server):
     """The full artifact path: run_python assigns `ui`, WorkspaceTools
     materializes it and appends the `[ui artifacts: ...]` note, the

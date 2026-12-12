@@ -78,6 +78,7 @@
     {:else}
         {#each schedules ?? [] as item (item.name)}
             {@const open = expanded.has(item.name)}
+            {@const ended = item.until != null && item.state === 'done'}
             {@const detailsId = `schedule-details-${encodeURIComponent(item.name)}`}
             <article>
                 <div class="row">
@@ -94,14 +95,19 @@
                             {#if item.next != null}
                                 <span>Next run {runTime(item.next, item.timezone)}</span>
                             {/if}
+                            {#if item.until != null}
+                                <span>{ended ? 'Ended' : 'Until'} {runTime(item.until, item.timezone)}</span>
+                            {/if}
                         </span>
                         <span class="status">{item.state}</span>
                     </button>
                     {#if item.at_home}
                         <div class="actions">
-                            <button type="button" disabled={busy} onclick={() => act(item.name, item.hold ? 'resume' : 'pause')}>
-                                {item.hold ? 'Resume' : 'Pause'}
-                            </button>
+                            {#if !ended || item.hold}
+                                <button type="button" disabled={busy} onclick={() => act(item.name, item.hold ? 'resume' : 'pause')}>
+                                    {item.hold ? (ended ? 'Clear hold' : 'Resume') : 'Pause'}
+                                </button>
+                            {/if}
                             <button type="button" disabled={busy || !!item.hold} onclick={() => act(item.name, 'run')}>
                                 Run now
                             </button>
@@ -120,6 +126,10 @@
                             <dd><code>{item.command}</code></dd>
                             <dt>Schedule</dt>
                             <dd>{item.when} · {item.timezone}</dd>
+                            {#if item.until != null}
+                                <dt>Automatic runs</dt>
+                                <dd>No starts at or after {runTime(item.until, item.timezone)}. Runs in progress can finish.</dd>
+                            {/if}
                             <dt>Last run</dt>
                             <dd>
                                 {#if item.last}
