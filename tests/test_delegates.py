@@ -2586,13 +2586,30 @@ def _wake(session, registry):
     return started, [e for e in session.events if e.get("seq", -1) >= since]
 
 
+def _answer_after_turn(parent, message, monkeypatch, registry=None):
+    # A quick child can ride back on the very tool result that asked it.
+    # Wake tests need the other ordering, with the parent already idle.
+    release = threading.Event()
+
+    async def held_scout(plan):
+        if plan.text.startswith("[delegated by"):
+            await asyncio.to_thread(release.wait, 30)
+
+    with monkeypatch.context() as patch:
+        loops.patch_reply(patch, held_scout)
+        try:
+            _turn(parent, message, registry)
+        finally:
+            release.set()
+        _await_delegates(parent)
+
+
 def _idle_with_an_answer(registry, monkeypatch, wakes="10"):
     """A parent whose delegate answered after its turn ended: asked with
     waking off, so nothing has delivered the answer yet, then given a
     budget as a human message would."""
     parent = registry.open("boss")
-    _turn(parent, ASK_ASYNC, registry)
-    _await_delegates(parent)
+    _answer_after_turn(parent, ASK_ASYNC, monkeypatch, registry)
     monkeypatch.setenv("NONTAINER_STUDIO_DELEGATE_WAKES", wakes)
     parent.human_spoke()
     return parent
@@ -2638,8 +2655,11 @@ def test_a_resumed_delegates_next_answer_wakes_the_parent_and_is_delivered(
     assert first["started"] <= first["finished"]
 
     resume = {"action": "ask", "resume": "boss.scout", "task": "!text Fixed it."}
-    _turn(parent, "!tool sessions " + json.dumps(resume) + "\n!text Sent it back.")
-    _await_delegates(parent)
+    _answer_after_turn(
+        parent,
+        "!tool sessions " + json.dumps(resume) + "\n!text Sent it back.",
+        monkeypatch,
+    )
     assert [note.answer.branch for note in parent.answers()] == ["boss.scout"]
 
     started, events = _wake(parent, registry)
