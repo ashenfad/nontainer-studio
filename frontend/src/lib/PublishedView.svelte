@@ -1,11 +1,7 @@
 <script>
-    // A published app in the side pane: the app's own URL in the frame
-    // and the version strip beneath it. Two callers render this — the
-    // preview's `published` mode and the rail's app view — and they
-    // differ only in the bar above it, so the frame, its sandbox and
-    // the strip live here once. The strip sits under the frame on
-    // purpose: pointing the URL at another version or deleting one
-    // shows its result in the frame beside it.
+    // Shared by the author's preview and the rail, including apps
+    // whose authoring session has been deleted.
+    import AppRuns from './AppRuns.svelte'
     import PublishedPanel from './PublishedPanel.svelte'
 
     // `tick` is whatever else should force a reload — a manual reload,
@@ -20,19 +16,24 @@
 </script>
 
 {#key src}
-    <!-- allow-modals: agent apps use alert()/confirm() for error
-         surfacing. Still NO allow-same-origin — the app stays an
-         opaque origin, unable to reach the studio API. What makes the
-         app's own assets load from an opaque origin is the CORS header
-         the /apps mount adds (see cors_for_apps). allow="autoplay":
-         sound may start only in a frame every frame above has granted
-         it to, and a video player plays its narration one frame down. -->
-    <iframe
-        title="published app"
-        {src}
-        sandbox="allow-scripts allow-forms allow-modals"
-        allow="autoplay"
-    ></iframe>
+    {#if !app.headless}
+        <!-- allow-modals: agent apps use alert()/confirm() for error
+             surfacing. Still NO allow-same-origin — the app stays an
+             opaque origin, unable to reach the studio API. What makes the
+             app's own assets load from an opaque origin is the CORS header
+             the /apps mount adds (see cors_for_apps). allow="autoplay":
+             sound may start only in a frame every frame above has granted
+             it to, and a video player plays its narration one frame down. -->
+        <iframe
+            title="published app"
+            {src}
+            sandbox="allow-scripts allow-forms allow-modals"
+            allow="autoplay"
+        ></iframe>
+    {/if}
+    {#if app.has_schedules || app.scheduled || app.headless || app.schedules_enabled}
+        <AppRuns {app} {onChanged} />
+    {/if}
 {/key}
 <PublishedPanel {app} {onSwitch} {onChanged} />
 

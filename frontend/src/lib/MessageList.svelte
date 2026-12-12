@@ -18,7 +18,7 @@
     // that session, so the handles that would rewind it are not offered.
     // `onSwitch` opens another session: a delegate's answer card opens
     // the delegate's own view.
-    let { rt, readonly = false, onSwitch } = $props()
+    let { rt, readonly = false, onSwitch, onOpenApp } = $props()
 
     // What this session delegated, by name, or null until asked. A card
     // opens its delegate's view only while there is one to open: a
@@ -164,15 +164,13 @@
     // Restoring stays available in every state: the commit is anchored
     // in this session's own history, not in the publication.
     function status(msg) {
-        // before the first fetch, believe the marker: reading "removed"
-        // for a beat on every load would be worse than a link that is
-        // corrected a moment later
-        if (!published.loaded) return { state: 'live', url: msg.url }
+        // A stable URL can now point at a version without a page.
+        if (!published.loaded) return { state: 'live' }
         const app = published.apps.find((a) => a.token === msg.token)
         if (!app) return { state: 'gone', text: 'since removed' }
         if (!app.versions.some((v) => v.name === msg.version))
             return { state: 'dropped', text: 'version removed' }
-        return { state: 'live', url: app.url }
+        return { state: 'live', app }
     }
 
     function restore(msg) {
@@ -275,9 +273,11 @@
             {@const now = status(msg)}
             <div class="publish" class:removed={now.state !== 'live'}>
                 <span>published <strong>{msg.version}</strong></span>
-                {#if now.state === 'live'}
-                    <a href={now.url} target="_blank" rel="noopener">open ↗</a>
-                {:else}
+                {#if now.app?.headless}
+                    <button class="restore" onclick={() => onOpenApp(msg.token)}>View runs</button>
+                {:else if now.app}
+                    <a href={now.app.url} target="_blank" rel="noopener">open ↗</a>
+                {:else if now.text}
                     <span class="removed-note">{now.text}</span>
                 {/if}
                 {#if msg.seq != null && !rt.busy && !readonly}

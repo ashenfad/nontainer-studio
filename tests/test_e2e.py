@@ -1883,3 +1883,101 @@ def test_a_compacted_conversation_shows_a_marker_that_opens_to_the_summary(
     finally:
         page.close()
         next(started, None)
+
+
+def test_headless_runs_and_dashboard_rollback(page, server):
+    """Exercise the bundle independently of the clock. Freeze the API
+    responses so even short-lived states are visible in the browser."""
+    app = {
+        "token": "rollup",
+        "session": "deleted-author",
+        "title": "Daily totals",
+        "url": "/apps/rollup/",
+        "current": "v1",
+        "versions": [{"name": "v1"}, {"name": "v2"}],
+        "scheduled": True,
+        "has_schedules": True,
+        "headless": True,
+    }
+    last = {
+        "id": "daily",
+        "version": "v1",
+        "due": 1760000000,
+        "state": "failed",
+        "error": "missing table",
+    }
+    job = {
+        "id": "daily",
+        "cron": "0 2 * * *",
+        "tz": "UTC",
+        "next_due": 1760086400,
+        "last": last,
+    }
+    snapshot = {"enabled": False, "schedules": [job], "history": [last]}
+
+    def control(route):
+        if route.request.method == "POST":
+            verb = route.request.url.split("/schedules/")[1]
+            if verb in ("enable", "disable"):
+                snapshot["enabled"] = verb == "enable"
+            else:
+                assert verb in ("daily/pause", "daily/resume")
+                job["hold"] = "operator hold" if verb == "daily/pause" else None
+        route.fulfill(json={**snapshot, "version": app["current"]})
+
+    def switch(route):
+        app["current"] = route.request.post_data_json["version"]
+        app["headless"] = app["current"] == "v1"
+        route.fulfill(json=app)
+
+    page.route("**/api/apps", lambda route: route.fulfill(json={"apps": [app]}))
+    page.route("**/api/apps/rollup/schedules**", control)
+    page.route("**/api/apps/rollup/current", switch)
+    page.route(
+        f"{server}/apps/rollup/**", lambda route: route.fulfill(body="Dashboard")
+    )
+    page.route(
+        "**/api/sessions/e2e-headless/app",
+        lambda route: route.fulfill(json={"exists": True, "headless": True}),
+    )
+    page.goto(f"{server}/?session=e2e-headless")
+    expect(page.get_by_text("Background app")).to_be_visible()
+    expect(page.locator(".preview iframe, .preview a.open")).to_have_count(0)
+    expect(page.locator(".pub-main")).to_be_enabled()
+
+    row = page.locator(".app-row", has_text="Daily totals")
+    expect(row).to_contain_text("session deleted")
+    expect(row).to_contain_text("View runs")
+    row.click()
+    view = page.locator(".app-view")
+    runs = view.get_by_role("region", name="Scheduled runs")
+    expect(runs).to_contain_text("Last run failed")
+    expect(view.locator("iframe, a")).to_have_count(0)
+    expect(view.get_by_text("copy link")).to_have_count(0)
+    runs.get_by_text("Enable schedules").click()
+    expect(runs).to_contain_text("Next due")
+    runs.get_by_text("Pause", exact=True).click()
+    expect(runs).to_contain_text("operator hold")
+    runs.get_by_text("Resume").click()
+    expect(runs).not_to_contain_text("operator hold")
+
+    view.get_by_text("make current").click()
+    expect(view.locator("iframe")).to_be_visible()
+    view.get_by_text("View runs").click()
+    expect(runs).to_contain_text("missing table")
+    expect(view.locator("iframe")).to_be_visible()
+    snapshot["discovery_error"] = "invalid response"
+    view.get_by_text("make current").click()
+    expect(view.locator("iframe, a")).to_have_count(0)
+    expect(runs).to_contain_text("Discovery failed · invalid response")
+    expect(runs).to_contain_text("Run history")
+    # An app can lose its schedules but retain its approval and history.
+    app["scheduled"] = False
+    snapshot.update(schedules=[], discovery_error=None)
+    view.get_by_text("make current").click()
+    view.get_by_text("View runs").click()
+    expect(runs).to_contain_text("This version has no schedules")
+    expect(runs).to_contain_text("missing table")
+    runs.get_by_text("Disable schedules").click()
+    expect(runs.get_by_text("Off", exact=True)).to_be_visible()
+    expect(runs.get_by_text("Enable schedules")).to_have_count(0)

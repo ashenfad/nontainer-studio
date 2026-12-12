@@ -111,26 +111,34 @@
         <p class="err">{error}</p>
     {/if}
     <div class="app-head">
-        <a class="app-url" href={app.url} target="_blank" rel="noopener"
-            >{app.title} ↗</a
-        >
+        {#if app.headless}
+            <strong class="app-url">{app.title}</strong>
+        {:else}
+            <a class="app-url" href={app.url} target="_blank" rel="noopener"
+                >{app.title} ↗</a
+            >
+        {/if}
         <span class="grow"></span>
-        <button class="verb" onclick={copyLink}
-            >{copied === app.token ? 'copied' : 'copy link'}</button
-        >
+        {#if !app.headless}
+            <button class="verb" onclick={copyLink}
+                >{copied === app.token ? 'copied' : 'copy link'}</button
+            >
+        {/if}
         <button
             class="verb danger"
             class:armed={armed === `unpublish:${app.token}`}
             disabled={busy != null}
-            title="removes every version, the app's database, and the link stops working"
+            title="removes every version and the app's database and stops scheduled work"
             onclick={unpublish}
         >
             {armed === `unpublish:${app.token}`
-                ? `really unpublish — ${app.versions.length} version${app.versions.length === 1 ? '' : 's'}, its database, and the link stop working`
+                ? app.scheduled || app.schedules_enabled
+                    ? 'really unpublish — stop schedules and delete all versions and the database'
+                    : `really unpublish — ${app.versions.length} version${app.versions.length === 1 ? '' : 's'}, its database, and the link stop working`
                 : 'unpublish'}
         </button>
     </div>
-    <code class="token">{app.url}</code>
+    {#if !app.headless}<code class="token">{app.url}</code>{/if}
     {#if app.description}
         <!-- What the app IS, generated from the session that built it
              at each publish (the human's own words win where they
@@ -143,7 +151,7 @@
             <li class:current={v.name === app.current}>
                 <span class="vname">{v.name}</span>
                 {#if v.name === app.current}
-                    <span class="tag">serving</span>
+                    <span class="tag">{app.headless ? 'current' : 'serving'}</span>
                 {/if}
                 <span class="when">{when(v.created)}</span>
                 <span class="grow"></span>
@@ -152,7 +160,7 @@
                         class="verb"
                         disabled={busy != null}
                         onclick={() => makeCurrent(v)}
-                        title="point this app's URL at {v.name}">make current</button
+                        title="make {v.name} current with the app’s existing schedule permissions">make current</button
                     >
                 {/if}
                 <button
@@ -161,7 +169,7 @@
                     onclick={() => branch(v)}
                     title={alive
                         ? `open a new session with the files and the conversation as they stood at ${v.name}`
-                        : `the session that published this is deleted — its files are still served here, but there is no conversation left to branch`}
+                        : `the session that published this is deleted — its versions are still available here, but there is no conversation left to branch`}
                     >branch from</button
                 >
                 {#if v.name !== app.current && app.versions.length > 1}
@@ -207,7 +215,7 @@
         text-decoration: none;
         font-weight: 600;
     }
-    .app-url:hover {
+    a.app-url:hover {
         text-decoration: underline;
     }
     .token {

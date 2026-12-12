@@ -19,11 +19,11 @@
     <div class="bar">
         <span class="title">{app?.title ?? 'app'}</span>
         {#if app}
-            <span class="serving">serving {app.current}</span>
+            <span class="serving">{app.headless ? 'current' : 'serving'} {app.current}</span>
         {/if}
         <span class="grow"></span>
         <button class="small" onclick={() => manual++}>reload</button>
-        {#if app}
+        {#if app && !app.headless}
             <a class="small" href={app.url} target="_blank" rel="noopener">open ↗</a>
         {/if}
         <button class="small" onclick={onClose}>close</button>
