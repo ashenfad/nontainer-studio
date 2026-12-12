@@ -278,12 +278,24 @@ class Session:
     """Whether the human has been told that answers are waiting because
     the wake budget is spent, so the notice is said once."""
 
+    schedule_only: bool = False
+    """The clock opened this session. A request can make it resident."""
+    turns_in_flight: int = 0
+    """Turn tasks still unwinding, including post-turn titles."""
+    schedule_users: int = 0
+    """Schedule workers currently holding this workspace."""
+    schedule_failures: int = 0
+    schedule_retry_at: float = 0.0
+    """Monotonic deadline for the next automatic schedule wake."""
+
     def human_spoke(self) -> None:
         """A message from the human: waking may start again, with a full
         budget."""
         self.wake_ok = True
         self.wakes_left = _delegate_wakes()
         self.wake_cap_noted = False
+        self.schedule_failures = 0
+        self.schedule_retry_at = 0.0
 
     returned_answers: list = field(default_factory=list, repr=False)
     """Collected answers held until a tool ends. The key is the

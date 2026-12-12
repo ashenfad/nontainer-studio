@@ -56,6 +56,7 @@ from nontainer.adapters.agno import WorkspaceTools
 from nontainer.adapters.agno_db import KvgitStoreDb
 from nontainer.adapters.tools import Toolset
 from nontainer.apps import AppRuntime, AppsConfig, enable_apps
+from nontainer.errors import SessionIdError
 from nontainer.inbox import Inbox
 from nontainer.sessions import Sessions, run_action
 from nontainer.wsgit import register_wsgit
@@ -246,11 +247,17 @@ class Registry(
         # under the same directory, which is what `.path` is for —
         # nothing the store deletes ever reaches those files.
         self._store = _open_store(Path(store) if store else DEFAULT_STORE)
+        from nontainer.schedule_registry import ScheduleRegistry
+
+        self.schedule_registry = ScheduleRegistry(self._store)
         # Public: the router mounts alongside `resolve`, so the serving
         # half reads the same object the authoring half was built with
         # (see apps_config).
         self.apps = apps or apps_config()
         self._sessions: dict[str, Session] = {}
+        # Releasing a clock-opened workspace must not refill its wake budget
+        # or lift a stop when the next occurrence opens the session again.
+        self._released_wakes: dict[str, tuple[int, bool, bool]] = {}
         # token -> (version, the frozen workspace serving it). The
         # VERSION rides along because an app's URL can be repointed
         # (see set_current) and a stale snapshot is indistinguishable
@@ -523,15 +530,27 @@ class Registry(
                 return validate_session_id(name)
         raise RuntimeError("could not mint a free session name")
 
-    def get(self, name: str) -> Session | None:
-        return self._sessions.get(name)
+    def get(self, name: str, *, resident: bool = False) -> Session | None:
+        if not resident:
+            return self._sessions.get(name)
+        with self._lock:
+            session = self._sessions.get(name)
+            if session is not None:
+                session.schedule_only = False
+            return session
 
     def known(self) -> set[str]:
         """Names that exist durably (manifest) or in memory — the set
         the server may lazily open on GET (never creating new ones)."""
         return self._load_manifest() | set(self._sessions)
 
-    def open(self, name: str, *, minting: bool = False) -> Session:
+    def schedule_sessions(self) -> tuple[str, ...]:
+        """Human sessions from the manifest, including sessions opened on demand."""
+        with self._lock:
+            manifest = self._manifest()
+            return tuple(manifest["sessions"].keys() - manifest["delegates"].keys())
+
+    def open(self, name: str, *, minting: bool = False, create: bool = True) -> Session:
         """Create-or-return. Raises ``SessionIdError`` for a name that
         cannot become a session: a malformed one, or a swept delegate's
         (``SweptSessionError``).
@@ -541,12 +560,25 @@ class Registry(
         it is about to assemble — and stands the swept-name refusal
         down for it. That refusal is about a name arriving from
         outside for a delegate there is nothing left of.
+
+        Scheduled work uses ``create=False`` to open an existing human
+        session from the manifest. A deleted session stays deleted.
         """
         with self._lock:
             existing = self._sessions.get(name)
-            if existing is not None:
+            if create and existing is not None:
+                existing.schedule_only = False
                 return existing
             manifest = self._manifest()
+            if not create and (
+                self._stopping
+                or name not in manifest["sessions"]
+                or name in manifest["delegates"]
+                or not self._store.exists(name)
+            ):
+                raise SessionIdError(f"no existing session {name!r}")
+            if existing is not None:
+                return existing
             if (
                 not minting
                 and name in manifest["delegates"]
@@ -589,7 +621,7 @@ class Registry(
             ws = None
             try:
                 ws = self._open_workspace(
-                    name, self._python_config(db, agent=True), model
+                    name, self._python_config(db, agent=True), model, create=create
                 )
                 _bind_host_objects(ws)
                 # Published before anything can ask: _build_agent
@@ -636,8 +668,57 @@ class Registry(
                 self._forget_db(rel)
                 raise
             self._record(name, model, db=rel)
+            if state := self._released_wakes.pop(name, None):
+                session.wakes_left, session.wake_ok, session.wake_cap_noted = state
             self._listen_for_reports(session)
             return session
+
+    @contextlib.contextmanager
+    def schedule_session(self, name: str):
+        """Borrow the resident workspace, or mark a new open for release."""
+        with self._lock:
+            new = name not in self._sessions
+            session = self.open(name, create=False)
+            if new:
+                session.schedule_only = True
+            session.schedule_users += 1
+        try:
+            yield session
+        finally:
+            with self._lock:
+                session.schedule_users -= 1
+
+    def release_schedule(self, session: Session) -> bool:
+        """Release a clock-opened session if it has become idle."""
+        with self._lock:
+            if (
+                self._sessions.get(session.name) is not session
+                or not session.schedule_only
+                or session.schedule_users
+                or session.turns_in_flight
+                or (session.turn_task is not None and not session.turn_task.done())
+                or (
+                    session.report_watch is not None and not session.report_watch.done()
+                )
+            ):
+                return False
+            rel = self._db_of(session.name, self._manifest())
+            if not session.turn_lock.acquire(blocking=False):
+                return False
+            self._released_wakes[session.name] = (
+                session.wakes_left,
+                session.wake_ok,
+                session.wake_cap_noted,
+            )
+            self._sessions.pop(session.name)
+        try:
+            self._close_session(session)
+            if rel is not None:
+                with self._lock:
+                    self._forget_db(rel)
+        finally:
+            session.turn_lock.release()
+        return True
 
     def unsay_runs(self, session: Session, runs: list[str]) -> list[str]:
         """Unsay what ``session``'s turns ``runs`` set going: their calls
@@ -800,7 +881,9 @@ class Registry(
             warm_view_workers=_view_workers(),
         )
 
-    def _open_workspace(self, name: str, python: Any, model: str) -> Workspace:
+    def _open_workspace(
+        self, name: str, python: Any, model: str, *, create: bool = True
+    ) -> Workspace:
         """Open ``name``'s workspace with its starter skills mounted and
         the studio's ignore patterns, and, where the studio runs with
         agex, with agex's agent-defined tasks (see ``_task_objects``) on
@@ -822,6 +905,7 @@ class Registry(
         def opened(commands: bool, wsgit: bool) -> Workspace:
             return self._store.open(
                 name,
+                create=create,
                 python=self._with_tasks(python, model) if tasks else python,
                 mounts=self._skill_mounts(
                     commands=commands, wsgit=wsgit, modules=modules, tasks=tasks
@@ -1145,6 +1229,7 @@ class Registry(
             # then would report to a delegate nobody wakes, and the
             # parent would read an answer written before the work ended.
             detach=False if delegate else detach_setting(),
+            schedule_registry=self.schedule_registry,
         )
 
     def _build_driver(
@@ -1575,10 +1660,13 @@ class Registry(
         name = session.name
         doomed = [name] + self.delegates_of(name)
         for victim in doomed:
+            # Stop the schedule worker before closing the workspace it holds.
+            self.schedule_registry.pause_session(victim)
             # The conversation lives in the branch, and the branch
             # deletion below takes it with everything else.
             with self._lock:
                 live = self._sessions.pop(victim, None)
+                self._released_wakes.pop(victim, None)
                 manifest = self._manifest()
                 rel = self._db_of(victim, manifest)
                 manifest["sessions"].pop(victim, None)

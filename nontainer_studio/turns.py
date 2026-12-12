@@ -470,6 +470,7 @@ class _RunState:
         # why the run was stopped, as its ending said
         self.stopped_why: str | None = None
         self.errored: str | None = None
+        self.tool_calls = 0
 
 
 class _RunFailed(Exception):
@@ -494,6 +495,7 @@ async def _follow_run(
     try:
         async for ev in stream:
             if isinstance(ev, ToolStarted):
+                state.tool_calls += 1
                 session.running_call = (ev.name, time.monotonic())
             elif isinstance(ev, ToolEnded):
                 session.running_call = None
@@ -577,6 +579,7 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
     # What the lock is held FOR, which is what decides whether a
     # message arriving now is queued or refused.
     session.in_turn = True
+    session.turns_in_flight += 1
     asyncio.get_running_loop().run_in_executor(None, _warm, session)
     from_queue: list[str] = []
     reports: list[Note] = []
@@ -584,16 +587,42 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
         if message is not None:
             reports = _take_reports(session)
         while True:
+            scheduled_attempt = None
             if message is None:
-                message, from_queue, reports = _take_waiting(session)
-            ran = await _one_turn(session, message, registry, from_queue, reports)
+                # Give held notes their own delivery lease, independent of
+                # the driver's tool-result attempt and any in-place resume.
+                attempt, scheduled = session.inbox._claim(held_only=True)
+                message, from_queue, reports = _take_waiting(
+                    session, include_held=False
+                )
+                reports.extend(scheduled)
+                if message is None and any(note.origin for note in scheduled):
+                    scheduled_attempt = attempt
+                elif scheduled:
+                    session.inbox.settle(attempt=attempt)
+            if scheduled_attempt is None:
+                ran = await _one_turn(session, message, registry, from_queue, reports)
+            else:
+                ran = await _one_turn(
+                    session,
+                    message,
+                    registry,
+                    from_queue,
+                    reports,
+                    scheduled_attempt=scheduled_attempt,
+                )
             if ran is False:
-                # Stopped or errored. Whatever is queued stays queued,
-                # for the human's next explicit send: a turn they
-                # stopped must stay stopped, and starting another one
-                # with their words in it would take the stop back. So
-                # does waking, for the same reason.
-                session.wake_ok = False
+                if session.schedule_retry_at:
+                    if any(
+                        note.kind == "principal" for note in session.inbox.pending()
+                    ):
+                        session.human_spoke()
+                        message, from_queue, reports = None, [], []
+                        continue
+                else:
+                    # A stop, human turn failure, or exhausted schedule
+                    # retry budget leaves pending notes for the next message.
+                    session.wake_ok = False
                 break
             said = any(note.kind == "principal" for note in session.inbox.pending())
             if not said and (
@@ -604,26 +633,39 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
     finally:
         session.in_turn = False
         session.turn_lock.release()
-        # An answer that landed after the chain's last look but before
-        # the lock came free was passed over: the session was busy when
-        # it arrived. This is the look after, so none waits for the
-        # human for want of an idle moment.
-        if registry is not None:
-            await _maybe_wake(session, registry)
-            # A call or a delegate this turn left running reports by a
-            # note nothing here is told of, so something listens for it.
-            watch_reports(session, registry)
-        # And after that, the session's own name, read off the
-        # transcript this turn just extended. It is a second model run,
-        # so it happens where it can cost nothing: the turn is over,
-        # the lock is released, and the next turn may start on top of
-        # it — a failure logs and leaves the name the session had.
-        if registry is not None:
-            await _name_the_session(session, registry)
+        try:
+            # An answer that landed after the chain's last look but before
+            # the lock came free was passed over: the session was busy when
+            # it arrived. This is the look after, so none waits for the
+            # human for want of an idle moment.
+            if registry is not None:
+                await _maybe_wake(session, registry)
+                # A call or a delegate this turn left running reports by a
+                # note nothing here is told of, so something listens for it.
+                watch_reports(session, registry)
+            # And after that, the session's own name, read off the
+            # transcript this turn just extended. It is a second model run,
+            # so it happens where it can cost nothing: the turn is over,
+            # the lock is released, and the next turn may start on top of
+            # it — a failure logs and leaves the name the session had.
+            if registry is not None:
+                await _name_the_session(session, registry)
+        finally:
+            session.turns_in_flight -= 1
 
 
 #: How soon to look again at a session a reservation holds, in seconds.
 RESERVED_RETRY = 0.5
+
+# Scheduled wakes are fresh turns, after any in-place provider resumes end.
+# The third consecutive failure stops automatic wakes until the person speaks.
+SCHEDULE_RETRY_DELAYS = (60.0, 300.0)
+
+
+SCHEDULE_WAKE_MESSAGE = (
+    "[Studio opened this turn because the scheduled notes above arrived. "
+    "Use their sources and your conversation to decide what needs action.]"
+)
 
 
 REPORTS_POLL = 5.0
@@ -667,6 +709,10 @@ async def _wake_on_reports(session: Any, registry: Any) -> None:
                 await asyncio.sleep(RESERVED_RETRY)
                 continue
             if session.reports():
+                delay = session.schedule_retry_at - time.monotonic()
+                if session.wake_ok and session.wakes_left > 0 and delay > 0:
+                    await asyncio.sleep(min(delay, REPORTS_POLL))
+                    continue
                 if await _maybe_wake(session, registry) or session.in_turn:
                     return
                 if not session.turn_lock.locked():
@@ -690,13 +736,19 @@ async def _wake_on_reports(session: Any, registry: Any) -> None:
 async def _maybe_wake(session: Any, registry: Any) -> bool:
     """Start a woken turn on ``session`` if it is idle and may be woken;
     True when one started."""
-    if session.in_turn or session.turn_lock.locked():
+    if registry.stopping or session.in_turn or session.turn_lock.locked():
+        return False
+    if session.schedule_retry_at > time.monotonic():
         return False
     if not registry.may_wake(session):
         await _note_spent_wakes(session, registry)
         return False
     if not session.turn_lock.acquire(blocking=False):
         return False
+    if registry.get(session.name) is not session:
+        session.turn_lock.release()
+        return False
+    session.schedule_retry_at = 0.0
     session.in_turn = True
     session.turn_task = asyncio.create_task(_run_turn(session, None, registry))
     return True
@@ -734,7 +786,9 @@ async def _note_spent_wakes(session: Any, registry: Any) -> None:
     await session.emit({"type": "notice", "text": text})
 
 
-def _take_waiting(session: Any) -> "tuple[str | None, list[str], list[Note]]":
+def _take_waiting(
+    session: Any, *, include_held: bool = True
+) -> "tuple[str | None, list[str], list[Note]]":
     """What waits in ``session``'s inbox, taken for the turn starting
     now: what the person queued, as the turn's message (``None`` when
     they queued nothing) with the ids the shell shows waiting, and the
@@ -743,7 +797,7 @@ def _take_waiting(session: Any) -> "tuple[str | None, list[str], list[Note]]":
     A drained note is delivered-but-unsettled, which the turn's pre hook
     would put back in the queue. These are not going to a tool result —
     they ARE the turn's message — so the delivery is closed here."""
-    taken = session.inbox.drain()
+    taken = session.inbox.drain_opening() if include_held else session.inbox.drain()
     if taken:
         session.inbox.settle()
     said = [note for note in taken if note.kind == "principal"]
@@ -761,7 +815,7 @@ def _take_reports(session: Any) -> "list[Note]":
     or the chain after it."""
     if not session.reports():
         return []
-    taken = session.inbox.drain()
+    taken = session.inbox.drain_opening()
     said = [note for note in taken if note.kind == "principal"]
     if said:
         session.inbox.restore(said)
@@ -775,6 +829,8 @@ async def _one_turn(
     registry: Any = None,
     from_queue: "list[str] | tuple[str, ...]" = (),
     reports: "list[Note] | tuple[Note, ...]" = (),
+    *,
+    scheduled_attempt: str | None = None,
 ) -> bool | None:
     """One agent turn; True when it finished normally.
 
@@ -810,6 +866,7 @@ async def _one_turn(
     answers = [note for note in reports if note.answer is not None]
     others = [note for note in reports if note.answer is None]
     state = _RunState()
+    closing = False
     try:
         # head here = the workspace BEFORE this turn: the user event's
         # stamp is the undo anchor (check it out = unwind this turn)
@@ -832,9 +889,12 @@ async def _one_turn(
             # and offered: the loop is rebuilt for it here, between runs.
             await asyncio.to_thread(registry.fit_to_call, session)
         see = getattr(session.driver, "prompt_images", False)
-        wake_message = (
-            delegates.WAKE_MESSAGE if answers else delegates.REPORTS_WAKE_MESSAGE
-        )
+        if answers:
+            wake_message = delegates.WAKE_MESSAGE
+        elif others and all(note.hold and note.origin for note in others):
+            wake_message = SCHEDULE_WAKE_MESSAGE
+        else:
+            wake_message = delegates.REPORTS_WAKE_MESSAGE
         prompt = "\n\n".join(
             [
                 delegates.answer_message(_delegate_name(note), note.answer)
@@ -876,12 +936,14 @@ async def _one_turn(
     except asyncio.CancelledError:
         cut, session.cut_reason = session.cut_reason, None
         if cut is not None:
+            state.cancelled = True
             # Cut by a stop that could not wait for the run to start
             # (a delegate's, see StudioRunner): a stop, said as one.
             await session.emit({"type": "notice", "text": "turn stopped"})
             _keep_aborted_run(session, state.run_id, cut)
             _settle_inbox(session)
             raise
+        closing = True
         # Cut from outside the loop, which is the studio shutting down
         # on a turn it cannot wait out. The `error` event is what the
         # human reads and what a delegate's runner reads its status
@@ -905,6 +967,8 @@ async def _one_turn(
         _settle_inbox(session)
         state.errored = state.errored or str(e)
     finally:
+        if scheduled_attempt is not None:
+            await _finish_scheduled_wake(session, scheduled_attempt, state, closing)
         # done BEFORE the lock releases: the buffer is the permanent
         # source of truth (replays reconstruct it forever), so a next
         # turn's `user` event must never precede this turn's `done`.
@@ -917,6 +981,33 @@ async def _one_turn(
             {"type": "done", "run_id": state.run_id, "head": session.ws.head}
         )
     return not state.cancelled and state.errored is None
+
+
+async def _finish_scheduled_wake(
+    session: Any, attempt: str, state: _RunState, closing: bool
+) -> None:
+    if not closing and (state.cancelled or state.errored is None):
+        session.inbox.settle(attempt=attempt)
+        session.schedule_failures = 0
+        return
+
+    session.inbox._requeue(attempt=attempt, tool_calls=state.tool_calls)
+    session.schedule_failures += 1
+    if (
+        closing
+        or not session.wake_ok
+        or session.wakes_left <= 0
+        or session.schedule_failures > len(SCHEDULE_RETRY_DELAYS)
+    ):
+        return
+    delay = SCHEDULE_RETRY_DELAYS[session.schedule_failures - 1]
+    session.schedule_retry_at = time.monotonic() + delay
+    await session.emit(
+        {
+            "type": "notice",
+            "text": f"Scheduled wake failed. Retrying in {delay:g}s.",
+        }
+    )
 
 
 async def _resume(session: Any, state: _RunState, attempt: int = 1) -> None:

@@ -313,7 +313,12 @@ class SkillsMixin:
             starter = self._starter_dir(
                 commands=commands, wsgit=wsgit, modules=modules, tasks=tasks
             )
-            return skills.mounts(starter, root=root) if starter is not None else {}
+            mounts = skills.mounts(starter, root=root) if starter is not None else {}
+            from importlib.resources import files
+
+            scheduling = files("nontainer").joinpath("skills", "scheduling")
+            mounts.update(skills.mounts(Path(str(scheduling)), root=root))
+            return mounts
         except Exception:
             log.warning("starter skills could not be built", exc_info=True)
             return {}

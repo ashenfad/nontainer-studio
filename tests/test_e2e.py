@@ -224,6 +224,57 @@ def test_turn_streams_into_transcript(page, server):
     expect(page.locator(".modal")).to_have_count(0)
 
 
+def test_schedules_tab_shows_holds_and_failures_with_details_closed(page, server):
+    page.goto(f"{server}/?session=e2e-schedules")
+    command = (
+        "ws-cron add --name status '@daily' 'echo ready > schedule-result.txt'"
+        " && ws-cron add --name check '@daily' 'false'"
+    )
+    _send(
+        page,
+        "!tool terminal " + json.dumps({"command": command}) + "\n!text Scheduled.",
+    )
+    expect(page.locator(".agent-msg .bubble").last).to_contain_text(
+        "Scheduled.", timeout=15000
+    )
+    tabs = page.locator(".tabs").get_by_role("button")
+    expect(tabs).to_have_text(["preview", "files", "schedules", "changes"])
+    page.get_by_role("button", name="schedules", exact=True).click()
+    row = page.locator("article").filter(has=page.locator("strong", has_text="status"))
+    disclosure = row.locator("button[aria-expanded]")
+    expect(disclosure).to_contain_text("Next run")
+    expect(disclosure).to_have_attribute("aria-expanded", "false")
+    expect(
+        row.get_by_text("echo ready > schedule-result.txt", exact=True)
+    ).to_be_hidden()
+    row.get_by_role("button", name="Pause", exact=True).click()
+    expect(row.get_by_text("paused in Studio")).to_be_visible()
+    expect(disclosure).to_have_attribute("aria-expanded", "false")
+    expect(row.get_by_role("button", name="Run now")).to_be_disabled()
+    row.get_by_role("button", name="Resume", exact=True).click()
+    row.get_by_role("button", name="Run now").click()
+
+    disclosure.press("Enter")
+    expect(disclosure).to_have_attribute("aria-expanded", "true")
+    expect(
+        row.get_by_text("echo ready > schedule-result.txt", exact=True)
+    ).to_be_visible()
+    expect(row.get_by_text("ok · finished", exact=False)).to_be_visible()
+    expect(row.get_by_text("Started ", exact=False)).to_be_visible()
+    row.get_by_role("button", name="/workspace/cron/status.cron").click()
+    expect(page.locator(".modal")).to_contain_text("echo ready > schedule-result.txt")
+    page.keyboard.press("Escape")
+
+    failure = page.locator("article").filter(
+        has=page.locator("strong", has_text="check")
+    )
+    failure.get_by_role("button", name="Run now").click()
+    expect(failure.get_by_text("Last run failed · command exited 1")).to_be_visible()
+    expect(failure.locator("button[aria-expanded]")).to_have_attribute(
+        "aria-expanded", "false"
+    )
+
+
 def test_ui_artifact_renders_from_server_event(page, server):
     """The full artifact path: run_python assigns `ui`, WorkspaceTools
     materializes it and appends the `[ui artifacts: ...]` note, the

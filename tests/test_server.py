@@ -120,6 +120,148 @@ def studio(tmp_path):
     registry.close()
 
 
+def test_schedules_list_hold_and_run_now(studio):
+    client, registry = studio
+    assert client.post("/api/sessions", json={"name": "plan"}).status_code == 200
+    session = registry.get("plan")
+    assert session.ws.files.exists("skills/scheduling/SKILL.md")
+    session.ws.files.write(
+        "cron/check.cron",
+        "# home=plan since=2020-01-01T00:00:00Z\n@hourly echo ready > result.txt\n",
+    )
+    session.ws.files.write("cron/broken.cron", "@invalid echo broken\n")
+    url = "/api/sessions/plan/schedules"
+    rows = client.get(url).json()["schedules"]
+    assert [row["path"] for row in rows] == [
+        "/workspace/cron/broken.cron",
+        "/workspace/cron/check.cron",
+    ]
+    assert [(row["name"], row["state"]) for row in rows] == [
+        ("broken", "invalid"),
+        ("check", "active"),
+    ]
+    assert client.post(f"{url}/check/pause").status_code == 200
+    assert client.get(url).json()["schedules"][1]["hold"] == "paused in Studio"
+    assert client.post(f"{url}/check/run").status_code == 409
+    assert client.post(f"{url}/check/resume").status_code == 200
+    assert client.post(f"{url}/check/run").json()["state"] == "ok"
+    assert session.ws.files.read("result.txt") == b"ready\n"
+    last = client.get(url).json()["schedules"][1]["last"]
+    assert last["state"] == "ok"
+    assert last["due"] <= last["started"] <= last["finished"] <= time.time()
+
+
+def _seed_closed_schedule(registry, name, command):
+    session = registry.open(name)
+    due = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 2))
+    session.ws.files.write(
+        "cron/check.cron",
+        f"# home={name} since=2020-01-01T00:00:00Z\n@at {due} {command}\n",
+    )
+    registry.release(name)
+
+
+def _scheduled_events(registry, name, *, done=0):
+    """Observe the transcript on disk without an HTTP request pinning the session."""
+    deadline = time.monotonic() + 15
+    path = registry._store.path / "events" / f"{name}.jsonl"
+    while time.monotonic() < deadline:
+        events = []
+        if path.exists():
+            try:
+                events = [json.loads(line) for line in path.read_text().splitlines()]
+            except json.JSONDecodeError:
+                continue  # A writer is appending the last line.
+        if (
+            registry.schedule_registry.fires(name, "check")
+            and sum(event["type"] == "done" for event in events) >= done
+            and registry.get(name) is None
+        ):
+            return events
+        time.sleep(0.02)
+    pytest.fail(f"{name} did not settle and release: {events}")
+
+
+@pytest.mark.parametrize("wake", [False, True], ids=["quiet", "woken"])
+def test_closed_session_schedule_lands_and_releases(studio, wake):
+    _, registry = studio
+    command = "echo landed > report.txt"
+    if wake:
+        command += " && ws-wake 'Check the report'"
+    _seed_closed_schedule(registry, "remind", command)
+    assert registry.get("remind") is None
+
+    events = _scheduled_events(registry, "remind", done=int(wake))
+    assert [event["type"] for event in events].count("wake") == int(wake)
+    if wake:
+        assert any(
+            event["type"] == "report" and "Check the report" in event["text"]
+            for event in events
+        )
+    with registry._store.open("remind", create=False) as ws:
+        assert ws.files.read("report.txt") == b"landed\n"
+    assert registry.get("remind") is None
+
+
+def test_a_request_makes_a_clock_opened_session_resident(studio):
+    client, registry = studio
+    registry.open("remind")
+    registry.release("remind")
+    with registry.schedule_session("remind") as session:
+        assert session.schedule_only
+        assert not registry.release_schedule(session)
+        assert (
+            client.get("/api/sessions/remind/events?since=0&wait=0").status_code == 200
+        )
+    assert not registry.release_schedule(session)
+    assert registry.get("remind") is session
+
+
+@pytest.mark.parametrize("failures", [1, 3], ids=["recovers", "exhausted"])
+def test_failed_scheduled_wake_retries_then_releases(tmp_path, monkeypatch, failures):
+    from nontainer_studio import turns
+    from nontainer_studio.dummy import DummyModel
+
+    monkeypatch.setattr(turns, "SCHEDULE_RETRY_DELAYS", (0.15, 0.15))
+    monkeypatch.setattr(turns, "RESUME_BACKOFFS", ())
+    monkeypatch.setenv("NONTAINER_STUDIO_DELEGATE_WAKES", "10")
+    attempts = []
+
+    async def reply(plan):
+        if plan.offered and "Check the scheduled report" in plan.text:
+            attempts.append((time.monotonic(), plan.text))
+            if len(attempts) <= failures:
+                raise RuntimeError("scripted wake failure")
+
+    loops.patch_reply(monkeypatch, reply)
+    registry = sessions_mod.Registry(
+        model_factory=lambda *a: DummyModel(), store=tmp_path
+    )
+    with TestClient(server.build_app(registry)):
+        _seed_closed_schedule(
+            registry,
+            "remind",
+            "echo ran >> fired.txt && ws-wake 'Check the scheduled report'",
+        )
+        count = min(failures + 1, 3)
+        events = _scheduled_events(registry, "remind", done=count)
+        assert [event["type"] for event in events].count("wake") == count
+        assert [event["type"] for event in events].count("error") == failures
+        assert len(attempts) == count
+        assert attempts[1][0] - attempts[0][0] >= 0.15
+        assert "Re-delivered" in attempts[1][1]
+        with registry._store.open("remind", create=False) as ws:
+            assert ws.files.read("fired.txt") == b"ran\n"
+            assert bool(ws.inbox().pending()) is (failures == 3)
+            assert ws.inbox().delivered() == []
+        if failures == 3:
+            # Reopening the session must not refill the spent attempts
+            # or resume automatic waking until the human speaks.
+            session = registry.open("remind")
+            assert session.wakes_left == 7
+            assert not session.wake_ok
+
+
 def _collect_until_done(client, session: str, since: int = 0) -> list[dict]:
     """Poll the transcript snapshot until a `done` event lands. (The
     SSE follow mode never ends, and TestClient drains responses — so

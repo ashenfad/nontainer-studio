@@ -98,6 +98,6 @@ ignore = ["E731"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
-# Use the terminal delegation API until it ships in a nontainer release.
+# Pin the scheduling and terminal delegation APIs until the next core release.
 [tool.uv.sources]
-nontainer = { git = "https://github.com/ashenfad/nontainer", rev = "b0ad2edad8e69726ab330f6a3a28910e1a246670" }
+nontainer = { git = "https://github.com/ashenfad/nontainer", rev = "9f38865297395782413a4a6b16f21f3905d86494" }

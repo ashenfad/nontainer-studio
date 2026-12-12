@@ -80,6 +80,7 @@ class DriverSpec:
     tool_calls: int | None
     """The tool calls a turn may spend, or ``None`` for no cap."""
     detach: bool | float = False
+    schedule_registry: Any = None
     """Whether a call may come back still running when the person
     speaks while it runs, its end arriving as a note later: nontainer's
     ``Toolset(detach=)``, ``True`` for its grace window or a number of
@@ -107,6 +108,7 @@ def call_options(spec: DriverSpec) -> dict[str, Any]:
         "calls": "fork",
         "detach": spec.detach,
         "wakes": True,
+        "schedule_registry": spec.schedule_registry,
     }
 
 
