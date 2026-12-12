@@ -25,18 +25,23 @@ _PROVIDERS: dict[str, tuple[str, str, str, list[str]]] = {
         "ANTHROPIC_API_KEY",
         "anthropic",
         "claude-sonnet-5-5",
-        ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-4-5"],
+        [
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
+        ],
     ),
     "openai": (
         "OPENAI_API_KEY",
         "openai",
         "gpt-5.6-sol",
         [
+            "gpt-6.2-sol",
+            "gpt-6.3-astra",
+            "gpt-6.1-terra",
+            "gpt-6-luna",
             "gpt-5.6-sol",
-            "gpt-5.6-terra",
-            "gpt-5.6-luna",
-            "gpt-5.4-mini",
-            "gpt-5.4",
         ],
     ),
     "openrouter": (
@@ -46,19 +51,22 @@ _PROVIDERS: dict[str, tuple[str, str, str, list[str]]] = {
         [
             "anthropic/claude-sonnet-5.5",
             "anthropic/claude-opus-5.5",
-            "openai/gpt-5.6-luna",
-            "openai/gpt-5.6-sol",
-            "google/gemini-2.5-pro",
+            "anthropic/claude-haiku-5.5",
+            "openai/gpt-6-luna",
+            "openai/gpt-6.2-sol",
+            "openai/gpt-6.3-astra",
+            "google/gemini-4-neon",
             "google/gemma-4-26b-a4b-it",
-            "qwen/qwen3.6-35b-a3b",
-            "z-ai/glm-5.2",
+            "qwen/qwen4-35b-a3b",
+            "z-ai/glm-5.4",
+            "deepseek/deepseek-v4.1-flash",
         ],
     ),
     "google": (
         "GOOGLE_API_KEY",
         "google.genai",
         "gemini-2.5-pro",
-        ["gemini-2.5-pro", "gemini-2.5-flash"],
+        ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-2.5-pro"],
     ),
     "ollama": (
         "OLLAMA_HOST",  # opt-in: point at your daemon (usually :11434)
@@ -267,6 +275,35 @@ _openrouter_meta_failed_at: float | None = None
 _META_RETRY_SECONDS = 60.0
 
 
+def refresh_openrouter() -> list[str]:
+    """One public catalog supplies both picker options and session metadata."""
+    global _openrouter_meta
+    import json
+    import urllib.request
+
+    with urllib.request.urlopen("https://openrouter.ai/api/v1/models", timeout=6) as r:
+        models = json.load(r)["data"]
+    meta = {
+        m["id"]: (
+            "image" in ((m.get("architecture") or {}).get("input_modalities") or []),
+            m.get("context_length"),
+            (m.get("top_provider") or {}).get("max_completion_tokens"),
+        )
+        for m in models
+    }
+    picks = [
+        m["id"]
+        for m in models
+        if "tools" in (m.get("supported_parameters") or [])
+        and "text"
+        in ((m.get("architecture") or {}).get("output_modalities") or ["text"])
+        and not m["id"].endswith(":batch")
+    ]
+    if meta:
+        _openrouter_meta = meta
+    return picks
+
+
 def _openrouter_model_meta(model: str) -> tuple[bool, int | None]:
     """(vision, context_length) for an OpenRouter model — asks the
     models API once (public metadata; cached for the process). Unknown
@@ -290,26 +327,11 @@ def _openrouter_model_meta(model: str) -> tuple[bool, int | None]:
         ):
             return (False, None)
         try:
-            import json
-            import urllib.request
-
-            with urllib.request.urlopen(
-                "https://openrouter.ai/api/v1/models", timeout=10
-            ) as r:
-                data = json.load(r)
-            _openrouter_meta = {
-                m["id"]: (
-                    "image"
-                    in ((m.get("architecture") or {}).get("input_modalities") or []),
-                    m.get("context_length"),
-                    (m.get("top_provider") or {}).get("max_completion_tokens"),
-                )
-                for m in data.get("data", [])
-            }
+            refresh_openrouter()
         except Exception:
             _openrouter_meta_failed_at = now
             return (False, None)
-    return _openrouter_meta.get(model, (False, None))
+    return (_openrouter_meta or {}).get(model, (False, None))
 
 
 #: How much one Claude response may generate, thinking included. Claude

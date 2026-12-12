@@ -1985,3 +1985,55 @@ def test_headless_runs_and_dashboard_rollback(page, server):
     runs.get_by_text("Disable schedules").click()
     expect(runs.get_by_text("Off", exact=True)).to_be_visible()
     expect(runs.get_by_text("Enable schedules")).to_have_count(0)
+
+
+def test_browse_provider_models(page, server):
+    calls = []
+    chosen = []
+    providers = [
+        dict(name="openai", default="gpt-6-luna", models=["gpt-6-luna"]),
+        dict(name="ollama", default="local", models=[]),
+    ]
+    page.route(
+        "**/api/models",
+        lambda r: r.fulfill(json={"providers": providers, "default": "dummy"}),
+    )
+
+    def browse(route):
+        name = route.request.url.rsplit("/", 1)[1]
+        calls.append(name)
+        if name == "ollama":
+            route.fulfill(json={"models": ["local"], "source": "fallback"})
+        else:
+            route.fulfill(
+                json={"models": ["gpt-6-luna", "gpt-6.3-astra"], "source": "provider"}
+            )
+
+    def switch(route):
+        chosen.append(route.request.post_data_json["model"])
+        route.fulfill(json={"ok": True})
+
+    page.route("**/api/models/*", browse)
+    page.route("**/api/sessions/*/model", switch)
+    page.goto(f"{server}/?session=pick-model")
+    picker = page.locator(".model-btn")
+    picker.click()
+    expect(page.get_by_text("gpt-6-luna", exact=True)).to_be_visible()
+    assert not calls
+    page.get_by_role("menuitem", name="Browse openai models").click()
+    search = page.get_by_role("searchbox")
+    search.fill("nothing")
+    expect(page.get_by_text("No matching models")).to_be_visible()
+    search.fill("ASTRA")
+    page.get_by_role("menuitem", name="gpt-6.3-astra").click()
+    expect(search).to_have_count(0)
+    picker.click()
+    page.get_by_role("menuitem", name="Browse ollama models").click()
+    expect(page.get_by_text("Catalog unavailable.", exact=False)).to_be_visible()
+    page.get_by_text("← All providers").click()
+    page.get_by_text("custom…").click()
+    page.get_by_placeholder("provider:model").fill("ollama:private:latest")
+    page.get_by_role("button", name="set", exact=True).click()
+    expect(page.locator(".model-menu")).to_have_count(0)
+    assert calls == ["openai", "ollama"]
+    assert chosen == ["openai:gpt-6.3-astra", "ollama:private:latest"]

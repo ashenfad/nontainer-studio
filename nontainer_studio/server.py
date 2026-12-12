@@ -890,6 +890,17 @@ def build_app(registry: Registry) -> Starlette:
 
         return JSONResponse(providers.available())
 
+    async def browse_models(request: Any) -> JSONResponse:
+        from . import model_catalog, providers
+
+        name = request.path_params["provider"]
+        offered = providers.available()["providers"]
+        provider = next((p for p in offered if p["name"] == name), None)
+        if not provider or name == "dummy":
+            return JSONResponse({"error": "Unknown provider"}, status_code=404)
+        result = await anyio.to_thread.run_sync(model_catalog.browse, provider)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
     @human_driven
     async def set_model(request: Any, session: Any) -> JSONResponse:
         if session.busy:
@@ -1253,6 +1264,7 @@ def build_app(registry: Registry) -> Starlette:
         routes=[
             Route("/", index),
             Route("/api/models", list_models, methods=["GET"]),
+            Route("/api/models/{provider}", browse_models, methods=["GET"]),
             Route("/api/sessions", list_sessions, methods=["GET"]),
             Route("/api/sessions", open_session, methods=["POST"]),
             Route("/api/sessions/{name}/model", set_model, methods=["POST"]),

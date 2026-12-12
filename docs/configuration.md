@@ -32,6 +32,19 @@ scripted test model (see [Hacking](hacking.md)). Each session has its own
 model, switchable mid-conversation from the picker; chat memory is keyed
 by session, so the new model inherits the whole conversation.
 
+The picker opens with a short list of suggestions. **Browse** searches
+a provider’s catalog, fetched by Studio when you open that provider.
+Only model IDs and the list’s source reach the browser. OpenRouter
+lists models advertising tools and text output. OpenAI and Google use
+model families and available metadata to filter out specialized endpoints.
+Ollama lists installed models. A listing cannot guarantee tool support
+or access for your account. Use **custom…** for any other model ID.
+
+Studio caches each catalog in memory for a day, or a minute for Ollama.
+A failed refresh shows the previous list, or the suggestions if the
+provider has never responded. Reopen Browse after a minute to retry.
+The catalog never changes the model of a running session.
+
 OpenRouter specs take an optional `@slug[/quant]` tag that pins the
 upstream provider: `openrouter:qwen/qwen3.6-35b-a3b@wandb/fp8` routes to
 Weights & Biases at fp8 with fallbacks off. `@slug` alone pins the
