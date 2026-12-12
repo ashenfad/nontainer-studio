@@ -43,9 +43,9 @@ The frontend is a committed build — no node needed to run.
 Before using schedules, upgrade every writer sharing the store to
 [nontainer 0.23.0 or later](https://github.com/ashenfad/nontainer/releases/tag/v0.23.0).
 Older writers cannot preserve scheduled run records.
-[Scheduled delegation](docs/delegation.md#scheduled-delegation) needs
-a newer nontainer on every process sharing the store. The checkout pins
-that revision for `uv sync`. Unattended delegation defaults to off.
+[Scheduled delegation](docs/delegation.md#scheduled-delegation) is off
+by default. Before enabling it or using quiet answers, upgrade every
+reader of the store to [nontainer 0.24.0 or later](https://github.com/ashenfad/nontainer/releases/tag/v0.24.0).
 
 Providers are **detected from the environment**: whichever keys are set
 show up in the in-app model picker, and the keys themselves never reach

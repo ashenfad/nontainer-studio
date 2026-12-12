@@ -8,8 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - [Scheduled delegation](docs/delegation.md#scheduled-delegation) on Agno
   and agex requires terminal delegation and a separate host opt-in for
-  unattended model spend. Upgrade all store users to the pinned nontainer
-  revision before enabling it.
+  unattended model spend. Upgrade all readers of a shared store to
+  [nontainer 0.24.0](https://github.com/ashenfad/nontainer/releases/tag/v0.24.0)
+  or later before enabling scheduled delegation or quiet answers.
 
 ## 0.1.0
 

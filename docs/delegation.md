@@ -99,12 +99,9 @@ delegation settings off. Those model calls do not count against the ask
 limit. Review scripts for such calls and for other paid host tools.
 A `ws-wake` note can also start a model turn under the usual wake budget.
 
-Upgrade every process sharing the store before enabling this feature.
-The released nontainer 0.23.0 cannot read scheduled delegate records
-or quiet answers. Until the next release, run `uv sync` from this checkout
-to install the pinned nontainer revision. A wheel installed with 0.23.0
-supports ordinary workspace commands and interactive delegation. Studio
-refuses to start if both settings below request the missing adapter.
+Upgrade every reader of the shared store to nontainer 0.24.0 or later
+before enabling scheduled delegation or quiet answers. Earlier versions
+cannot read those records.
 
 ```sh
 NONTAINER_STUDIO_SESSIONS=on NONTAINER_STUDIO_SCHEDULED_SESSIONS=1 uv run nontainer-studio

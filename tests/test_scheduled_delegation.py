@@ -5,7 +5,6 @@ import time
 
 import loops
 import pytest
-from nontainer.adapters import wssessions
 from nontainer.adapters.tools import Toolset
 from nontainer.errors import SessionsError
 from starlette.testclient import TestClient
@@ -200,19 +199,3 @@ def test_hold_cancels_the_scheduled_delegate_and_drops_scratch(studio):
     assert home.delegates.list()[0].status == "killed"
     assert not home.ws.files.exists("data")
     assert not home.reports() and not home.returned_answers
-
-
-def test_older_adapter_fails_only_if_requested(tmp_path, monkeypatch):
-    monkeypatch.delattr(wssessions, "scheduled_sessions", raising=False)
-    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "on")
-    monkeypatch.setenv(OPT_IN, "on")
-    with pytest.raises(RuntimeError, match="uv sync"):
-        Registry(store=tmp_path, model_factory=lambda *a: DummyModel())
-    monkeypatch.delenv(OPT_IN)
-    registry = Registry(
-        store=tmp_path, model_factory=lambda *a: DummyModel(), default_model="dummy"
-    )
-    try:
-        assert "--allow-nothing" not in loops.instructions(registry.open("home"))
-    finally:
-        registry.close()

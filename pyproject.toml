@@ -9,9 +9,8 @@ authors = [
 ]
 requires-python = ">=3.11"
 dependencies = [
-    # Studio uses the workspace scheduler, published app clock and
-    # terminal delegation introduced together in nontainer 0.23.
-    "nontainer[agno,apps]>=0.23.0",
+    # Workspace schedules can delegate through the home session helper.
+    "nontainer[agno,apps]>=0.24.0",
     # A turn that hits a provider error resumes in place through agno
     # 3's continue of an errored run; agno 2 has no such path, and the
     # nontainer extra alone only guarantees agno 2.1.
@@ -75,10 +74,6 @@ packages = ["nontainer_studio"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "skills" = "nontainer_studio/_starter_skills"
-
-# Scheduled delegation is unreleased. Use the merged adapter until 0.24.
-[tool.uv.sources]
-nontainer = { git = "https://github.com/ashenfad/nontainer", rev = "22f25f31260636c5c432a443ee3f0c6a77cf7543" }
 
 [tool.ruff]
 line-length = 88

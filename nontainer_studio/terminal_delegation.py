@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from nontainer import Answer, Job, Workspace
+from nontainer.adapters.wssessions import scheduled_sessions
 from nontainer.errors import SessionsError
 from nontainer.sessions import Sessions
 from nontainer.wsverb import FerrySpec, tag
@@ -43,8 +44,6 @@ class TerminalSessions(Sessions):
     @contextmanager
     def scheduled(self, fire_id: str):
         """Use the resident helper, with a separate budget per live fire."""
-        from nontainer.adapters.wssessions import scheduled_sessions
-
         with self._fire_lock:
             self._remaining[fire_id] = self.fire_limit
         try:

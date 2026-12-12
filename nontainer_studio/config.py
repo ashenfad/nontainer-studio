@@ -369,19 +369,9 @@ def scheduled_delegate_limit() -> int:
     if not terminal_delegation():
         return 0
     try:
-        limit = 1 if _flag(name) else max(0, int(os.getenv(name, "0")))
+        return 1 if _flag(name) else max(0, int(os.getenv(name, "0")))
     except ValueError:
         return 0
-    if limit:
-        from nontainer.adapters import wssessions
-
-        if not hasattr(wssessions, "scheduled_sessions"):
-            raise RuntimeError(
-                f"{name} needs nontainer with scheduled_sessions. "
-                "Run uv sync in the Studio checkout to install the pinned revision "
-                "or unset the variable to disable scheduled delegation."
-            )
-    return limit
 
 
 def sessions_tool_enabled() -> bool:
