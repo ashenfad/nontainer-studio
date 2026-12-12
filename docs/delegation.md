@@ -83,6 +83,61 @@ rewrites through the terminal or Python.
 Treat each case as one observation of
 model behavior. This comparison measures neither cost nor latency.
 
+## Scheduled delegation
+
+**This spends model calls while the browser is closed.** Review the
+workspace schedules and scripts in your store before enabling it.
+The grant covers all real workspace runs, including **Run now** in
+the Schedules tab. The `ws-cron run` preview and published apps never
+receive this grant. The dedicated `sessions` tool cannot enable it.
+
+This setting controls only `ws-sessions` in workspace schedules. Scheduled
+Python scripts inherit the home workspace's Python grants. When Studio
+runs with `NONTAINER_STUDIO_LOOP=agex`, a script can use
+`from host import agex` and call an `@agex.task` helper even with **both**
+delegation settings off. Those model calls do not count against the ask
+limit. Review scripts for such calls and for other paid host tools.
+A `ws-wake` note can also start a model turn under the usual wake budget.
+
+Upgrade every process sharing the store before enabling this feature.
+The released nontainer 0.23.0 cannot read scheduled delegate records
+or quiet answers. Until the next release, run `uv sync` from this checkout
+to install the pinned nontainer revision. A wheel installed with 0.23.0
+supports ordinary workspace commands and interactive delegation. Studio
+refuses to start if both settings below request the missing adapter.
+
+```sh
+NONTAINER_STUDIO_SESSIONS=on NONTAINER_STUDIO_SCHEDULED_SESSIONS=1 uv run nontainer-studio
+```
+
+In the agent terminal, for example, schedule a review of fresh results.
+
+```sh
+ws-cron add --name review @hourly 'python collect.py && ws-sessions ask --allow-nothing "Read the latest data and report new anomalies"'
+ws-cron log review
+ws-sessions list -a
+```
+
+- The positive integer limits `ask` attempts per occurrence, including
+  `--resume`. Each new occurrence gets a fresh budget. Omit `--name` for
+  recurring work. A run can resume only its own completed delegate.
+- A delegate sees the run's files at the ask and uses the home session's
+  model and live app database. Edits stay on the child's branch. Scheduled
+  children cannot delegate further or use agex tasks. The ordinary turn
+  and tool-call limits apply, with 60 tool calls per turn if the interactive
+  cap was disabled. These limits do not cap total cost across runs, model
+  retries, other paid tools or follow-up turns.
+- The schedule waits for all delegates. `--wait` gives the shell the answer
+  directly. Otherwise reports join one scheduled note under the usual
+  wake budget. `--allow-nothing` lets the model answer `NOTHING` on the first
+  line to keep a run quiet. Disabling automatic wakes leaves reports in
+  the inbox and still permits the scheduled asks.
+- **Pause** in Studio cancels the running schedule and its delegates.
+  Cancellation and timeouts discard pending workspace changes and reports.
+  Model charges and external writes already made can persist.
+- Unpinned branches can disappear when the clock compacts the occurrence.
+  Pin one with `ws-sessions pin NAME` to keep it.
+
 ## The `sessions` tool
 
 With `NONTAINER_STUDIO_SESSIONS=tool`, the agent gets a single tool with an action argument.

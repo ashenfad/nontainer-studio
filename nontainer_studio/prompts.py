@@ -311,6 +311,24 @@ TERMINAL_DELEGATION = (
 )
 
 
+def _scheduled_delegation_primer(limit: int) -> str:
+    if not limit:
+        return ""
+    return (
+        "\nWORKSPACE SCHEDULES. Real ws-at and ws-cron runs can spend model "
+        "calls unattended. Get permission first. Each run may attempt "
+        f"`ws-sessions ask` up to {limit} time{'s' if limit != 1 else ''}, "
+        "including --resume. For example, "
+        "`ws-cron add --name review @hourly 'ws-sessions ask --allow-nothing "
+        '"Report new anomalies"\'`. '
+        "Use fresh names or omit --name. The delegate sees the scheduled "
+        "snapshot and cannot delegate further. The fire waits for answers. "
+        "Uncollected reports wake you together. --wait collects the answer "
+        "in the shell. No delegation in ws-cron run previews or published apps. "
+        "Use ws-sessions list -a to include scheduled jobs.\n"
+    )
+
+
 def _delegation_primer(delegates: bool, wsgit: bool) -> str:
     """The delegation half of the primer, under the `sessions` tool's
     gate and then under ws-git's.

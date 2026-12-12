@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+- [Scheduled delegation](docs/delegation.md#scheduled-delegation) on Agno
+  and agex requires terminal delegation and a separate host opt-in for
+  unattended model spend. Upgrade all store users to the pinned nontainer
+  revision before enabling it.
+
 ## 0.1.0
 
 **Upgrade all writers sharing a store to nontainer 0.23.0 or later
