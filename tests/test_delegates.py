@@ -43,7 +43,7 @@ def delegation_on(monkeypatch):
     studio is told to. The default (both off) is asserted in
     test_server.py, beside the primer it shapes.
     """
-    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "1")
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "tool")
     monkeypatch.setenv("NONTAINER_STUDIO_WSGIT", "1")
     # And answers wait for the next turn, as they do with waking off:
     # a scripted delegate can finish before or after its parent's turn
@@ -654,7 +654,7 @@ def test_an_answer_the_tool_waited_for_is_delivered_with_its_result(registry):
     assert not any(e["type"] == "delegate" for e in again)
 
 
-@pytest.mark.parametrize("interface", ["1", "terminal"])
+@pytest.mark.parametrize("interface", ["tool", "terminal"])
 def test_an_answer_whose_result_the_run_dropped_stays_unread(
     registry, monkeypatch, interface
 ):
@@ -664,7 +664,7 @@ def test_an_answer_whose_result_the_run_dropped_stays_unread(
     monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", interface)
     ask = (
         ASK
-        if interface == "1"
+        if interface == "tool"
         else _terminal("ws-sessions ask --name scout --wait '!text Found it.'")
     )
     parent = registry.open("boss")
@@ -2714,7 +2714,7 @@ def test_a_stopped_or_errored_turn_is_not_followed_by_a_wake(registry, monkeypat
     monkeypatch.setattr(turns, "_one_turn", stopped)
     _turn(parent, "!text hi", registry)
     monkeypatch.undo()  # the real turn again, for what follows
-    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "1")
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "tool")
     monkeypatch.setenv("NONTAINER_STUDIO_WSGIT", "1")
     monkeypatch.setenv("NONTAINER_STUDIO_DELEGATE_WAKES", "10")
     assert parent.wake_ok is False
@@ -3036,7 +3036,7 @@ def _until(predicate, timeout=30):
     raise AssertionError("condition never held")
 
 
-@pytest.mark.parametrize("interface", ["1", "terminal"])
+@pytest.mark.parametrize("interface", ["tool", "terminal"])
 def test_a_stop_stops_the_delegate_the_turn_waits_on(registry, interface, monkeypatch):
     """A stop while the turn waits on its delegate ends the turn at once
     and the delegate's work with it: its job is stopped, its own
@@ -3215,8 +3215,9 @@ def test_terminal_delegation_and_scheduling_share_the_terminal(registry, monkeyp
     assert len([e for e in events if e["type"] == "delegate"]) == 1
 
 
-def test_terminal_delegation(registry, monkeypatch):
-    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
+@pytest.mark.parametrize("setting", ["1", "true", " YES ", "on", "terminal"])
+def test_terminal_delegation(registry, monkeypatch, setting):
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", setting)
     monkeypatch.delenv("NONTAINER_STUDIO_WSGIT")
     parent = registry.open("boss")
     assert parent.wsgit
@@ -3260,11 +3261,13 @@ def test_terminal_delegation(registry, monkeypatch):
     assert registry.delegate_rows("boss")[0]["pinned"]
 
 
-@pytest.mark.parametrize("interface", ["off", "1"])
-def test_terminal_delegation_is_opt_in(registry, monkeypatch, interface):
+@pytest.mark.parametrize("interface", ["off", "invalid", "tool"])
+def test_non_terminal_modes_withhold_delegation_commands(
+    registry, monkeypatch, interface
+):
     monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", interface)
     parent = registry.open("boss")
-    assert ("sessions" in loops.tool_names(parent)) == (interface == "1")
+    assert ("sessions" in loops.tool_names(parent)) == (interface == "tool")
     assert "ws-sessions" not in loops.instructions(parent)
     for command in ("ws-sessions ask --name scout test", "ws-studio others"):
         events = _turn(parent, _terminal(command))
@@ -3283,7 +3286,7 @@ def test_terminal_delegation_after_a_tool_conversation(tmp_path, monkeypatch):
     finally:
         before.close()
 
-    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "on")
     monkeypatch.setenv("NONTAINER_STUDIO_DELEGATE_DEPTH", "1")
     registry = _reborn(tmp_path)
     try:
@@ -3314,7 +3317,7 @@ def test_terminal_delegation_after_a_tool_conversation(tmp_path, monkeypatch):
 @pytest.fixture(params=["sessions", "terminal"])
 def delegation_tool(request, monkeypatch):
     monkeypatch.setenv(
-        "NONTAINER_STUDIO_SESSIONS", "on" if request.param == "sessions" else "terminal"
+        "NONTAINER_STUDIO_SESSIONS", "tool" if request.param == "sessions" else "on"
     )
     monkeypatch.delenv("NONTAINER_STUDIO_WSGIT")
     return request.param

@@ -16,10 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   failures. Pause, resume or run a command there. The server can run
   schedules and wake Agno or agex while the browser is closed.
 
-- Set `NONTAINER_STUDIO_SESSIONS=terminal` for terminal delegation on Agno
-  and agex. Use `ws-sessions` for jobs and `ws-studio` to list published
-  apps and other sessions. The default stays off and `on` keeps the
-  dedicated tool.
+- **Delegation interface change.** `NONTAINER_STUDIO_SESSIONS=on`,
+  `1`, `true`, `yes` and `terminal` now offer `ws-sessions` and `ws-studio`
+  through the terminal on Agno and agex. Set `NONTAINER_STUDIO_SESSIONS=tool`
+  to keep the dedicated `sessions` tool. Delegation stays off when unset.
 
 - **A call that ran on in the background shows how it ended as a card**:
   what it ran, whether it finished, failed, ended with an error or was

@@ -90,7 +90,7 @@ def score(registry, parent):
 
 
 @pytest.mark.asyncio(loop_scope="module")
-@pytest.mark.parametrize("interface", ["on", "terminal"])
+@pytest.mark.parametrize("interface", ["tool", "terminal"])
 async def test_live_delegation(tmp_path, monkeypatch, loop, interface):
     model = os.environ.get("STUDIO_PROBE_MODEL")
     if not model:

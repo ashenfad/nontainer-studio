@@ -283,12 +283,8 @@ def wsgit_enabled() -> bool:
     ``NONTAINER_STUDIO_WSGIT`` asks for it, and
     ``NONTAINER_STUDIO_SESSIONS`` asks for it too.
 
-    Delegation without the verb is the degraded half of itself — a
-    delegate's files stay on its own branch and its answer is all that
-    ever comes back — so a studio told to hand an agent the `sessions`
-    tool is told to hand it what brings a delegate's work over.
-    Versioning without delegation is a state worth having, so the verb
-    alone still means exactly the verb.
+    Both delegation interfaces use ws-git to bring a delegate's work
+    back. Versioning can also be enabled on its own.
 
     Off, ``register_wsgit`` is never called, so the verb is absent from
     the terminal and the primer teaches no spelling for it. The
@@ -358,24 +354,14 @@ def loop_choice() -> str:
 
 
 def terminal_delegation() -> bool:
-    """Opt in separately from the legacy truthy values and the off default."""
-    return os.getenv("NONTAINER_STUDIO_SESSIONS", "").strip().lower() == "terminal"
+    """Enabling delegation exposes ws-sessions through the existing terminal."""
+    name = "NONTAINER_STUDIO_SESSIONS"
+    return _flag(name) or os.getenv(name, "").strip().lower() == "terminal"
 
 
 def sessions_tool_enabled() -> bool:
-    """``NONTAINER_STUDIO_SESSIONS``: whether the agent is given the
-    ``sessions`` tool, its handle on delegation and on what the human
-    has published.
-
-    On, it also turns the ``ws-git`` verb on, because a delegate's work
-    comes back through that verb and nothing else does
-    (:func:`wsgit_enabled`).
-
-    The separate ``terminal`` value offers delegation through
-    ``ws-sessions`` and leaves the tool out. With both off, the helper
-    remains available for the sweep and delegate listing.
-    """
-    return _flag("NONTAINER_STUDIO_SESSIONS")
+    """Only an explicit tool setting registers the dedicated sessions tool."""
+    return os.getenv("NONTAINER_STUDIO_SESSIONS", "").strip().lower() == "tool"
 
 
 def _ensure_vm_cap() -> None:

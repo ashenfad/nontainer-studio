@@ -4900,6 +4900,7 @@ def _real_agent(registry, name: str):
         session.ws,
         session.runtime,
         delegates=session.delegates,
+        inbox=session.inbox,
         wsgit=session.wsgit,
     )
 
@@ -5002,9 +5003,8 @@ def test_the_wsgit_knob_puts_the_verb_back(studio, monkeypatch):
 
 
 def test_the_sessions_knob_puts_the_tool_back(studio, monkeypatch):
-    """On, the agent is handed the tool and told what a delegate's
-    answer and the human's published apps are good for."""
-    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "1")
+    """The explicit tool setting retains the dedicated tool and primer."""
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", " Tool ")
     client, registry = studio
     client.post("/api/sessions", json={"name": "s1"})
     agent = _real_agent(registry, "s1")
@@ -5029,9 +5029,8 @@ def test_the_sessions_knob_brings_ws_git_with_it(studio, monkeypatch):
     assert session.wsgit is True
     assert "ws-git" in session.ws.runtime.commands
     assert prompts.VERSIONING_PRIMER in agent.instructions
-    # the half that says a delegate's work comes over, not the one that
-    # says it never does
-    assert prompts.DELEGATION_PRIMER in agent.instructions
+    assert "sessions" not in _tool_names(agent)
+    assert prompts.TERMINAL_DELEGATION in agent.instructions
     assert prompts.NO_VERSIONING_PRIMER not in agent.instructions
 
     monkeypatch.delenv("NONTAINER_STUDIO_SESSIONS")

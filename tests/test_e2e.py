@@ -78,7 +78,9 @@ def server(tmp_path_factory, loop):
 
 @pytest.fixture(scope="module")
 def waking_server(tmp_path_factory, loop):
-    yield from _studio(tmp_path_factory, NONTAINER_STUDIO_LOOP=loop)
+    yield from _studio(
+        tmp_path_factory, NONTAINER_STUDIO_LOOP=loop, NONTAINER_STUDIO_SESSIONS="on"
+    )
 
 
 def _studio(tmp_path_factory, store=None, **extra_env):
@@ -92,7 +94,7 @@ def _studio(tmp_path_factory, store=None, **extra_env):
         # The delegation tests below drive the agent's `sessions` tool
         # and read a delegate's branch back with `ws-git`; neither is
         # given to an agent unless the studio is told to.
-        "NONTAINER_STUDIO_SESSIONS": "1",
+        "NONTAINER_STUDIO_SESSIONS": "tool",
         "NONTAINER_STUDIO_WSGIT": "1",
         **extra_env,
     }
@@ -1426,12 +1428,8 @@ def test_an_answer_wakes_the_parent_without_a_message(browser, waking_server):
     page = browser.new_page()
     try:
         page.goto(f"{waking_server}/?session=e2e-wake")
-        _send(
-            page,
-            '!tool sessions {"action": "ask", "name": "scout", '
-            '"task": "!text Found it."}\n'
-            "!text Sent a scout.",
-        )
+        ask = json.dumps({"command": "ws-sessions ask --name scout '!text Found it.'"})
+        _send(page, f"!tool terminal {ask}\n!text Sent a scout.")
         card = page.locator(".delegate-card")
         expect(card).to_be_visible(timeout=20000)
         expect(card).to_contain_text("scout")
