@@ -44,7 +44,9 @@ jobs:
 
     - name: Run tests
       run: |
-        pytest tests/ -n auto -v
+        # A deadlock in a call or teardown can bypass tests/stuck.py.
+        # Dump the worker's threads while the job is still running.
+        pytest tests/ -n auto -v -o faulthandler_timeout=90
 
     - name: Run linter
       run: |

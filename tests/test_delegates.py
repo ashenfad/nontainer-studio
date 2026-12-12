@@ -3395,12 +3395,28 @@ def test_terminal_delegation_cancel_reports_once(registry, monkeypatch):
     task = shlex.quote(f"!tool run_python {SLOW_MINUTE}\n!text Never.")
     events = _turn(parent, _terminal("ws-sessions ask --name scout " + task))
     assert "boss.scout" in _tool_results(events, "terminal")[0]
-    _until(lambda: registry.get("boss.scout") is not None)
+
+    # The registry publishes a session before its turn starts and releases
+    # it when the turn ends. Cancel an actual call, and surface an early
+    # worker failure instead of polling for a session that has gone away.
+    def running():
+        (job,) = parent.delegates.list()
+        assert job.status == "running", _tool_results(
+            registry.open(job.name).events, "run_python"
+        )
+        scout = registry.get("boss.scout")
+        return scout is not None and any(
+            c.running and c.tool == "run_python" for c in scout.call_table.calls()
+        )
+
+    _until(running)
+    started = time.monotonic()
     events = _turn(parent, _terminal("ws-sessions cancel scout"))
     assert "cancelled" in _tool_results(events, "terminal")[0]
     if not any(e["type"] == "delegate" for e in events):
         _await_delegates(parent)
         events += _turn(parent, "!text ok")
+    assert time.monotonic() - started < 20  # not the scout's minute
     (answer,) = [e for e in events if e["type"] == "delegate"]
     assert answer["status"] == "failed" and "stopped" in answer["text"]
     assert parent.delegates.list()[0].status == "killed"
