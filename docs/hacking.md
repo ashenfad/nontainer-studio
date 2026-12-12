@@ -1,5 +1,31 @@
 # Hacking
 
+## Working against the scheduling pre-release
+
+Studio's draft uses a commit of nontainer main via `[tool.uv.sources]`
+so CI can install the same scheduling API. To use your own local copy
+of nontainer main, install it with Studio in the same environment.
+
+```sh
+uv venv
+uv pip install --no-sources -e ../nontainer -e '.[dev,dud]'
+```
+
+The **schedules** tab beside **files** shows the session's committed
+schedules and offers Pause, Resume, and Run now. Hold and failure reasons
+appear on the row. Expand it to see the command, definition file, and
+last result. Studio runs the clock as long as the server is
+up. Scheduled notes open a turn through Studio's existing wake budget.
+Studio releases workspaces opened by the clock after the scheduled work
+and any resulting turns settle. Opening a session in the UI keeps it
+resident.
+
+If a scheduled wake turn fails, Studio returns its opening notes to the
+inbox and retries the turn after one minute, then after five minutes if
+needed. A third failure leaves the notes for the next human message.
+The scheduled command has its own run history and each retry spends a
+wake from the existing budget.
+
 ## The frontend dev loop
 
 Svelte 5 + Vite in `frontend/`, built into `nontainer_studio/static/` and

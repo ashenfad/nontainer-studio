@@ -31,6 +31,7 @@
     import Preview from './lib/Preview.svelte'
     import FilesTab from './lib/FilesTab.svelte'
     import ChangesTab from './lib/ChangesTab.svelte'
+    import SchedulesTab from './lib/SchedulesTab.svelte'
     import CallButton from './lib/CallButton.svelte'
     import CallChip from './lib/CallChip.svelte'
     import CallPane from './lib/CallPane.svelte'
@@ -190,6 +191,7 @@
     const title = $derived(rail.sessions.find((s) => s.name === active)?.title ?? '')
     // the row the parent sees, when this session is somebody's delegate
     const delegate = $derived(info?.name === active ? info.delegate : null)
+    const visibleTab = $derived(delegate && tab === 'schedules' ? 'files' : tab)
     // How many app files differ from the newest published version. It
     // rides the tab label so the unpublished state is visible from
     // whichever tab is open, not only from the preview bar's button.
@@ -419,10 +421,10 @@
                                     />
                                 {:else}
                                     <div class="tabs">
-                                        {#each ['preview', 'files', 'changes'] as t (t)}
+                                        {#each (delegate ? ['preview', 'files', 'changes'] : ['preview', 'files', 'schedules', 'changes']) as t (t)}
                                             <button
                                                 class="tab"
-                                                class:active={tab === t}
+                                                class:active={visibleTab === t}
                                                 onclick={() => (tab = t)}
                                                 >{t === 'changes' && unpublished
                                                     ? `changes · ${unpublished}`
@@ -430,14 +432,18 @@
                                             >
                                         {/each}
                                     </div>
-                                    {#if tab === 'preview'}
+                                    {#if visibleTab === 'preview'}
                                         <Preview
                                             {rt}
                                             onSwitch={switchTo}
                                             readonly={!!delegate}
                                         />
-                                    {:else if tab === 'files'}
+                                    {:else if visibleTab === 'files'}
                                         <FilesTab {rt} />
+                                    {:else if visibleTab === 'schedules'}
+                                        {#key active}
+                                            <SchedulesTab name={active} />
+                                        {/key}
                                     {:else}
                                         <ChangesTab {rt} readonly={!!delegate} />
                                     {/if}

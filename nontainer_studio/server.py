@@ -33,6 +33,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from .calls import call_routes
+from .scheduling import StudioSchedules
 from .session import ReservedSessionError, SweptSessionError
 from .sessions import Registry
 from .turns import (
@@ -323,7 +324,9 @@ def build_app(registry: Registry) -> Starlette:
 
         async def wrapped(request: Any) -> Any:
             name = request.path_params["name"]
-            session = registry.get(name)
+            session = await anyio.to_thread.run_sync(
+                partial(registry.get, name, resident=True)
+            )
             if session is None and name in registry.known():
                 try:
                     session = await anyio.to_thread.run_sync(registry.open, name)
@@ -552,6 +555,37 @@ def build_app(registry: Registry) -> Starlette:
             )
         await stop(session)
         return JSONResponse({"ok": True})
+
+    @with_session
+    async def schedules(request: Any, session: Any) -> JSONResponse:
+        host = request.app.state.schedules
+        rows = await anyio.to_thread.run_sync(host.list, session)
+        return JSONResponse({"schedules": rows})
+
+    @human_driven
+    async def control_schedule(request: Any, session: Any) -> JSONResponse:
+        host = request.app.state.schedules
+        name, action = request.path_params["schedule"], request.path_params["action"]
+        rows = await anyio.to_thread.run_sync(host.list, session)
+        row = next((row for row in rows if row["name"] == name), None)
+        if row is None:
+            return JSONResponse({"error": f"no schedule {name!r}"}, status_code=404)
+        if not row.get("at_home"):
+            return JSONResponse(
+                {"error": "schedule is invalid or not enabled here"}, status_code=409
+            )
+        if action in {"pause", "resume"}:
+            await anyio.to_thread.run_sync(host.hold, session, name, action == "pause")
+            return JSONResponse({"ok": True})
+        if action == "run":
+            result = await host.run_now(session, name)
+            return JSONResponse(
+                {"state": result.state, "error": result.error},
+                status_code=409
+                if result.state in {"skipped", "gone", "duplicate"}
+                else 200,
+            )
+        return JSONResponse({"error": "unknown schedule action"}, status_code=404)
 
     @with_session
     async def background(request: Any, session: Any) -> JSONResponse:
@@ -1151,6 +1185,8 @@ def build_app(registry: Registry) -> Starlette:
         # Delegates run on this loop, where the routes that follow their
         # transcripts listen: set before any request opens a session.
         registry.serve_on(asyncio.get_running_loop())
+        schedules = app.state.schedules = StudioSchedules(registry)
+        schedules.start()
         # The sweep needs a loop to be scheduled on, and this is the
         # only place the studio has one for the life of the server. No
         # TTL, no timer: 0 is retention off, not retention every hour
@@ -1171,6 +1207,7 @@ def build_app(registry: Registry) -> Starlette:
             if sweeper is not None:
                 sweeper.cancel()
                 await asyncio.gather(sweeper, return_exceptions=True)
+            await schedules.close()
             await registry.aclose()
 
     verbs = HTTP_VERBS
@@ -1189,6 +1226,12 @@ def build_app(registry: Registry) -> Starlette:
             Route("/api/sessions/{name}/queue/{id}", unqueue, methods=["DELETE"]),
             Route("/api/sessions/{name}/edit", edit, methods=["POST"]),
             Route("/api/sessions/{name}/cancel", cancel, methods=["POST"]),
+            Route("/api/sessions/{name}/schedules", schedules, methods=["GET"]),
+            Route(
+                "/api/sessions/{name}/schedules/{schedule}/{action}",
+                control_schedule,
+                methods=["POST"],
+            ),
             Route("/api/sessions/{name}/background", background, methods=["GET"]),
             Route(
                 "/api/sessions/{name}/background/{id}/stop",
