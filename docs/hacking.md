@@ -2,8 +2,8 @@
 
 ## Working against the scheduling pre-release
 
-Studio's draft uses a commit of nontainer main via `[tool.uv.sources]`
-so CI can install the same scheduling API. To use your own local copy
+Studio pins a commit of nontainer main via `[tool.uv.sources]`
+for scheduling and terminal delegation. To use your own local copy
 of nontainer main, install it with Studio in the same environment.
 
 ```sh

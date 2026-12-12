@@ -3166,6 +3166,23 @@ def _terminal(command):
     return "!tool terminal " + json.dumps({"command": command}) + "\n!text Done."
 
 
+def test_terminal_delegation_and_scheduling_share_the_terminal(registry, monkeypatch):
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
+    parent = registry.open("boss")
+    assert "sessions" not in loops.tool_names(parent)
+    _turn(parent, _terminal("ws-cron add --name check '@hourly' 'false | cat'"))
+    rows = registry.schedule_registry.statuses(parent.name).schedules
+    assert rows["check"].spec.command == "false | cat"
+    events = _turn(parent, _terminal("ws-cron run check"))
+    assert "exit code 1" in _tool_results(events, "terminal")[0]
+    events = _turn(
+        parent,
+        _terminal("false | cat && ws-sessions ask --wait --name scout '!text Ready.'"),
+    )
+    assert "Ready." in _tool_results(events, "terminal")[0]
+    assert len([e for e in events if e["type"] == "delegate"]) == 1
+
+
 def test_terminal_delegation(registry, monkeypatch):
     monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
     monkeypatch.delenv("NONTAINER_STUDIO_WSGIT")
