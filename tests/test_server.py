@@ -8851,3 +8851,25 @@ def test_an_agno_session_holds_no_agex_tasks(studio):
     ws = registry.get("s1").ws
     assert not {"agex", "agex_stand_in"} & set(ws.runtime.python_config.host_objects)
     assert not ws.files.fs.exists("/workspace/skills/agent-tasks/SKILL.md")
+
+
+def test_model_catalog_only_browses_the_requested_provider(studio, monkeypatch):
+    from nontainer_studio import model_catalog
+
+    client, _ = studio
+    monkeypatch.setenv("NONTAINER_STUDIO_MODEL", "dummy")
+    monkeypatch.setenv("OPENAI_API_KEY", "private-key")
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    calls = []
+    monkeypatch.setattr(model_catalog, "_cache", {})
+    monkeypatch.setattr(
+        model_catalog, "_discover", lambda name: calls.append(name) or ["gpt-6-luna"]
+    )
+    assert "gpt-6-luna" in client.get("/api/models").text
+    for name in ("dummy", "invalid", "google"):
+        assert client.get("/api/models/" + name).status_code == 404
+    assert not calls
+    response = client.get("/api/models/openai")
+    assert response.json() == {"models": ["gpt-6-luna"], "source": "provider"}
+    assert "private-key" not in response.text
+    assert calls == ["openai"]

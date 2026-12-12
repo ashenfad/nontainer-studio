@@ -12,6 +12,20 @@
     let open = $state(false)
     let custom = $state(false)
     let customText = $state('')
+    let browsing = $state.raw(null)
+    let query = $state('')
+
+    function browse(provider) {
+        query = ''
+        custom = false
+        browsing = { provider, request: api('/api/models/' + provider.name) }
+    }
+
+    function close() {
+        open = false
+        custom = false
+        browsing = null
+    }
 
     const current = $derived(
         rail.sessions.find((s) => s.name === rt.name)?.model ?? catalog.default,
@@ -26,8 +40,7 @@
         if (!open) return
         function onEsc(e) {
             if (e.key === 'Escape') {
-                open = false
-                custom = false
+                close()
             }
         }
         document.addEventListener('keydown', onEsc)
@@ -35,8 +48,7 @@
     })
 
     async function set(spec) {
-        open = false
-        custom = false
+        close()
         if (!spec || spec === current) return
         try {
             await api(`/api/sessions/${rt.name}/model`, { model: spec })
@@ -51,7 +63,7 @@
     <div class="model-wrap">
         <button
             class="model-btn"
-            onclick={() => (open = !open)}
+            onclick={() => open ? close() : (open = true)}
             title={`model for this session (${current ?? 'default'}) — switching keeps the conversation`}
             aria-expanded={open}
             disabled={rt.busy}
@@ -77,26 +89,59 @@
                 class="menu-backdrop"
                 aria-label="Close menu"
                 tabindex="-1"
-                onclick={() => {
-                    open = false
-                    custom = false
-                }}
+                onclick={close}
             ></button>
             <div class="model-menu" role="menu">
-                {#each catalog.providers as p (p.name)}
-                    <div class="menu-provider">{p.name}</div>
-                    {#each p.models.length ? p.models : [p.default] as m (m)}
-                        {@const spec = p.name === 'dummy' ? 'dummy' : `${p.name}:${m}`}
-                        <button
-                            class="menu-item"
-                            class:selected={spec === current}
-                            role="menuitem"
-                            onclick={() => set(spec)}
-                        >
-                            {m}
-                        </button>
+                {#snippet option(provider, model)}
+                    {@const spec = provider === 'dummy' ? 'dummy' : provider + ':' + model}
+                    <button
+                        class="menu-item"
+                        class:selected={spec === current}
+                        role="menuitem"
+                        title={model}
+                        onclick={() => set(spec)}
+                    >
+                        {model}
+                    </button>
+                {/snippet}
+                {#if browsing}
+                    <div class="search-head">
+                        <button class="browse" onclick={() => (browsing = null)}>← All providers</button>
+                        <span class="menu-provider">{browsing.provider.name}</span>
+                        <!-- svelte-ignore a11y_autofocus -->
+                        <input type="search" aria-label="Search models" placeholder="Search models"
+                            autofocus bind:value={query} />
+                    </div>
+                    {#await browsing.request}
+                        <div class="menu-footnote" role="status">Loading models…</div>
+                    {:then data}
+                        {#if data.source !== 'provider'}
+                            <div class="menu-footnote" role="status">
+                                {data.source === 'stale' ? 'Refresh failed. Showing saved models.' : 'Catalog unavailable. Showing suggested models.'}
+                            </div>
+                        {/if}
+                        {#each data.models.filter(m => m.toLowerCase().includes(query.trim().toLowerCase())) as model (model)}
+                            {@render option(browsing.provider.name, model)}
+                        {:else}
+                            <div class="menu-footnote">No matching models</div>
+                        {/each}
+                    {:catch}
+                        <div class="menu-footnote" role="alert">Couldn’t load models. Try again or enter a custom ID.</div>
+                    {/await}
+                {:else}
+                    {#each catalog.providers as p (p.name)}
+                        <div class="provider-row">
+                            <span class="menu-provider">{p.name}</span>
+                            {#if p.name !== 'dummy'}
+                                <button class="browse" role="menuitem" aria-label={'Browse ' + p.name + ' models'}
+                                    onclick={() => browse(p)}>Browse →</button>
+                            {/if}
+                        </div>
+                        {#each p.models.length ? p.models : [p.default] as model (model)}
+                            {@render option(p.name, model)}
+                        {/each}
                     {/each}
-                {/each}
+                {/if}
                 {#if custom}
                     <form
                         class="custom-row"
@@ -118,6 +163,7 @@
                         class="menu-item custom-item"
                         role="menuitem"
                         onclick={() => {
+                            browsing = null
                             custom = true
                             customText = current ?? ''
                         }}
@@ -176,8 +222,8 @@
         bottom: calc(100% + 0.4rem);
         right: 0;
         z-index: 91;
-        min-width: 240px;
-        max-height: 340px;
+        width: min(320px, calc(100vw - 5rem));
+        max-height: min(390px, 65vh);
         overflow-y: auto;
         background: var(--surface);
         border: 1px solid var(--border);
@@ -190,6 +236,34 @@
     /* the column scrolls; items must never be squished to fit */
     .model-menu > * {
         flex-shrink: 0;
+    }
+    .provider-row, .search-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+    .browse {
+        color: var(--accent);
+        background: none;
+        border: none;
+        padding: 0.35rem 0.55rem;
+        font-size: 0.72rem;
+        cursor: pointer;
+    }
+    .browse:hover {
+        text-decoration: underline;
+    }
+    .search-head {
+        flex-wrap: wrap;
+        gap: 0.25rem;
+        position: sticky;
+        top: -0.3rem;
+        background: var(--surface);
+        padding: 0.3rem 0 0.5rem;
+    }
+    .search-head input {
+        width: 100%;
+        margin: 0 0.25rem;
     }
     .menu-provider {
         font-size: 0.62rem;
@@ -219,6 +293,9 @@
         color: var(--accent);
     }
     .custom-item {
+        position: sticky;
+        bottom: -0.3rem;
+        background: var(--surface);
         font-family: var(--font-body);
         color: var(--text-muted);
         border-top: 1px solid var(--border);
@@ -232,7 +309,7 @@
         border-top: 1px solid var(--border);
         margin-top: 0.25rem;
     }
-    .custom-row input {
+    .search-head input, .custom-row input {
         flex: 1;
         background: var(--input-bg);
         border: 1px solid var(--border);
@@ -241,7 +318,6 @@
         font-family: var(--font-mono);
         font-size: 0.72rem;
         padding: 0.25rem 0.45rem;
-        outline: none;
         min-width: 0;
     }
     .custom-row button {
