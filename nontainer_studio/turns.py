@@ -497,11 +497,12 @@ async def _follow_run(
                 session.running_call = (ev.name, time.monotonic())
             elif isinstance(ev, ToolEnded):
                 session.running_call = None
-            if isinstance(ev, ToolEnded) and ev.name == "sessions":
+            if isinstance(ev, ToolEnded) and ev.name in ("sessions", "terminal"):
                 # An answer the call returned shows in the transcript once
                 # the run reports the call ended, with its result in the run;
                 # one read again (`sessions result`) already shows.
-                for answer in session.take_returned(ev.result):
+                result = ev.result if ev.name == "sessions" else None
+                for answer in session.take_returned(result):
                     if not session.shows(answer):
                         await session.emit(
                             delegates.answer_event(answer.branch, answer)

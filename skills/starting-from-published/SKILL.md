@@ -12,7 +12,12 @@ rather than from a blank page.
 ## Find it
 
 ```
+<!--if:terminal-delegation-->
+ws-studio published
+<!--endif-->
+<!--if:no-terminal-delegation-->
 sessions action="published"
+<!--endif-->
 ```
 
 One line per app, newest first: title, current version, and an **origin
@@ -38,7 +43,12 @@ handler or one frontend file.
 ## Or ask the agent that built it
 
 ```
+<!--if:terminal-delegation-->
+ws-sessions ask --fork-from "<tag>" --inherit full "..."
+<!--endif-->
+<!--if:no-terminal-delegation-->
 sessions action="ask" fork_from="<tag>" inherit="full" task="..."
+<!--endif-->
 ```
 
 A delegate forked at the tag opens holding that session's tree, and

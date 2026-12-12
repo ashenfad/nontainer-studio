@@ -218,7 +218,7 @@ export class SessionRuntime {
      * the preview iframe and files tab refresh off it */
     version = $state(0)
     /** bumps when this session's delegates likely changed: it asked one
-     * (a `sessions` result), or one's answer arrived (`delegate`,
+     * (a `sessions` result or `delegates_changed`), or an answer arrived (`delegate`,
      * `wake`). The delegate strip refreshes off it. */
     delegateTick = $state(0)
     /** bumps when this session's background calls likely changed: a
@@ -325,6 +325,7 @@ export class SessionRuntime {
         // An edit counts too: it unsays the delegates asked after the
         // message it rewound to, so they leave the strip and the rail.
         if (
+            ev.type === 'delegates_changed' ||
             ev.type === 'delegate' ||
             ev.type === 'wake' ||
             ev.type === 'truncate' ||

@@ -297,7 +297,11 @@ def wsgit_enabled() -> bool:
     host-side verbs over that history — so this decides what the AGENT
     can type, nothing about what the studio can do.
     """
-    return _flag("NONTAINER_STUDIO_WSGIT") or _flag("NONTAINER_STUDIO_SESSIONS")
+    return (
+        _flag("NONTAINER_STUDIO_WSGIT")
+        or sessions_tool_enabled()
+        or terminal_delegation()
+    )
 
 
 LOOPS = ("agno", "agex")
@@ -353,6 +357,11 @@ def loop_choice() -> str:
     return raw
 
 
+def terminal_delegation() -> bool:
+    """Opt in separately from the legacy truthy values and the off default."""
+    return os.getenv("NONTAINER_STUDIO_SESSIONS", "").strip().lower() == "terminal"
+
+
 def sessions_tool_enabled() -> bool:
     """``NONTAINER_STUDIO_SESSIONS``: whether the agent is given the
     ``sessions`` tool, its handle on delegation and on what the human
@@ -362,11 +371,9 @@ def sessions_tool_enabled() -> bool:
     comes back through that verb and nothing else does
     (:func:`wsgit_enabled`).
 
-    Off, the tool is not registered and the primer says nothing about
-    delegating or about published apps. The session's ``Sessions``
-    helper is built regardless: the retention sweep, the drill-down
-    routes and the delegates listing all read it, and with no tool to
-    fork through they simply find nothing new.
+    The separate ``terminal`` value offers delegation through
+    ``ws-sessions`` and leaves the tool out. With both off, the helper
+    remains available for the sweep and delegate listing.
     """
     return _flag("NONTAINER_STUDIO_SESSIONS")
 

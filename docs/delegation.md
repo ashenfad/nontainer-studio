@@ -1,8 +1,7 @@
 # Delegation
 
 An agent can hand a task to a fork of itself and collect the answer a
-turn or two later. Everything here is wired and tested; the knob is what
-hands the agent the tool.
+turn or two later. Choose one interface for the agent on either loop.
 
 ## The knob
 
@@ -14,6 +13,38 @@ the primer says nothing about delegating or about published apps — but
 the session's helper is still built, so the retention sweep, the
 drill-down routes and the delegates listing all keep working and simply
 find nothing new. See [Configuration](configuration.md).
+
+## Terminal delegation
+
+With a version of nontainer that supports `sessions_interface="terminal"`,
+set `NONTAINER_STUDIO_SESSIONS=terminal` and restart Studio. Agno and
+agex offer delegation through the terminal alone and enable `ws-git`.
+Turns saved with the dedicated tool remain readable. Use `on` to switch
+back. Jobs, answers and branch names survive the switch.
+
+```sh
+ws-studio published
+ws-studio others
+ws-sessions --help
+printf 'Check the imports.\n' | ws-sessions ask --wait --name reviewer -
+ws-sessions ask --resume reviewer 'Any unused dependencies?'
+ws-sessions list
+ws-sessions result reviewer
+ws-sessions pin reviewer
+ws-sessions cancel reviewer
+```
+
+`ws-studio` reads Studio's own catalogs. Pass a session or published
+origin tag to `ws-sessions ask --fork-from REF 'task'` to start there.
+A new local delegate starts from the last commit, so finish edits in
+a separate call before asking. The same depth cap applies to new forks.
+`--resume` can still give an existing child more work at the cap.
+
+A message from the person can end `--wait` early. The delegate continues
+and its answer arrives through the inbox. Stopping the turn stops its
+delegates. A completed wait or `result` collects the answer even when
+its output goes to a file or pipeline. The transcript shows the answer
+once. Published apps receive no delegation grant.
 
 ## The `sessions` tool
 
@@ -27,12 +58,11 @@ sessions result     name=... — the answer, once the job is done
 sessions cancel     name=...
 sessions pin        name=...
 sessions published  the human's apps: title, current version, origin tag
+sessions others     the human's other sessions, with titles and apps
 ```
 
-`published` is the studio's own action — it reads the app registry, which
-is the studio's half of publishing and nothing nontainer holds. Every
-other action is dispatched by nontainer unchanged, with the arguments the
-model sent. Refusals come back as text rather than as exceptions: "no job
+Studio handles `published` and `others` using its app and session
+registries. Nontainer dispatches the remaining actions. Refusals come back as text rather than as exceptions: "no job
 named x" is something a model can act on where a traceback is not.
 
 `ask` returns at once with the child's name; `wait=true` blocks instead,

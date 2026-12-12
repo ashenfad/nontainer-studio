@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Set `NONTAINER_STUDIO_SESSIONS=terminal` for terminal delegation on Agno
+  and agex. Use `ws-sessions` for jobs and `ws-studio` to list published
+  apps and other sessions. The default stays off and `on` keeps the
+  dedicated tool.
+
 - **A call that ran on in the background shows how it ended as a card**:
   what it ran, whether it finished, failed, ended with an error or was
   stopped, and after how long, opening to its result; a change held on

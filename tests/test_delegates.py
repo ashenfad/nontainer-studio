@@ -8,6 +8,7 @@ real against its own branch.
 
 import asyncio
 import json
+import shlex
 import threading
 import time
 
@@ -653,15 +654,24 @@ def test_an_answer_the_tool_waited_for_is_delivered_with_its_result(registry):
     assert not any(e["type"] == "delegate" for e in again)
 
 
-def test_an_answer_whose_result_the_run_dropped_stays_unread(registry, monkeypatch):
+@pytest.mark.parametrize("interface", ["1", "terminal"])
+def test_an_answer_whose_result_the_run_dropped_stays_unread(
+    registry, monkeypatch, interface
+):
     """The answer is recorded when the run reports the call ended. A
     run cut short before then can drop the result the tool returned, so
     the model never read the answer, and the next turn delivers it."""
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", interface)
+    ask = (
+        ASK
+        if interface == "1"
+        else _terminal("ws-sessions ask --name scout --wait '!text Found it.'")
+    )
     parent = registry.open("boss")
     # the end of the call never reaches the turn, as a run cut short
     # between the tool returning and its result landing
     monkeypatch.setattr(parent, "take_returned", lambda result: [])
-    asked = _turn(parent, ASK)
+    asked = _turn(parent, ask)
     assert not any(e["type"] == "delegate" for e in asked)
     assert [note.answer.branch for note in parent.answers()] == ["boss.scout"]
 
@@ -3006,7 +3016,8 @@ def _until(predicate, timeout=30):
     raise AssertionError("condition never held")
 
 
-def test_a_stop_stops_the_delegate_the_turn_waits_on(registry):
+@pytest.mark.parametrize("interface", ["1", "terminal"])
+def test_a_stop_stops_the_delegate_the_turn_waits_on(registry, interface, monkeypatch):
     """A stop while the turn waits on its delegate ends the turn at once
     and the delegate's work with it: its job is stopped, its own
     running call interrupted, and both runs say why."""
@@ -3016,6 +3027,9 @@ def test_a_stop_stops_the_delegate_the_turn_waits_on(registry):
         + json.dumps({"action": "ask", "name": "scout", "wait": True, "task": task})
         + "\n!text never said either"
     )
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", interface)
+    if interface == "terminal":
+        ask = _terminal("ws-sessions ask --name scout --wait " + shlex.quote(task))
     with _studio(registry) as client:
         client.post("/api/sessions", json={"name": "boss"})
         boss = registry.get("boss")
@@ -3126,3 +3140,177 @@ def test_a_turn_cut_for_a_stop_says_stopped_not_shut_down(registry):
     assert not any(kind == "error" for kind, _ in kinds)
     (run,) = loops.stored_runs(boss)
     assert "stopped by the user" in run.messages[-1].content
+
+
+def _terminal(command):
+    return "!tool terminal " + json.dumps({"command": command}) + "\n!text Done."
+
+
+def test_terminal_delegation(registry, monkeypatch):
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
+    monkeypatch.delenv("NONTAINER_STUDIO_WSGIT")
+    parent = registry.open("boss")
+    assert parent.wsgit
+    assert "sessions" not in loops.tool_names(parent)
+    assert "ws-sessions --help" in loops.instructions(parent)
+    assert "`sessions` tool" not in loops.instructions(parent)
+    skill = registry._starter_files(commands=True, wsgit=True)[
+        "starting-from-published/SKILL.md"
+    ]
+    assert b"ws-studio published" in skill and b"ws-sessions ask" in skill
+    assert b"sessions action=" not in skill
+
+    app = _make_app(registry, registry.open("other"), "Activity")
+    events = _turn(
+        parent, _terminal("ws-sessions --help; ws-studio others; ws-studio published")
+    )
+    (said,) = _tool_results(events, "terminal")
+    assert "usage: ws-sessions" in said and "other: Activity" in said
+    assert app["origin"] in said and "boss:" not in said
+    assert parent.ws.terminal("ws-studio others").exit_code != 0
+    assert parent.ws.terminal("ws-sessions list").exit_code != 0
+    with parent.ws.fork("plain") as fork:
+        assert "ws-studio" not in fork.runtime.commands
+
+    events = _turn(
+        parent,
+        _terminal(
+            "echo '!text Proof.' | ws-sessions ask --name scout --wait - > reply"
+        ),
+    )
+    kinds = [e["type"] for e in events]
+    assert kinds.index("delegates_changed") < kinds.index("tool_end")
+    (answer,) = [e for e in events if e["type"] == "delegate"]
+    assert answer["name"] == "boss.scout" and "Proof." in answer["text"]
+    assert answer["started"] == parent.delegates.list()[0].started
+    assert not parent.answers()
+    assert "Proof." in parent.ws.files.read("/workspace/reply").decode()
+    events = _turn(parent, _terminal("ws-sessions result scout; ws-sessions pin scout"))
+    assert "Proof." in _tool_results(events, "terminal")[0]
+    assert not any(e["type"] == "delegate" for e in events)
+    assert registry.delegate_rows("boss")[0]["pinned"]
+
+
+@pytest.mark.parametrize("interface", ["off", "1"])
+def test_terminal_delegation_is_opt_in(registry, monkeypatch, interface):
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", interface)
+    parent = registry.open("boss")
+    assert ("sessions" in loops.tool_names(parent)) == (interface == "1")
+    assert "ws-sessions" not in loops.instructions(parent)
+    for command in ("ws-sessions ask --name scout test", "ws-studio others"):
+        events = _turn(parent, _terminal(command))
+        assert next(e for e in events if e["type"] == "tool_end")["is_error"]
+    assert not parent.delegates.list()
+
+
+def test_terminal_delegation_after_a_tool_conversation(tmp_path, monkeypatch):
+    before = _reborn(tmp_path)
+    try:
+        parent = before.open("boss")
+        task = _sessions_call(action="ask", name="leaf", task="!text First.", wait=True)
+        _turn(parent, _sessions_call(action="ask", name="mid", task=task, wait=True))
+        previous = _run_ids(before, "boss.mid")
+        assert previous
+    finally:
+        before.close()
+
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
+    monkeypatch.setenv("NONTAINER_STUDIO_DELEGATE_DEPTH", "1")
+    registry = _reborn(tmp_path)
+    try:
+        mid = registry.open("boss.mid")
+        assert registry.at_depth_cap(mid.name)
+        assert "sessions" not in loops.tool_names(mid)
+        events = _turn(
+            mid, _terminal("ws-sessions ask --fork-from boss --name extra test")
+        )
+        assert "refused" in _tool_results(events, "terminal")[0]
+        assert not registry._store.exists("boss.mid.extra")
+        assert not any(j.name.endswith(".extra") for j in mid.delegates.list())
+        events = _turn(
+            mid, _terminal("ws-sessions ask --resume leaf --wait '!text Again.'")
+        )
+        assert "Again." in _tool_results(events, "terminal")[0]
+        assert [e["name"] for e in events if e["type"] == "delegate"] == [
+            "boss.mid.leaf"
+        ]
+        assert _run_ids(registry, mid.name) == previous + [
+            r.run_id for r in loops.stored_runs(mid)[-2:]
+        ]
+        assert any("First." in text for text in loops.tool_results(mid))
+    finally:
+        registry.close()
+
+
+def test_terminal_delegation_wait_gives_way_to_a_person(registry, monkeypatch):
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
+    release = threading.Event()
+    entered = threading.Event()
+
+    async def hold_child(plan):
+        if plan.text.startswith("[delegated by"):
+            entered.set()
+            await asyncio.to_thread(release.wait, 20)
+
+    loops.patch_reply(monkeypatch, hold_child)
+    with _studio(registry) as client:
+        client.post("/api/sessions", json={"name": "boss"})
+        parent = registry.get("boss")
+        ask = _terminal("ws-sessions ask --name scout --wait '!text Later.'")
+        url = "/api/sessions/boss/chat"
+        since = client.post(url, json={"message": ask}).json()["since"]
+        try:
+            assert entered.wait(10)
+            assert client.post(url, json={"message": "Progress?"}).status_code == 202
+            events = _until_done(client, "boss", since, timeout=12)
+            assert "stopped waiting" in _tool_results(events, "terminal")[0]
+            assert [e["text"] for e in events if e["type"] == "interject"] == [
+                "Progress?"
+            ]
+            assert not any(e["type"] == "delegate" for e in events)
+            assert registry.delegate_rows("boss")[0]["status"] == "running"
+        finally:
+            release.set()
+        _await_delegates(parent)
+        since = client.post(url, json={"message": "!text yes"}).json()["since"]
+        events = _until_done(client, "boss", since)
+        (answer,) = [e for e in events if e["type"] == "delegate"]
+        assert "Later." in answer["text"]
+        assert not parent.answers()
+
+
+def test_terminal_delegation_cancel_reports_once(registry, monkeypatch):
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
+    parent = registry.open("boss")
+    task = shlex.quote(f"!tool run_python {SLOW_MINUTE}\n!text Never.")
+    events = _turn(parent, _terminal("ws-sessions ask --name scout " + task))
+    assert "boss.scout" in _tool_results(events, "terminal")[0]
+    _until(lambda: registry.get("boss.scout") is not None)
+    events = _turn(parent, _terminal("ws-sessions cancel scout"))
+    assert "cancelled" in _tool_results(events, "terminal")[0]
+    if not any(e["type"] == "delegate" for e in events):
+        _await_delegates(parent)
+        events += _turn(parent, "!text ok")
+    (answer,) = [e for e in events if e["type"] == "delegate"]
+    assert answer["status"] == "failed" and "stopped" in answer["text"]
+    assert parent.delegates.list()[0].status == "killed"
+    assert not parent.answers()
+
+
+def test_terminal_delegation_after_terminal_row_trim(registry, monkeypatch):
+    """Call-table retention can drop the outer call before ToolEnded."""
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
+    parent = registry.open("boss")
+    get = parent.call_table.get
+
+    def trimmed(call_id):
+        row = get(call_id)
+        if row.tool == "terminal" and not row.running:
+            raise KeyError(call_id)
+        return row
+
+    monkeypatch.setattr(parent.call_table, "get", trimmed)
+    events = _turn(parent, _terminal("ws-sessions ask --wait '!text Trimmed.'"))
+    (answer,) = [e for e in events if e["type"] == "delegate"]
+    assert "Trimmed." in answer["text"]
+    assert not parent.answers()

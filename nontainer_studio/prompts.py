@@ -293,6 +293,17 @@ def _unit_test_primer(ws: Workspace) -> str:
     return UNIT_TEST_PRIMER if "ws-pytest" in ws.runtime.commands else ""
 
 
+TERMINAL_DELEGATION = (
+    "\n\nDELEGATION. Use the terminal even if older turns used a dedicated tool. "
+    "See `ws-sessions --help`. Ask with --wait if blocked, otherwise keep working "
+    "or end your turn. Answers arrive with a tool result or wake you. "
+    "Use `ws-studio others` for sessions and `ws-studio published` for app origin "
+    "tags. `ws-sessions ask --fork-from REF 'task'` starts there with that "
+    "conversation unless you pass --inherit fresh. Use --resume NAME to follow up. "
+    "Review the branch with ws-git before merging."
+)
+
+
 def _delegation_primer(delegates: bool, wsgit: bool) -> str:
     """The delegation half of the primer, under the `sessions` tool's
     gate and then under ws-git's.
@@ -315,7 +326,7 @@ DEPTH_CAP_PRIMER = (
 )
 
 
-def _depth_primer(at_cap: bool) -> str:
+def _depth_primer(at_cap: bool, *, terminal: bool = False) -> str:
     """The nesting cap, told only to the session it binds.
 
     A cap is a refusal the agent meets mid-turn, and one that binds
@@ -324,10 +335,12 @@ def _depth_primer(at_cap: bool) -> str:
     the work on, and every session above it reads nothing about a
     limit it will not hit.
     """
+    if terminal and at_cap:
+        return " You are at the delegation depth limit. Only --resume can ask again."
     return DEPTH_CAP_PRIMER if at_cap else ""
 
 
-def _retention_primer(hours: float) -> str:
+def _retention_primer(hours: float, *, terminal: bool = False) -> str:
     """What a delegating agent can only be told by whoever schedules
     the sweep.
 
@@ -340,11 +353,12 @@ def _retention_primer(hours: float) -> str:
     """
     if hours <= 0:
         return ""
+    verb = "ws-sessions" if terminal else "sessions"
     return (
         f" A delegate's branch is not yours forever: one left idle for "
         f"{_hours(hours)} (not asked, resumed or pinned since its last run "
         "ended) is swept, and its answer goes with it. Reading an answer "
-        "does not count. `sessions pin` exempts a delegate from the sweep "
+        f"does not count. `{verb} pin` exempts a delegate from the sweep "
         "for good: pin the ones whose branch you mean to merge later."
     )
 
@@ -395,7 +409,7 @@ def _sessions_description() -> str:
 SESSIONS_TOOL_DESCRIPTION = _sessions_description()
 
 
-def _depth_refusal(cap: int) -> str:
+def _depth_refusal(cap: int, *, terminal: bool = False) -> str:
     """What a session at the nesting cap reads instead of a fork.
 
     Written for the model that asked: a refusal is only useful with
@@ -404,8 +418,9 @@ def _depth_refusal(cap: int) -> str:
     because this one refusal must not read as the whole tool going
     away.
     """
+    verb = "ws-sessions" if terminal else "sessions"
     return (
-        f"sessions ask refused: delegation nests {cap} level(s) deep here and "
+        f"{verb} ask refused: delegation nests {cap} level(s) deep here and "
         "this session is already that deep, so there is no fork to hand this "
         "to. Do the task yourself, or answer with what you have found — your "
         "reply is the whole of what reaches the session that asked. "
@@ -463,7 +478,7 @@ def _ago(seconds: float) -> str:
     return "just now"  # unreachable: minutes >= 1 matches the last unit
 
 
-def _render_others(rows: list[dict], now: float) -> str:
+def _render_others(rows: list[dict], now: float, *, terminal: bool = False) -> str:
     """The `others` action's answer: one line per session, most
     recently active first, and an indented line per app it published.
 
@@ -478,9 +493,10 @@ def _render_others(rows: list[dict], now: float) -> str:
 
     if not rows:
         return "There are no other sessions."
+    fork = "--fork-from NAME" if terminal else "fork_from=<name>"
     lines = [
         "The human's other sessions, most recently active first — "
-        "name: title (last active). fork_from=<name> asks one about its work:"
+        f"name: title (last active). {fork} asks one about its work:"
     ]
     for row in rows[:OTHERS_SHOWN]:
         title = row["title"] if row["title"] != DEFAULT_TITLE else "(untitled)"

@@ -24,7 +24,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
-from .config import sessions_tool_enabled
+from .config import sessions_tool_enabled, terminal_delegation
 
 log = logging.getLogger(__name__)
 
@@ -33,14 +33,10 @@ def _can_start_from_published(wsgit: bool, tasks: bool = False) -> bool:
     """Whether the ``starting-from-published`` skill can be followed in
     a session, given whether that session carries ``ws-git``.
 
-    Its workflow is two things and needs both: the ``sessions`` tool's
-    ``published`` action lists the apps and their origin tags, and the
-    ws-git verbs are what read a tag — mount it, take files out of it,
-    diff it. With the tool and no verb, every step after the listing is
-    a spelling the terminal answers ``command not found`` to, and the
-    primer has already told that agent nothing brings files over.
+    The workflow needs both the Studio catalog and ws-git to read
+    the origin tags it lists.
     """
-    return sessions_tool_enabled() and wsgit
+    return _can_delegate(wsgit)
 
 
 def _has_tasks(wsgit: bool, tasks: bool) -> bool:
@@ -51,10 +47,10 @@ def _has_tasks(wsgit: bool, tasks: bool) -> bool:
 
 def _can_delegate(wsgit: bool) -> bool:
     """Whether a session can hand work to delegates and bring it back:
-    the ``sessions`` tool to ask, and ``ws-git`` to merge or check out
+    a delegation interface to ask, and ``ws-git`` to merge or check out
     what a delegate did. Skill text in a ``delegation`` block is kept
     only where this holds."""
-    return sessions_tool_enabled() and wsgit
+    return (sessions_tool_enabled() or terminal_delegation()) and wsgit
 
 
 #: Starter skills whose subject is a studio feature that can be switched
@@ -335,9 +331,10 @@ class SkillsMixin:
     #   guest, so they answer on every rung and need no gate.
     # - `delegation`: the session can delegate and bring the work back
     #   (see `_can_delegate`).
+    # - `terminal-delegation`: use ws-sessions and ws-studio examples.
     # - `tasks`: the session holds agex's agent-defined tasks (`agex`).
     _IF_BLOCK = re.compile(
-        r"[ \t]*<!--if:(no-)?(commands|delegation|tasks)-->[ \t]*\n(.*?)[ \t]*<!--endif-->[ \t]*\n?",
+        r"[ \t]*<!--if:(no-)?(commands|delegation|tasks|terminal-delegation)-->[ \t]*\n(.*?)[ \t]*<!--endif-->[ \t]*\n?",
         re.DOTALL,
     )
 
@@ -347,7 +344,12 @@ class SkillsMixin:
     ) -> str:
         """Keep the blocks this session has what they teach for, drop
         the others."""
-        has = {"commands": commands, "delegation": delegation, "tasks": tasks}
+        has = {
+            "terminal-delegation": terminal_delegation(),
+            "commands": commands,
+            "delegation": delegation,
+            "tasks": tasks,
+        }
 
         def _pick(m: "re.Match[str]") -> str:
             negated, key, body = m.group(1), m.group(2), m.group(3)
