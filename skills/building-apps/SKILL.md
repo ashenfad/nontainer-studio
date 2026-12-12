@@ -1,15 +1,17 @@
 ---
 name: building-apps
-description: deep guide for building /workspace/app web apps — architecture, debugging endpoints, frontend patterns, verification strategy
+description: Build and test /workspace/app web apps, scheduled jobs and headless automations
 ---
 
 # Building apps in this workspace
 
-Read this page to the end before you build: it is short on purpose, and
-every rule on it has cost an agent turns. Each rule names the file in
-`references/` to read for more. Start from the reference app (below), and
-an app is **done** when test_app, `ws-pytest` and `ws-vitest` passed and
-your report quotes them, and the README is filled in (**Done**).
+Read this whole page before building. Pick the matching reference, run
+the applicable checks and fill in the README (see **Done**).
+<!--if:commands-->
+For a headless automation or editable reminders, start at
+`references/schedules.md`. Preview has no clock. Check `app/api/_cron.py`
+with `ws-app-cron list` and `ws-app-cron run ID DUE` against `testdb`.
+<!--endif-->
 
 ## Rules that cost turns when missed
 
@@ -89,10 +91,7 @@ your report quotes them, and the README is filled in (**Done**).
   `ls` cannot see it. `references/vendor.md` is its listing: files and
   versions, the bare import names, the icon names, the theme's tokens.
 
-## Start from the reference app
-
-The references are one WORKING app (a filtered summary endpoint, an MUI
-page with a chart and a table, `format.js` for the plain JS). Copy them:
+## Start a dashboard from the working reference app
 
 ```sh
 mkdir -p /workspace/app/api /workspace/tests
@@ -133,11 +132,10 @@ says so with the evidence, not a summary of it:
    does, the data, the endpoints, how to run the tests, and the
    decisions with their reasons.
 
-The one escape is a stated waiver: if a tier has nothing to test — a
-page with no handler, a frontend with no pure functions — the report
-says which tier and why, in a sentence. Skipping without saying so is
-the failure this list exists to catch. For a genuinely small app the
-README may be two sections; it may not be missing.
+Give a stated waiver for every empty tier. A headless job skips page
+and JS checks. For scheduled apps, also report discovery, the simulated
+due time, the POST status and the resulting test rows. Keep the README
+even for a two-file job.
 
 ## Verification that means something
 
@@ -151,7 +149,7 @@ README may be two sections; it may not be missing.
 - Screenshot at the end; the human sees the preview live either way.
 
 <!--if:tasks-->
-**Asking a model from a handler:** `@agex.task` gets a typed answer
+**Asking a model from a visitor handler:** `@agex.task` gets a typed answer
 from a helper agent (classify, extract, summarize). Read the
 `agent-tasks` skill first: it is slow, and needs a design for that.
 <!--endif-->

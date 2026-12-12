@@ -61,6 +61,7 @@ from nontainer.inbox import Inbox
 from nontainer.sessions import Sessions, run_action
 from nontainer.wsgit import register_wsgit
 
+from .app_schedule_test import register_schedule_test
 from .app_schedules import AppSchedules
 from .calls import Call, CallContext, CallsMixin, calls_offered, voice_primer
 from .config import (
@@ -985,6 +986,7 @@ class Registry(
         # self.apps, not a fresh AppsConfig: the router serves published
         # snapshots under this same declaration (see apps_config).
         runtime = enable_apps(ws, self.apps)
+        register_schedule_test(ws, self._python_config)
         wsgit = self._wsgit(ws)
         log_dir = self._store.path / "events"
         log_dir.mkdir(parents=True, exist_ok=True)

@@ -14,6 +14,8 @@ from pathlib import Path
 from nontainer.apps import AppRuntime, AppScheduleClock, AppScheduleRegistry, AppsConfig
 from nontainer.schedule_specs import _cron, get_zone
 
+from .session import Db
+
 log = logging.getLogger(__name__)
 
 
@@ -53,34 +55,63 @@ _FORBIDDEN = (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH, sqlite3.SQLITE_PRAGM
 
 
 @contextmanager
-def _connection(uri, *, write=False):
+def _connection(source, *, write=False):
+    if isinstance(source, Db):
+        # Borrow only Studio's in-memory test store. A test may have used
+        # ATTACH through its own connection; never expose that to a job.
+        if source._path != ":memory:":
+            raise ValueError("expected testdb")
+        with source._lock:
+            con = source._c
+            if any(
+                row[2] or row[1] not in {"main", "temp"}
+                for row in con.execute("PRAGMA database_list")
+            ):
+                raise ValueError("testdb must have no attached databases")
+            with _bounded(con, write):
+                yield con
+        return
+    mode = "rw" if write else "ro"
+    with closing(
+        sqlite3.connect(f"{source}?mode={mode}", uri=True, timeout=0.5)
+    ) as con:
+        if not write:
+            con.execute("PRAGMA query_only=ON")
+        with _bounded(con, write):
+            yield con
+
+
+@contextmanager
+def _bounded(con, write):
     # A read-only main file alone still permits ATTACH, VACUUM INTO and
     # connection-changing pragmas. Only admit read operations for queries.
     def authorize(action, *_):
         allowed = action not in _FORBIDDEN if write else action in _READ_ACTIONS
         return sqlite3.SQLITE_OK if allowed else sqlite3.SQLITE_DENY
 
-    mode = "rw" if write else "ro"
-    with closing(sqlite3.connect(f"{uri}?mode={mode}", uri=True, timeout=0.5)) as con:
-        deadline = time.monotonic() + (5 if write else 1)
-        con.set_progress_handler(lambda: time.monotonic() >= deadline, 1000)
-        con.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
-        con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 4_000_000)
-        if not write:
-            con.execute("PRAGMA query_only=ON")
-        con.set_authorizer(authorize)
+    deadline = time.monotonic() + (5 if write else 1)
+    attached = con.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+    length = con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 4_000_000)
+    con.set_progress_handler(lambda: time.monotonic() >= deadline, 1000)
+    con.set_authorizer(authorize)
+    try:
         with con:
             yield con
+    finally:
+        con.set_authorizer(None)
+        con.set_progress_handler(None, 0)
+        con.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, attached)
+        con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, length)
 
 
 class DiscoveryDb:
-    """Query-only grant. Each call owns a bounded, read-only connection."""
+    """Query-only grant. Each call has exclusive use of a bounded connection."""
 
-    def __init__(self, path: Path):
-        self._uri = path.resolve().as_uri()
+    def __init__(self, path: Path | Db):
+        self._source = path if isinstance(path, Db) else path.resolve().as_uri()
 
     def query(self, sql: str, params: tuple = ()) -> list:
-        with _connection(self._uri) as con:
+        with _connection(self._source) as con:
             rows = []
             size = 0
             for row in con.execute(sql, params):
@@ -96,11 +127,11 @@ class DiscoveryDb:
 
 class JobDb(DiscoveryDb):
     def execute(self, sql: str, params: tuple = ()) -> None:
-        with _connection(self._uri, write=True) as con:
+        with _connection(self._source, write=True) as con:
             con.execute(sql, params)
 
     def executemany(self, sql: str, rows) -> None:
-        with _connection(self._uri, write=True) as con:
+        with _connection(self._source, write=True) as con:
             con.executemany(sql, rows)
 
 
@@ -119,6 +150,30 @@ class _Watch:
         revision = self.monitor.execute("PRAGMA data_version").fetchone()[0]
         old, self.revision = self.revision, revision
         return old != revision
+
+
+@contextmanager
+def scheduled_runtime(
+    publication, version, python_config, database, registry, *, hint=None, log_sink=None
+):
+    """Use the same grants and budgets for a simulation and a live fire."""
+    if hint is None:
+        db = DiscoveryDb(database)
+        grants = {"db": db}
+        config = AppsConfig(
+            request_timeout=2,
+            request_deadline=3,
+            max_response_bytes=registry.max_bytes,
+        )
+    else:
+        db = JobDb(database)
+        grants = {"db": db, "cron": hint}
+        config = AppsConfig(
+            request_timeout=20, request_tick_limit=40_000_000, request_deadline=30
+        )
+    python = replace(python_config(db, scheduled=True), host_objects=grants)
+    with closing(publication.open(version, execute=True, python=python)) as ws:
+        yield AppRuntime(ws, config, frozen=True, log_sink=log_sink)
 
 
 class AppSchedules:
@@ -175,15 +230,6 @@ class AppSchedules:
         if publication is None:
             raise ValueError("Published app is missing from the store.")
         with ExitStack() as stack:
-
-            def runtime(grants, config):
-                python = self.studio._python_config(grants["db"], scheduled=True)
-                python = replace(python, host_objects=grants)
-                ws = stack.enter_context(
-                    closing(publication.open(version, execute=True, python=python))
-                )
-                return AppRuntime(ws, config, frozen=True)
-
             monitor = stack.enter_context(
                 closing(
                     sqlite3.connect(
@@ -194,21 +240,10 @@ class AppSchedules:
                     )
                 )
             )
-            reader = runtime(
-                {"db": DiscoveryDb(path)},
-                AppsConfig(
-                    request_timeout=2,
-                    request_deadline=3,
-                    max_response_bytes=self.registry.max_bytes,
-                ),
-            )
-            worker = runtime(
-                {"db": JobDb(path), "cron": self.clock.hint(deployment)},
-                AppsConfig(
-                    request_timeout=20,
-                    request_tick_limit=40_000_000,
-                    request_deadline=30,
-                ),
+            args = publication, version, self.studio._python_config, path, self.registry
+            reader = stack.enter_context(scheduled_runtime(*args))
+            worker = stack.enter_context(
+                scheduled_runtime(*args, hint=self.clock.hint(deployment))
             )
             self.clock.watch(deployment, version, discovery=reader, jobs=worker)
             return _Watch(

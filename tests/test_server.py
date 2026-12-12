@@ -6697,6 +6697,27 @@ def _terminal(client, session: str, command: str) -> str:
     return next(e for e in events if e["type"] == "tool_end")["result"]
 
 
+def test_scheduled_app_in_a_terminal_call(scripted):
+    """The simulation sees the active call's staged tree and the session testdb."""
+    client, registry = scripted
+    client.post("/api/sessions", json={"name": "s1"})
+    session = registry.get("s1")
+    testdb = session.ws.runtime.python_config.host_objects["testdb"]
+    testdb.execute("CREATE TABLE catalog(title TEXT, added_day TEXT)")
+    testdb.execute("INSERT INTO catalog VALUES ('Paper', '2030-01-01')")
+    refs = "/workspace/skills/building-apps/references/catalog"
+    output = _terminal(
+        client,
+        "s1",
+        f"mkdir -p app/api && cp {refs}/_cron.py app/api/_cron.py && "
+        f"cp {refs}/_rollup.py app/api/_rollup.py && "
+        "ws-app-cron run catalog 2030-01-02T02:00Z",
+    )
+    assert "POST _rollup (testdb) 200" in output, output
+    assert testdb.query("SELECT * FROM catalog_daily") == [("2030-01-01", 1)]
+    assert not session.db.query("SELECT * FROM sqlite_master")
+
+
 def test_the_reference_tests_pass_against_the_reference_app(scripted):
     """The templates, run. `test-summary.py` and `format.test.js` are
     copied into sessions by agents who then adapt them, so a template
