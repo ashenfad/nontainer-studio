@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The Schedules tab beside Files shows scheduled commands, holds and
+  failures. Pause, resume or run a command there. The server can run
+  schedules and wake Agno or agex while the browser is closed.
+
 - Set `NONTAINER_STUDIO_SESSIONS=terminal` for terminal delegation on Agno
   and agex. Use `ws-sessions` for jobs and `ws-studio` to list published
   apps and other sessions. The default stays off and `on` keeps the
