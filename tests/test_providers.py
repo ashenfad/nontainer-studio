@@ -265,14 +265,20 @@ def test_openrouter_tag_is_ignored_for_catalog_metadata(monkeypatch):
     )
 
 
-def test_gpt56_rides_the_responses_endpoint():
-    """chat-completions rejects tools + reasoning for gpt-5.6 — both
-    the openrouter AND direct-openai paths take the Responses API."""
-    model = _shape("openrouter:openai/gpt-5.6-luna")
+@pytest.mark.parametrize("name", ["gpt-5.6-luna", "gpt-6-luna", "gpt-6.3-astra"])
+def test_tools_with_reasoning_use_responses(name):
+    model = _shape(f"openrouter:openai/{name}@openai")
     assert type(model).__name__ == "OpenRouterResponses"
-    model = _shape("openai:gpt-5.6-luna")
-    assert type(model).__name__ == "OpenAIResponses"
-    assert _shape("openai:gpt-5.4-mini").__class__.__name__ == "OpenAIChat"
+    assert model.id == f"openai/{name}"
+    assert model.extra_body["provider"]["order"] == ["openai"]
+    direct = _shape(f"openai:{name}")
+    assert type(direct).__name__ == "OpenAIResponses"
+    assert direct.id == name
+
+
+def test_chat_models_stay_on_chat():
+    assert type(_shape("openai:gpt-5.4-mini")).__name__ == "OpenAIChat"
+    assert type(_shape("openai:gpt-60-custom")).__name__ == "OpenAIChat"
 
 
 def test_supports_vision_consults_openrouter_modalities(monkeypatch):

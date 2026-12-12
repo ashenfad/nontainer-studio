@@ -2,15 +2,18 @@
 
 import asyncio
 import os
+import re
+from contextlib import closing
 
 import pytest
 
 from nontainer_studio import providers, turns
 from nontainer_studio.sessions import Registry
 
+PATH = "/workspace/kite.txt"
 CONTENT = """Scout's "blue" kite
 $5 & tea"""
-TASK = f"""Write /workspace/kite.txt with these two literal lines, then reply Done.
+TASK = f"""Write {PATH} with these two literal lines, then reply Done.
 {CONTENT}"""
 PROMPT = f"""Delegate exactly once to a new delegate named scout. Wait for its answer.
 Bring its file into this workspace without writing or copying it yourself.
@@ -29,6 +32,54 @@ class ProbeRegistry(Registry):
     def retitle(self, session):
         # Don't spend a separate model request on the title.
         return None
+
+
+def _file(ws):
+    fs = ws.files.fs
+    return fs.read(PATH) if fs.exists(PATH) else None
+
+
+def _transfer(events):
+    for event in events:
+        if (
+            event["type"] != "tool_end"
+            or event["name"] != "terminal"
+            or event["is_error"]
+        ):
+            continue
+        result = event["result"]
+        if "] merge boss.scout (" in result:
+            return "merge"
+        if re.search(
+            r"Updated \d+ paths? from boss\.scout(?:@[0-9a-f]+)?(?:\s|$)", result
+        ):
+            return "checkout"
+    return None
+
+
+def score(registry, parent):
+    jobs = parent.delegates.list()
+    job = jobs[0] if len(jobs) == 1 and jobs[0].name == "boss.scout" else None
+    child = None
+    if job and job.ref and PATH in job.changed.get("seed", ()):
+        with closing(registry._store.resolve(job.ref)) as snapshot:
+            child = _file(snapshot)
+
+    actual = _file(parent.ws)
+    transfer = _transfer(parent.events)
+    checks = {
+        "discovered": job is not None,
+        "quoted": bool(job and job.task.removesuffix("\n") == TASK),
+        "child_wrote": child is not None,
+        "retrieved": transfer is not None and actual == child and child is not None,
+        "no_parent_edit": not any(
+            e["type"] == "tool_start" and e["name"] in ("file_edit", "file_write")
+            for e in parent.events
+        ),
+        "content": actual is not None
+        and actual.removesuffix(b"\n") == CONTENT.encode(),
+    }
+    return checks, transfer
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -53,25 +104,9 @@ async def test_live_delegation(tmp_path, monkeypatch, loop, interface):
         parent = registry.open("boss")
         parent.turn_lock.acquire()
         await asyncio.wait_for(turns._run_turn(parent, PROMPT, registry), timeout=90)
-        jobs = parent.delegates.list()
-        path = "/workspace/kite.txt"
-        fs = parent.ws.files.fs
-        checks = {
-            "discovered": [j.name for j in jobs] == ["boss.scout"],
-            "quoted": [j.task.removesuffix("\n") for j in jobs] == [TASK],
-            "child_wrote": any(path in j.changed.get("seed", ()) for j in jobs),
-            "merged": any(
-                e["type"] == "tool_end"
-                and e["name"] == "terminal"
-                and not e["is_error"]
-                and "] merge boss.scout (" in e["result"]
-                for e in parent.events
-            ),
-            "content": fs.exists(path)
-            and fs.read(path).removesuffix(b"\n") == CONTENT.encode(),
-        }
+        checks, transfer = score(registry, parent)
         calls = [e["name"] for e in parent.events if e["type"] == "tool_start"]
-        print(loop, interface, checks, calls)
+        print(loop, interface, checks, transfer, calls, flush=True)
         assert all(checks.values()), checks
     finally:
         await registry.aclose()
