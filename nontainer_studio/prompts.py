@@ -300,7 +300,12 @@ TERMINAL_DELEGATION = (
     "Use `ws-studio others` for sessions and `ws-studio published` for app origin "
     "tags. `ws-sessions ask --fork-from REF 'task'` starts there with that "
     "conversation unless you pass --inherit fresh. Use --resume NAME to follow up. "
-    "Review the branch with ws-git before merging."
+    "Review the branch with ws-git before merging.\n"
+    "For multiline tasks or text containing quotes, use a quoted heredoc "
+    "to preserve literal text.\n"
+    "ws-sessions ask --wait --name reviewer - <<'TASK'\n"
+    "Review the changes.\n"
+    "TASK\n"
 )
 
 

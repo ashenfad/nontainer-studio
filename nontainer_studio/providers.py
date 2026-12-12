@@ -671,6 +671,14 @@ def _with_retries(model: Any) -> Any:
 _CLAUDE_CACHE: dict[str, Any] = {"cache_control": {"type": "ephemeral"}}
 
 
+def _uses_responses(model: str) -> bool:
+    # Luna rejects function tools with reasoning on Chat Completions.
+    # Keep the family boundary so unrelated custom names stay on Chat.
+    return model in ("gpt-5.6", "gpt-6") or model.startswith(
+        ("gpt-5.6-", "gpt-6-", "gpt-6.")
+    )
+
+
 def _construct_model(spec: str | None = None, *, stream: bool = True) -> Any:
     """spec -> a constructed agno Model (None = server default)."""
     provider, model = parse_spec(spec or default_spec())
@@ -696,10 +704,7 @@ def _construct_model(spec: str | None = None, *, stream: bool = True) -> Any:
             **thinking,
         )
     if provider == "openai":
-        # gpt-5.6 rejects tools + reasoning on chat-completions (same
-        # restriction we hit via OpenRouter) — ride the Responses API,
-        # which also streams reasoning summaries into thinking blocks
-        if model.startswith("gpt-5.6"):
+        if _uses_responses(model):
             from agno.models.openai import OpenAIResponses
 
             return OpenAIResponses(
@@ -712,10 +717,7 @@ def _construct_model(spec: str | None = None, *, stream: bool = True) -> Any:
         # an optional `@slug[/quant]` tag pins the upstream provider;
         # some models get curated routing instead
         model, routing = _openrouter_routing(model)
-        # gpt-5.6 rejects tools + reasoning on chat-completions (and
-        # OpenRouter injects a default reasoning effort) — those models
-        # ride OpenRouter's Responses endpoint instead.
-        if model.startswith("openai/gpt-5.6"):
+        if model.startswith("openai/") and _uses_responses(model[len("openai/") :]):
             from agno.models.openrouter import OpenRouterResponses
 
             # reasoning summaries are all OpenAI exposes of its CoT

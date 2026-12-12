@@ -26,7 +26,10 @@ back. Jobs, answers and branch names survive the switch.
 ws-studio published
 ws-studio others
 ws-sessions --help
-printf 'Check the imports.\n' | ws-sessions ask --wait --name reviewer -
+ws-sessions ask --wait --name reviewer - <<'TASK'
+Check the imports.
+Look for unused names in the parser's tests.
+TASK
 ws-sessions ask --resume reviewer 'Any unused dependencies?'
 ws-sessions list
 ws-sessions result reviewer
@@ -66,7 +69,7 @@ separate, billable probe with your provider key set. Normal test
 discovery skips this file.
 
 ```sh
-STUDIO_PROBE_MODEL=openai:gpt-4.1-mini pytest -q -s tests/live_delegation.py
+STUDIO_PROBE_MODEL=openai:gpt-6-luna pytest -q -s tests/live_delegation.py
 ```
 
 With both loops installed, this runs four cases in separate temporary
@@ -74,10 +77,12 @@ stores. Each parent gets the same request to delegate, wait and bring
 back a file, without naming a tool or command. Each case allows 90
 seconds for the turn, six tool calls per agent and one level of
 delegation. The report shows the parent's tool names and checks for
-the named delegate, an intact multiline task, a file on the delegate's
-branch, a successful merge and the expected contents. A single trailing
-newline is optional in the task and file. A parent writing the right
-file itself fails the probe. Treat each case as one observation of
+the named delegate, an intact multiline task and the file at the
+delegate's answer commit. The parent can use either a merge or a path
+checkout from that branch. The retrieved bytes must match the delegate's
+file exactly. One trailing newline is optional when comparing the task
+and contents to the prompt. Parent file writes and edits fail the probe.
+Treat each case as one observation of
 model behavior. This comparison measures neither cost nor latency.
 
 ## The `sessions` tool

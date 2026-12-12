@@ -3166,6 +3166,30 @@ def _terminal(command):
     return "!tool terminal " + json.dumps({"command": command}) + "\n!text Done."
 
 
+@pytest.mark.parametrize("method", ["merge", "checkout"])
+def test_live_probe_scores_a_literal_handoff(registry, monkeypatch, method):
+    from live_delegation import CONTENT, PATH, score
+
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
+    parent = registry.open("boss")
+    task = "!tool file_write " + json.dumps({"path": PATH, "content": CONTENT})
+    # Use the primer's syntax, with a real scripted job instead of a model.
+    example = prompts.TERMINAL_DELEGATION.splitlines()
+    ask = next(line for line in example if line.startswith("ws-sessions ask --wait"))
+    _turn(parent, _terminal(ask.replace("reviewer", "scout") + "\n" + task + "\nTASK"))
+    monkeypatch.setattr("live_delegation.TASK", task)
+    assert not score(registry, parent)[0]["retrieved"]
+    command = (
+        "merge boss.scout" if method == "merge" else "checkout boss.scout -- kite.txt"
+    )
+    _turn(parent, _terminal(f"ws-git {command} && cat kite.txt"))
+    checks, transfer = score(registry, parent)
+    assert transfer == method
+    assert all(checks.values()), checks
+    _turn(parent, task)
+    assert not score(registry, parent)[0]["no_parent_edit"]
+
+
 def test_terminal_delegation_and_scheduling_share_the_terminal(registry, monkeypatch):
     monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
     parent = registry.open("boss")
