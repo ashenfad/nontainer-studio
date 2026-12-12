@@ -55,9 +55,10 @@ def binding(host, worker):
 
     class Index:
         def latest(self):
-            return DiscoveryDb(host.path).query(
+            rows = DiscoveryDb(host.path).query(
                 "SELECT revision, terms FROM snapshots ORDER BY due DESC LIMIT 1"
-            )[0]
+            )
+            return rows[0] if rows else (None, "{}")
 
     class Search:
         def lookup(self, word):
@@ -168,6 +169,11 @@ class TestSharedIndex(unittest.TestCase):
         )
         self.assertEqual(result.namespace["answer"], dict(**receipt, ids=ids))
         self.assertEqual(self.calls[-1], receipt)
+
+    def test_no_snapshot_is_distinct_from_no_match(self):
+        self.lookup("orchid", "v1", None, [])
+        self.refresh(1)
+        self.lookup("missing", "v1", 1, [])
 
     def test_skill_and_discovery_do_not_grant_access(self):
         self.refresh(1)
