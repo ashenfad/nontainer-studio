@@ -233,15 +233,17 @@ class SkillsMixin:
                     continue
                 if rel.endswith(".md"):
                     text = data.decode("utf-8", "replace")
-                    # Keep raw frontmatter valid for readers outside Studio.
-                    # Only local executors can run published app schedules.
-                    if rel == "building-apps/SKILL.md" and not commands:
-                        text = text.replace(
-                            " and headless jobs that publish with an app "
-                            "(app/api/_cron.py, ws-app-cron)",
-                            ". App schedules require the local executor",
-                            1,
-                        )
+                    # Choose the adjacent alternate label before mounting.
+                    # Both descriptions stay in the skill's raw frontmatter.
+                    if rel.endswith("/SKILL.md") and "description-no-commands:" in text:
+                        header, sep, body = text.partition("\n---\n")
+                        if sep:
+                            header = re.sub(
+                                r"(?m)^description: (.*)\ndescription-no-commands: (.*)$",
+                                r"description: \1" if commands else r"description: \2",
+                                header,
+                            )
+                            text = header + sep + body
                     data = SkillsMixin._resolve_skill_text(
                         text, commands=commands, delegation=delegation, tasks=tasks
                     ).encode()
