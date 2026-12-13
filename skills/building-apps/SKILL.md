@@ -1,16 +1,22 @@
 ---
 name: building-apps
-description: Build and test /workspace/app web apps, scheduled jobs and headless automations
+description: Build and test web apps and headless jobs that publish with an app (app/api/_cron.py, ws-app-cron). For chat reminders use scheduling instead.
 ---
 
 # Building apps in this workspace
 
-Read this whole page before building. Pick the matching reference, run
-the applicable checks and fill in the README (see **Done**).
+Read this page before building. Run every check that applies and fill in
+the README (see **Done**).
+
+- **Page** — use `test_app` to verify rendered data and interactions.
+- **Handler** — test with `ws-pytest` and `testdb`. For HTTP endpoints
+  you can also use `ws-curl --bind db=testdb`.
 <!--if:commands-->
-For a headless automation or editable reminders, start at
-`references/schedules.md`. Preview has no clock. Check `app/api/_cron.py`
-with `ws-app-cron list` and `ws-app-cron run ID DUE` against `testdb`.
+- **Scheduled app route** — read `references/schedules.md`. Preview has
+  no clock. Check `app/api/_cron.py` with `ws-app-cron list`, simulate
+  the due time with `ws-app-cron run ID DUE` and inspect rows in `testdb`.
+  A headless job needs no browser check. An app with a page and a
+  schedule needs both checks.
 <!--endif-->
 
 ## Rules that cost turns when missed
@@ -115,25 +121,22 @@ stable selectors, a themed chart, a testable dropdown.
 
 ## Done
 
-An app is done when all of these are true, and your report to the human
-says so with the evidence, not a summary of it:
+Report the evidence for the checks that apply. Explain any skipped suite.
 
-1. `test_app` passed with data-bearing assertions (below), and the
-   report quotes what it asserted.
-2. `ws-pytest -v` ran and passed, and the report quotes its count line.
-   The copied handler test is adapted to your handler or deleted.
-3. `ws-vitest` ran and passed, and the report quotes its count line.
-   The copied module test is adapted to your `format.js` or deleted.
-4. `/workspace/README.md` is filled in from the reference: what the app
-   does, the data, the endpoints, how to run the tests, and the
-   decisions with their reasons.
+1. For a page, quote the data and interaction assertions that passed in
+   `test_app`. Headless jobs skip page and frontend checks.
+2. For Python handlers and JavaScript modules, run `ws-pytest -v` and
+   `ws-vitest` respectively. Adapt or delete copied tests. Quote the
+   passing count lines.
+<!--if:commands-->
+3. For a scheduled route, report discovery, simulated due time, POST
+   status and resulting test rows.
+<!--endif-->
 
-Give a stated waiver for every empty tier. A headless job skips page
-and JS checks. For scheduled apps, also report discovery, the simulated
-due time, the POST status and the resulting test rows. Keep the README
-even for a two-file job.
+Fill in `/workspace/README.md` from the reference, even for a two-file job.
+Describe the app, its data, endpoints, tests and design decisions.
 
-## Verification that means something
+## Page verification
 
 - Assert on DATA-BEARING elements: a count that isn't '0', a chart
   container with children — not just static text that renders even

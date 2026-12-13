@@ -5,6 +5,7 @@ from contextlib import closing
 
 import pytest
 from nontainer.apps import render_test_app
+from nontainer.skills import frontmatter
 
 from nontainer_studio.sessions import Registry
 
@@ -177,5 +178,16 @@ def post(req):
 def test_schedule_simulation_taught_only_with_local_commands():
     for local in (False, True):
         files = Registry._starter_files(commands=local, wsgit=False)
+        guide = files["building-apps/SKILL.md"]
+        assert guide.count(b"description:") == 1
+        label = frontmatter(guide)["description"]
+        assert "For chat reminders use scheduling" in label
+        if local:
+            assert "headless jobs that publish with an app" in label
+            assert "app/api/_cron.py, ws-app-cron" in label
+            assert b"A headless job needs no browser check" in guide
+            assert b"schedule needs both checks" in guide
+        else:
+            assert "require the local executor" in label
         for name in ("SKILL.md", "references/schedules.md"):
             assert (b"ws-app-cron" in files["building-apps/" + name]) is local

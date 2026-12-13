@@ -13,21 +13,19 @@ from nontainer.adapters.render import SESSIONS_DESCRIPTION
 HANDLER_EXAMPLE = """\
 Handlers export verb functions; example __WS__/app/api/scores.py:
 
-    # Runs on every request, so the table exists before either verb
-    # reads it; IF NOT EXISTS is what makes that cheap and repeatable.
     db.execute("CREATE TABLE IF NOT EXISTS scores (id INTEGER PRIMARY KEY, name TEXT)")
 
     def get(req):
-        try:                           # a param is text from anyone:
+        try:
             limit = int(req.params.get("limit", 10))
-        except ValueError:             # malformed is the caller's error
+        except ValueError:
             raise HttpError(400, "limit must be an integer")
-        limit = max(1, min(limit, 100))  # -1 means unlimited to SQLite
+        limit = max(1, min(limit, 100))
         rows = db.query("SELECT name FROM scores ORDER BY id DESC LIMIT ?", (limit,))
         return {"scores": [name for (name,) in rows]}
 
     def post(req):
-        name = req.require("name")     # 400 if missing from JSON body
+        name = req.require("name")
         db.execute("INSERT INTO scores (name) VALUES (?)", (name,))
         return {"ok": True}
 """
@@ -39,95 +37,27 @@ so it has to agree with the rule the run_python primer states."""
 
 
 FRONTEND_NOTES = """\
-Components: MUI (Material UI) with React and JSX. Put your JSX in
-__WS__/app/app.jsx and add ONE tag to your html:
+Use local vendor/ assets only, never a CDN. See the building-apps skill's
+references/vendor.md for the inventory, icons and fonts. For React + MUI,
+put JSX in __WS__/app/app.jsx and add to the HTML:
 
     <div id="root"></div>
     <script type="module" src="vendor/jsx-loader.js" data-app="app.jsx"></script>
 
-That compiles app.jsx in the browser (no build step) and resolves the
-imports, so write ordinary React:
-
-    import { useState } from 'react';
-    import { createRoot } from 'react-dom/client';
-    import { Button, Dialog, Table } from '@mui/material';
-
-Import BARE names, exactly as in any React project — do NOT rewrite them
-as 'vendor/mui.min.js'. The building-apps skill lists the reference
-files to copy for a working app (filters -> fetch -> stats, chart,
-table, dialog) and how to cut them down; only the file named by
-data-app is compiled, so keep your components in that one .jsx and the
-plain-JavaScript helpers in a .js module beside it. What vendor/ holds
-— every file with its version, the import names, the icons, the theme
-tokens — is listed in that skill's references/vendor.md, since the
-directory itself cannot be listed.
-Also here: `import { DataGrid } from '@mui/x-data-grid'` (sorting,
-filtering and pagination without writing them), and a CURATED set of
-Material icons — `import { Delete, Search } from '@mui/icons-material'`.
-Icons come from that BARE package name, never a per-file path
-('@mui/icons-material/Delete' does NOT resolve), and only the ~66 names
-the building-apps skill lists exist. There is no '@mui/lab'.
-Theme: `import theme from 'house/theme'` gives you this shell's palette
-already built — wrap your tree in <ThemeProvider theme={theme}> with a
-<CssBaseline />. Do NOT call createTheme and pick your own colours; the
-app should look like the page it is embedded in. A non-React page gets
-the same palette from <link rel="stylesheet" href="vendor/theme.css">,
-which defines --app-primary, --app-surface, --app-text and friends.
-Charts: <script src="vendor/plotly.min.js"></script>, then Plotly.react(
-el, data, layout). Plotly 3.x, the full build — every trace type,
-including tile-free scattergeo/choropleth for maps.
-Big tables: a handler returning a DataFrame answers as Arrow when the
-fetch sends `Accept: application/vnd.apache.arrow.stream`; decode it
-with `import { tableFromIPC } from 'apache-arrow'` (plain pages:
-<script src="vendor/arrow.min.js">, window.Arrow). Past a few thousand
-rows, or for a download, read the skill's references/returns.md first.
-CSS: <script src="vendor/tailwind.js"></script> for tailwind utility
-classes (it compiles them in the browser; no build, no config file).
-Fonts: <link rel="stylesheet" href="vendor/fonts.css"> gives Inter,
-Public Sans, Space Grotesk, Fraunces, Source Serif 4, JetBrains Mono and
-Archivo, every weight of each (references/vendor.md says what each is
-for). System fonts differ from machine to machine; these do not.
-Video: a video here is an app too — an HTML composition that
-vendor/hyperframes-player.js plays, with a scrubber, animated with CSS
-keyframes or Anime.js (vendor/anime.min.js). Read the making-videos
-skill before making one: there is no GSAP, and nothing renders an MP4.
-Everything above is served WITH your app from its own origin, so it works
-with no network at all. Do not load any of it from a CDN.
+Only that entry gets compiled. Use .js for helpers and bare imports
+('react', 'react-dom/client', '@mui/material', '@mui/x-data-grid',
+'@mui/icons-material'). Use `import theme from 'house/theme'` with
+<ThemeProvider theme={theme}> and <CssBaseline />. Plain pages use
+vendor/theme.css. Load Plotly and Tailwind with script tags for
+vendor/plotly.min.js and vendor/tailwind.js as needed.
+For thousands of rows or downloads, read references/returns.md first
+(Arrow streams via `import { tableFromIPC } from 'apache-arrow'`).
+For video read making-videos first. Use vendor/hyperframes-player.js
+with CSS or Anime.js. No GSAP or MP4 export.
 """
-"""What the agent is told it has. Replaces nontainer's default block,
-which names esm.sh and cdn.jsdelivr — instructions to fetch from the
-internet, in the one part of the prompt introduced with "copy this
-known-good pattern exactly". Appending a correction underneath would
-have left the wrong instruction both first and more emphatic, which is
-why nontainer 0.3.4 made this block replaceable rather than additive.
-
-MUI is the highlighted component pattern because that is where the
-training mass is: a model writes `<Button variant="contained">` from
-memory. The mechanically cheaper option (Material Web Components, 472KB
-and no transpiler) verified just as well in a spike, but a private
-component library extending MUI makes MUI a dependency regardless.
-
-The import map used to live in the reference html, which made it
-machinery the agent had to reproduce in every app it wrote — and an app
-whose html lacked it failed on the first import, with an error about
-module specifiers rather than about the thing the agent got wrong. The
-loader supplies it now (deferring to one the page declares), so the
-agent's whole obligation is a script tag and ordinary React imports.
-The 'do NOT rewrite them' line stays: it is the remaining edit that
-would break a working app, and it is cheap to say.
-
-The theme is NAMED here rather than left to the agent because a
-component library only buys a consistent look if every app reaches for
-the same palette. `createTheme` is what a model writes from memory, and
-what it picks is stock Material purple — recognisably not this shell.
-Two spellings for the two frontends, one palette underneath
-(appassets/theme.css), so a plain-DOM app and a React one cannot drift
-apart.
-
-__WS__, not a literal path: nontainer substitutes the workspace root
-into the notes AFTER splicing this block in, so the agent is told the
-real path even when an embedder moves the root. Writing '<root>' here
-sent it the angle brackets."""
+"""Replace the SDK's CDN examples with Studio's local loader and theme.
+The loader supplies the import map. Keep the entry tag here and the
+full examples in building-apps. The SDK expands __WS__ after insertion."""
 
 
 def _hours(hours: float) -> str:
@@ -136,70 +66,34 @@ def _hours(hours: float) -> str:
 
 
 STUDIO_PRIMER = (
-    "You work inside nontainer-studio; the human sees your workspace live.\n"
-    "\n"
-    "PREVIEW. A page under /workspace/app serves in a PREVIEW PANE beside "
-    "the chat as you build it — they watch it take shape.\n"
-    "\n"
-    "SKILL FIRST. Before you build an app there, or rework one "
-    "substantially, READ the app-building skill listed under "
-    "/workspace/skills: it carries the handler contract, reference files "
-    "built to be copied, and the failure modes that otherwise cost you a "
-    "dozen tool calls to rediscover.\n"
-    "\n"
-    "VERIFY. Preview runs no app schedules. For scheduled jobs use the "
-    "building-apps skill’s testdb simulation on the local executor. A "
-    "headless job needs no page. Verify any page with test_app before "
-    "saying it works, and assert on DATA-bearing elements (a chart "
-    "rendered, a count non-zero), not just static text — a page can look "
-    "loaded while every fetch failed. When endpoints misbehave, read the "
-    "handler's own error before changing code: test_app lists each failed "
-    "request with it, and ws-curl prints a handler's traceback and prints "
-    "on stderr.\n"
-    "\n"
-    "UPLOADS. Files the human uploads arrive under /workspace/uploads/.\n"
-    "\n"
-    "REPLY ARTIFACTS. In run_python, set `ui = {...}` (figure/DataFrame/"
-    "image values) to render results inline in your reply. Match the "
-    "artifact to the story: when it's a few headline numbers, LEAD with a "
-    "card row (stat dicts, sublabel for the trend or context) and use a "
-    "callout for the one caveat or insight that shouldn't be buried in "
-    "prose; when the SHAPE of the data is the story, prefer raw plotly "
-    "figures in `ui` — they render interactively right in the reply. "
-    "Need a static image file instead? Use matplotlib savefig; plotly's "
-    "write_image cannot run here.\n"
-    "\n"
-    "TURNS AND PUBLISHING. Every turn is a commit the human can rewind by "
-    "editing an earlier prompt — prefer small complete steps over "
-    "big-bang changes. They may also PUBLISH the app: a frozen version of "
-    "`app/` — that tree and nothing else in the workspace — behind a "
-    "share URL that keeps serving while you keep working, over the SAME "
-    "live `db` this session writes to. Publishing again adds a version "
-    "and the URL moves to it, so build toward states worth publishing."
+    "You work in nontainer-studio. The human sees your workspace and a live "
+    "preview of pages in /workspace/app. Uploads arrive in /workspace/uploads/. "
+    "Workspace files are versioned. Only `app/` publishes. All versions share "
+    "the live `db`. Use `testdb` for trial writes.\n\n"
+    "APPS. Before building or substantially changing an app, read "
+    "/workspace/skills/building-apps/SKILL.md. For a page, verify actual data "
+    "and interactions with test_app. For a scheduled app route, simulate the "
+    "due time against testdb on the local executor and inspect the resulting "
+    "rows. Preview runs no schedules. Do both checks if both apply. "
+    "Headless jobs need no page or browser check. Read handler errors in "
+    "test_app or ws-curl before changing code.\n\n"
+    "REPLIES. Set `ui = {...}` in run_python for inline figures, DataFrames "
+    "and images. Lead with stat cards for key numbers, a callout for a caveat "
+    "or an interactive Plotly figure for patterns. For static images use "
+    "matplotlib savefig. Plotly write_image cannot run here."
 )
 
 
 VERSIONING_PRIMER = (
-    "\n\nVERSIONING. Your terminal has `ws-git`, this session's own git. `ws-git status` "
-    "and `ws-git commit -m '...'` mark a NAMED point in your history — "
-    "distinct from the commit every mutating tool call already makes, "
-    "which is what the human's rewind moves between — and `ws-git help` "
-    "lists the rest."
+    "\n\nVERSIONING. Use `ws-git status` to review changes, "
+    "`ws-git commit -m '...'` for a named checkpoint and `ws-git help` for more."
 )
 
 
 UNIT_TEST_PRIMER = (
-    "\n\nTESTS. Below a request there are two more verbs: "
-    "`ws-pytest` asks a question of one Python function, in the same "
-    "sandbox your code runs in, and `ws-vitest` asks one of a frontend "
-    "module, in a browser page that reaches nothing but your own files. "
-    "An app is not done until both have run on it and passed, with their "
-    "count lines quoted in your report, or the report says in a sentence "
-    "which tier had nothing to test and why; a failing assertion names the "
-    "function, where a blank page names nothing. The project's `README.md` "
-    "at the workspace root "
-    "records what the app does, its data, its endpoints, its tests and "
-    "the decisions behind it."
+    "\n\nAPP TESTS. Run `ws-pytest` for Python and `ws-vitest` for JavaScript "
+    "modules. Each applicable suite must pass. Quote count lines and explain "
+    "any skipped suite. Document the app and its tests in /workspace/README.md."
 )
 
 
@@ -550,20 +444,11 @@ def _render_others(rows: list[dict], now: float, *, terminal: bool = False) -> s
 
 
 DB_PRIMER = (
-    "`db` is a SQLite store for LIVE app state — it does NOT "
-    "time-travel with the workspace's commits, so no rewind ever "
-    "unwrites it. "
-    "It is a HANDLE to one external store, not a copy of one: a fork "
-    "and a delegate write to the same db you do, and every published "
-    "version of your app serves over it too. So other writers may be "
-    "at it while you are, and a new version meets whatever schema the "
-    "last one left — create tables with CREATE TABLE IF NOT EXISTS "
-    "and read tolerantly. Use it (not "
-    "`cache`) for any "
-    "state the app's users mutate. `cache` is versioned workspace "
-    "data: it rewinds with the workspace and is NOT published — a "
-    "version is the `app/` tree, so anything a published handler must "
-    "read belongs in a file under `app/` or in `db`. API: "
+    "`db` is a HANDLE to one external store (live SQLite). Every published "
+    "version, a fork and a delegate can all write concurrently. Restoring "
+    "files never rolls back data. Create tables with CREATE TABLE IF NOT "
+    "EXISTS and handle older schemas. Keep mutable app state in `db` and "
+    "static data under `app/`. Versioned `cache` does not publish. "
     "`db.execute(sql, params=())` for writes (INSERT / UPDATE / "
     "`CREATE TABLE IF NOT EXISTS`), `db.executemany(sql, rows)` for "
     "bulk inserts (one commit), `db.query(sql, params=()) -> list "
