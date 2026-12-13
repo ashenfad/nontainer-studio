@@ -233,6 +233,15 @@ class SkillsMixin:
                     continue
                 if rel.endswith(".md"):
                     text = data.decode("utf-8", "replace")
+                    # Keep raw frontmatter valid for readers outside Studio.
+                    # Only local executors can run published app schedules.
+                    if rel == "building-apps/SKILL.md" and not commands:
+                        text = text.replace(
+                            " and headless jobs that publish with an app "
+                            "(app/api/_cron.py, ws-app-cron)",
+                            ". App schedules require the local executor",
+                            1,
+                        )
                     data = SkillsMixin._resolve_skill_text(
                         text, commands=commands, delegation=delegation, tasks=tasks
                     ).encode()

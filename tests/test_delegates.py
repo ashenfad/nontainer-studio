@@ -3209,6 +3209,7 @@ def test_terminal_delegation(registry, monkeypatch, setting):
     ]
     assert b"ws-studio published" in skill and b"ws-sessions ask" in skill
     assert b"sessions action=" not in skill
+    assert b"--inherit fresh" in skill and b"inherit=" not in skill
 
     app = _make_app(registry, registry.open("other"), "Activity")
     events = _turn(

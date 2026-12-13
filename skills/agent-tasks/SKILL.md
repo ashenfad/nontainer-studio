@@ -92,9 +92,10 @@ yours rejects that answer, the check is right and the test is wrong:
 type the field (above) or assert the rejection; never loosen the check
 to suit the stand-in.
 
-- ws-pytest: `call('triage', 'POST', json={...}, agex=agex_stand_in)`,
-  with `from host import call, agex_stand_in`.
-- test_app: `test_app(actions, bind={"agex": "agex_stand_in"})`.
+- ws-pytest: `call('triage', 'POST', json={...}, db=testdb, agex=agex_stand_in)`,
+  with `from host import call, testdb, agex_stand_in`.
+- test_app: `test_app(actions, bind={"db": "testdb", "agex": "agex_stand_in"})`.
 
-Then try the real thing once, by hand or with one test_app run without
-the binding, and say in your report that you did.
+Only with permission to spend a model call, try the real task once.
+Remove just the `agex` binding and keep trial writes on `testdb`.
+Report whether you used a stand-in or also tested the real task.

@@ -51,10 +51,15 @@ sessions action="ask" fork_from="<tag>" inherit="full" task="..."
 <!--endif-->
 ```
 
-A delegate forked at the tag opens holding that session's tree, and
-`inherit="full"` carries its conversation too — you are putting your
-task to the agent that built the app, with its memory as of the
-publish. `inherit="fresh"` gives you the files and no conversation.
+A delegate forked at the tag gets that session's tree at publication.
+<!--if:terminal-delegation-->
+`--inherit full` includes its conversation at that point. Use
+`--inherit fresh` for the files alone.
+<!--endif-->
+<!--if:no-terminal-delegation-->
+`inherit="full"` includes its conversation at that point. Use
+`inherit="fresh"` for the files alone.
+<!--endif-->
 
 Either way the delegate works on a branch of its own, and its answer
 and branch come back to you; nothing it writes touches your files until

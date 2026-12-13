@@ -5146,7 +5146,9 @@ def test_the_video_skill_teaches_delegation_only_where_it_can_be_followed(
 
     monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "1")  # brings ws-git with it
     client.post("/api/sessions", json={"name": "director"})
-    assert "## Long videos with delegates" in skill("director")
+    recipe = skill("director").split("## Long videos with delegates")[1]
+    assert "Without media" in recipe
+    assert "silent scene with an explicit duration" in recipe
     # A delegate is a fork and inherits this text, the depth cap or not;
     # the recipe tells one given a scene to build it, not to delegate.
     assert "If you are a\ndelegate given a scene, build it yourself" in skill(
@@ -5191,6 +5193,16 @@ def test_the_app_skill_teaches_no_hidden_tool(studio):
 
     assert "ws-git" not in text
     assert 'action="published"' not in text
+
+
+def test_app_verification_depends_on_the_component():
+    primer = prompts.STUDIO_PRIMER
+    assert "For a page, verify actual data and interactions with test_app" in primer
+    assert "simulate the due time against testdb" in primer
+    assert "Do both checks if both apply" in primer
+    assert "Headless jobs need no page or browser check" in primer
+    assert 'bind={"db": "testdb"}' in prompts.DB_PRIMER
+    assert "ws-curl --bind db=testdb" in prompts.DB_PRIMER
 
 
 def test_the_db_primer_says_the_store_is_shared():
@@ -7239,8 +7251,10 @@ def test_the_skill_defines_done_and_ships_the_readme_reference():
     the tree that publishes."""
     root = Path(__file__).parent.parent / "skills" / "building-apps"
     skill = (root / "SKILL.md").read_text()
-    done = skill[skill.index("## Done") : skill.index("## Verification")]
-    for word in ("test_app", "ws-pytest -v", "ws-vitest", "README.md", "waiver"):
+    done = skill[skill.index("## Done") : skill.index("## Page verification")]
+    assert "Headless jobs skip page and frontend checks" in done
+    assert "Explain any skipped suite" in done
+    for word in ("test_app", "ws-pytest -v", "ws-vitest", "README.md"):
         assert word in done
     assert "references/README.md       /workspace/README.md" in skill
     readme = (root / "references" / "README.md").read_text()
@@ -7260,9 +7274,8 @@ def test_the_rules_that_bite_are_where_a_delegate_reads():
     unread in live runs (an agent reached for `node`, another left test
     rows in the live db), so the ones that cost turns sit in the first
     hundred lines, and the page stays short enough to read whole."""
-    skill = (
-        Path(__file__).parent.parent / "skills" / "building-apps" / "SKILL.md"
-    ).read_text()
+    files = sessions_mod.Registry._starter_files(commands=True, wsgit=False)
+    skill = files["building-apps/SKILL.md"].decode()
     lines = skill.splitlines()
     head = "\n".join(lines[:100])
     for rule in (
@@ -7311,7 +7324,8 @@ def test_the_primer_makes_the_unit_test_runs_part_of_done():
     rule that an app is not done until both runners have run on it (or
     the report says which tier had nothing to test) lives there too."""
     primer = prompts.UNIT_TEST_PRIMER
-    assert "not done until both have run on it and passed" in primer
+    assert "Each applicable suite must pass" in primer
+    assert "any skipped suite" in primer
     assert "count lines" in primer
     assert "README.md" in primer
 
@@ -8859,7 +8873,9 @@ def test_the_agent_tasks_skill_is_given_with_the_tasks_only():
         commands=True, wsgit=False, tasks=True
     )
     assert "agent-tasks/SKILL.md" not in without
-    assert "agent-tasks/SKILL.md" in with_tasks
+    tasks = with_tasks["agent-tasks/SKILL.md"].decode()
+    assert "Only with permission to spend a model call" in tasks
+    assert 'bind={"db": "testdb", "agex": "agex_stand_in"}' in tasks
     assert "`agent-tasks`" not in without["building-apps/SKILL.md"].decode()
     assert "`agent-tasks`" in with_tasks["building-apps/SKILL.md"].decode()
 

@@ -310,22 +310,22 @@ work, and splitting it again only multiplies the cost.
 
 1. **Set what the scenes share, first.** Write the composition: its
    styles (fonts, colours, the scene wrappers), the root, and a plan of
-   the scenes with their narration. Pick the voice. Delegates start from
+   the scenes. For narration, pick a voice if media is available.
+   Delegates start from
    your files as they are when you ask, so this has to be written
    before you ask.
 2. **One delegate per scene, each owning its files:**
    `app/<id>.html`, `app/audio/<id>*.wav`, `app/img/<id>*.png`. A
    delegate must not touch the composition or another scene's files;
    that is what keeps bringing the work back conflict-free.
-3. **A task that stands alone.** A delegate starts without this
-   conversation, so its task says everything: the scene's id and its
-   narration, the voice, that its file starts from
-   `skills/making-videos/references/narrated-scene.html`, to build the
-   scene itself without delegating, to animate with CSS only, to voice
-   the line with `media.speech` and size the scene
-   from `seconds`, to check its scene with `test_app` (`goto` the
-   composition with the scene placed, or the scene file), and to reply
-   with the scene's length and the files it wrote.
+3. **A task that stands alone.** Give the scene id and instructions
+   to build it without delegating, animate with CSS only and check it
+   with `test_app` (visit the scene or the composition with it placed).
+   For narration with media available, give the voice and line, start
+   from `skills/making-videos/references/narrated-scene.html` and time
+   the scene to the `seconds` returned by `media.speech`. Without media,
+   specify a silent scene with an explicit duration and omit the audio
+   element. Ask for the scene length and the files written.
 4. **Then end your turn,** saying what you are waiting for. Each answer
    starts your next turn on its own; do not poll. As each arrives, take
    its work with `ws-git merge <delegate>`: it touched only its own
