@@ -595,6 +595,16 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
                 message, from_queue, reports = _take_waiting(
                     session, include_held=False
                 )
+                # A report may have disappeared since the wake decision.
+                # Passive notes must never become the reason for a turn.
+                if (
+                    scheduled
+                    and message is None
+                    and not reports
+                    and all(getattr(note, "passive", False) for note in scheduled)
+                ):
+                    session.inbox._requeue(attempt=attempt)
+                    break
                 reports.extend(scheduled)
                 if message is None and any(note.origin for note in scheduled):
                     scheduled_attempt = attempt
@@ -813,9 +823,11 @@ def _take_reports(session: Any) -> "list[Note]":
     and a turn that called no tool would otherwise leave it waiting.
     What the person queued stays queued, for the turn's tool results
     or the chain after it."""
-    if not session.reports():
-        return []
+    # Some events (e.g. a library revision) are computed at opening and
+    # have no pending row to inspect beforehand.
     taken = session.inbox.drain_opening()
+    if not taken:
+        return []
     said = [note for note in taken if note.kind == "principal"]
     if said:
         session.inbox.restore(said)
@@ -891,7 +903,10 @@ async def _one_turn(
         see = getattr(session.driver, "prompt_images", False)
         if answers:
             wake_message = delegates.WAKE_MESSAGE
-        elif others and all(note.hold and note.origin for note in others):
+        elif any(note.origin for note in others) and all(
+            (note.hold and note.origin) or getattr(note, "passive", False)
+            for note in others
+        ):
             wake_message = SCHEDULE_WAKE_MESSAGE
         else:
             wake_message = delegates.REPORTS_WAKE_MESSAGE
