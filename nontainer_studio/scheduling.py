@@ -173,7 +173,7 @@ class StudioSchedules:
                     "when": spec.when,
                     "timezone": spec.tz,
                     "next": status.next_due,
-                    "until": getattr(spec, "until", None),
+                    "until": spec.until,
                     "state": status.state,
                     "hold": status.hold.reason if status.hold else None,
                     "last": asdict(status.last) if status.last else None,

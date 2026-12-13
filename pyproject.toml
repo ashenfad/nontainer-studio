@@ -10,7 +10,7 @@ authors = [
 requires-python = ">=3.11"
 dependencies = [
     # Workspace schedules can delegate through the home session helper.
-    "nontainer[agno,apps]>=0.24.0",
+    "nontainer[agno,apps]>=0.25.0",
     # A turn that hits a provider error resumes in place through agno
     # 3's continue of an errored run; agno 2 has no such path, and the
     # nontainer extra alone only guarantees agno 2.1.
