@@ -477,7 +477,11 @@ class Session:
         delegates' answers, and the workspace reporting on the agent's
         calls (one that ended after it came back, one that was lost).
         They start a woken turn."""
-        return [note for note in self.inbox.pending() if note.kind != "principal"]
+        return [
+            note
+            for note in self.inbox.pending()
+            if note.kind != "principal" and not getattr(note, "passive", False)
+        ]
 
     def answers(self) -> list[Note]:
         """Those of :meth:`reports` that carry a delegate's answer."""

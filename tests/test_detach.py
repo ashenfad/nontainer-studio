@@ -12,7 +12,7 @@ import zlib
 from types import SimpleNamespace
 
 import pytest
-from nontainer.inbox import WAKE_HINT, NoteImage
+from nontainer.inbox import WAKE_HINT, Note, NoteImage
 from nontainer.turns import DeliveredNote
 from starlette.testclient import TestClient
 
@@ -781,3 +781,33 @@ def test_a_background_stop_stops_its_fork_s_task_helpers(registry, monkeypatch):
     assert turns.stop_background(session, live.id) is True
     assert live.killed
     assert seen == [(session.ws, {"s1-t1"})]
+
+
+@pytest.mark.skipif(
+    not hasattr(Note, "passive"), reason="needs local passive inbox support"
+)
+def test_passive_session_note_never_starts_a_turn(registry):
+    from nontainer_studio.drivers import AgnoDriver
+
+    registry.retitle = lambda session: None
+    session = registry.open("s1")
+    agent = _Seeing()
+    session.driver = AgnoDriver(agent, session.inbox, "s1")
+    left = session.wakes_left
+    note = session.inbox.put(
+        "Calendar changed", label="session planner", kind="event", passive=True
+    )
+    assert not registry.may_wake(session)
+    session.turn_lock.acquire()
+    asyncio.run(turns._run_turn(session, None, registry))
+    assert session.wakes_left == left and not agent.runs
+    assert session.inbox.pending() == [note]
+    session.turn_lock.acquire()
+    asyncio.run(turns._run_turn(session, "check slots", registry))
+    ((message, _),) = agent.runs
+    assert (
+        message.index("event from session planner")
+        < message.index("Calendar changed")
+        < message.index("check slots")
+    )
+    assert not session.inbox.pending()
