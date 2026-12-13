@@ -3196,7 +3196,10 @@ def test_a_long_conversation_is_compacted_and_the_transcript_says_so(
     )
     with TestClient(server.build_app(registry)) as client:
         client.post("/api/sessions", json={"name": "s1"})
-        _run(client, "s1", "turn 0")
+        # Cross the threshold on conversation content alone, even with a
+        # short primer or a tokenizer that discounts repeated whitespace.
+        first = "turn 0" + " sample" * 1500
+        _run(client, "s1", first)
         events = _run(client, "s1", "turn 1")
         session = registry.get("s1")
         [fold] = folds(session.ws)
@@ -3208,7 +3211,7 @@ def test_a_long_conversation_is_compacted_and_the_transcript_says_so(
     assert marker["tokens_before"] >= 1000
     # the model's request carried the summary, not turn 0
     last = seen[-1]
-    assert "turn 0" not in last and last[-1] == "turn 1"
+    assert first not in last and last[-1] == "turn 1"
     assert any(text.endswith(fold.summary) for text in last)
     # the transcript keeps both turns, with the marker between them
     assert [e["type"] for e in log] == ["user", "user", "compaction"]
