@@ -1,6 +1,7 @@
 ---
 name: building-apps
 description: Build and test web apps and headless jobs that publish with an app (app/api/_cron.py, ws-app-cron). For chat reminders use scheduling instead.
+description-no-commands: Build and test web apps. App schedules require the local executor. For chat reminders use scheduling instead.
 ---
 
 # Building apps in this workspace

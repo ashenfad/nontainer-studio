@@ -180,6 +180,7 @@ def test_schedule_simulation_taught_only_with_local_commands():
         files = Registry._starter_files(commands=local, wsgit=False)
         guide = files["building-apps/SKILL.md"]
         assert guide.count(b"description:") == 1
+        assert b"description-no-commands:" not in guide
         label = frontmatter(guide)["description"]
         assert "For chat reminders use scheduling" in label
         if local:
