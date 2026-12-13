@@ -5155,8 +5155,8 @@ def test_the_video_skill_teaches_delegation_only_where_it_can_be_followed(
 
     for name in ("solo", "director"):
         assert "<!--if:" not in skill(name) and "<!--endif" not in skill(name)
-        # the default executor's terminal is termish, and the skill says so
-        assert "The terminal is not bash" in skill(name, "building-apps")
+        # The local executor can simulate scheduled app routes.
+        assert "ws-app-cron list" in skill(name, "building-apps")
 
 
 def test_the_published_skill_follows_the_verb_the_session_got(studio, monkeypatch):
@@ -7303,7 +7303,7 @@ def test_a_references_conditional_blocks_are_resolved_too(studio):
     fs = registry.get("s1").ws.files.fs
     text = fs.read("/workspace/skills/building-apps/references/debugging.md").decode()
     assert "<!--if:" not in text and "<!--endif-->" not in text
-    assert "The terminal is not bash" in text  # the default rung is termish
+    assert "Termish" in text  # the default rung is termish
 
 
 def test_the_primer_makes_the_unit_test_runs_part_of_done():

@@ -278,11 +278,6 @@ def test_schedules_tab_shows_holds_and_failures_with_details_closed(page, server
 
 
 def test_schedules_tab_shows_expiration_after_reopening(page, server):
-    from nontainer.schedule_specs import ScheduleSpec
-
-    if not hasattr(ScheduleSpec, "until"):
-        pytest.skip("requires nontainer with bounded workspace schedules")
-
     page.goto(f"{server}/?session=e2e-bounded")
     command = (
         "ws-cron add --name watch --every 5m --until +2h 'echo ready'"

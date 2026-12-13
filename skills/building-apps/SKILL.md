@@ -32,10 +32,6 @@ with `ws-app-cron list` and `ws-app-cron run ID DUE` against `testdb`.
   prints it on stderr, and test_app lists it under the failed request.
   Read it before changing code. `ws-curl` tries an endpoint without the
   page; never plain `curl`, which reaches the network.
-<!--if:commands-->
-- The terminal is not bash: it is termish. Pipes, redirects, heredocs,
-  `&&` and `||` work; loops, `$(…)`, `{ …; }` and subshells do not.
-<!--endif-->
 - When file_edit fails, copy the lines it shows you and retry file_edit.
   Find code with `grep -n`, not a Python loop.
 
