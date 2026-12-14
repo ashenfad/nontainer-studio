@@ -211,8 +211,9 @@ negative value falls back to 0.
 |---|---|---|
 | `NONTAINER_STUDIO_WSGIT` | off | gives the agent the `ws-git` terminal verb |
 | `NONTAINER_STUDIO_SESSIONS` | off | `on` offers `ws-sessions` in the terminal. Set `tool` for the dedicated `sessions` tool. Both enable `ws-git` |
+| `NONTAINER_STUDIO_COMMONS` | off | [share committed contributions](#commons) on the local executor |
 
-The two flags above accept `1`, `true`, `yes` or `on` in any case. Only
+The flags above accept `1`, `true`, `yes` or `on` in any case. Only
 `NONTAINER_STUDIO_SESSIONS` also accepts `terminal` (same as `on`) and `tool`. Other values,
 including unset, leave the flag off.
 
@@ -245,6 +246,45 @@ well as its files: `ws-git worktree add <dir> <session> --trace` mounts
 the conversation at `<dir>/.trace`, as markdown, whichever loop wrote
 it. Every session in the store is readable from every other; the store
 is the boundary.
+
+## Commons
+
+Start Studio with `NONTAINER_STUDIO_COMMONS=on uv run nontainer-studio`.
+Both Agno and agex use the existing terminal on the local executor.
+Dud and Dud VM leave Commons off. No delegation or `ws-git` setting is
+required. Before enabling it on an existing store, check for these paths.
+
+- A nonempty `shared/NAME/ABOUT.md` offers **the entire directory**, including
+  hidden files, to other sessions in this Studio. Keep private files outside it.
+- Python can import from `shared/` and `vendor/`. Studio reserves `vendor/`
+  and `ws-libs.toml` for managed installs. Move unrelated files first.
+
+For example, give one session a `shared/slots/ABOUT.md` explaining a calendar
+helper and a `shared/slots/__init__.py` that defines `normalize`. Once committed,
+another session can inspect and install it from the terminal.
+
+```sh
+ws-commons search calendar
+cat /commons/slots/ABOUT.md
+cat /commons/slots/__init__.py
+ws-lib install slots
+```
+
+Both sessions can now use `from slots import normalize`. Inspect shared code
+before running it. It runs with the caller's permissions. The author can
+check `ws-lib consumers slots` for sessions that pinned the package. When
+the source changes, the consumer gets a notice on its next turn. This
+starts no model work. The copy stays pinned until `ws-lib update slots`.
+
+The read-only catalog covers top-level sessions in this store, including
+user forks. Delegates can read it. Their contributions become visible
+through a parent after a merge. A view refreshes on the next turn, and
+each workspace schedule gets its own view. Published apps still ship
+their app tree alone. Enabling Commons grants neither direct messaging
+nor access to a peer's database.
+
+See [Nontainer's Commons guide](https://github.com/ashenfad/nontainer/blob/v0.26.0/docs/commons.md)
+for package versions, duplicate names and update checks.
 
 ## The web
 

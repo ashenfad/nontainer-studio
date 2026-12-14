@@ -282,6 +282,11 @@ def detach_setting() -> bool | float:
     return seconds if seconds > 0 else True
 
 
+def commons_enabled() -> bool:
+    """The local executor supports both the mount and managed imports."""
+    return _flag("NONTAINER_STUDIO_COMMONS") and executor_runs_commands()
+
+
 def wsgit_enabled() -> bool:
     """Whether the agent's terminal carries the ``ws-git`` verb:
     ``NONTAINER_STUDIO_WSGIT`` asks for it, and

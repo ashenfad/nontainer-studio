@@ -21,6 +21,7 @@ from typing import Any
 from nontainer import Workspace
 from nontainer.apps import AppRuntime
 from nontainer.calltable import Call, note_parts
+from nontainer.commons import Commons
 from nontainer.errors import SessionIdError
 from nontainer.inbox import Inbox, Note
 
@@ -232,6 +233,9 @@ class Session:
     stop_watch: Any = None
     """The task interrupting the running call after a stop, until the
     turn ends (``turns.stop``)."""
+
+    commons: Commons | None = None
+    """Owns the snapshots borrowed by this workspace and its forks."""
 
     wsgit: bool = False
     """Whether the agent can type ``ws-git`` in this session's terminal:
@@ -480,7 +484,7 @@ class Session:
         return [
             note
             for note in self.inbox.pending()
-            if note.kind != "principal" and not getattr(note, "passive", False)
+            if note.kind != "principal" and not note.passive
         ]
 
     def answers(self) -> list[Note]:

@@ -6,7 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
-- Require nontainer 0.25.0 for shell conditionals, bounded loops, Python CLI support and protection against delayed writes after a failed script.
+- Require nontainer 0.26.0. Enable [Commons](docs/configuration.md#commons)
+  with `NONTAINER_STUDIO_COMMONS=on` for discovery, managed Python libraries
+  and passive update notices in Agno and agex on the local executor.
 
 - New cross-session delegates use the fork source's live app database.
   [Database writes](docs/delegation.md) take effect immediately. Resuming
