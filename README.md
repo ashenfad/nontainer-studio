@@ -43,11 +43,11 @@ ANTHROPIC_API_KEY=... uv run nontainer-studio
 
 The frontend is a committed build — no node needed to run.
 
-For the browser library preview, use the sibling Nontainer checkout
-on `feat/commons-esm`. Nontainer 0.27.0 supports Python libraries only.
+To share Python packages and browser libraries between local sessions,
+[enable Commons](docs/configuration.md#commons).
 
 ```sh
-NONTAINER_STUDIO_COMMONS=on uv run --with-editable ../nontainer nontainer-studio
+NONTAINER_STUDIO_COMMONS=on uv run nontainer-studio
 ```
 
 Before using schedules, upgrade every writer sharing the store to

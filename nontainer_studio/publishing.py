@@ -18,8 +18,7 @@ from nontainer import (
     Ref,
     Workspace,
 )
-from nontainer import apps as sdk_apps
-from nontainer.apps import mint_token
+from nontainer.apps import browser_paths, mint_token
 from nontainer.apps.dispatch import PUBLISH_EXCLUDE
 from nontainer.errors import WorkspaceError
 
@@ -640,12 +639,8 @@ class PublishingMixin:
             # nothing under `app/` — is a ValueError and leaves as one,
             # so the route answers 400; a WorkspaceError is the store's
             # own state and keeps its 500.
-            libraries = getattr(self.apps, "browser_libraries", None)
-            paths = (
-                sdk_apps.browser_paths(session.ws, libraries)
-                if libraries
-                else ("app/",)
-            )
+            libraries = self.apps.browser_libraries
+            paths = browser_paths(session.ws, libraries) if libraries else ("app/",)
             if len(paths) > 1:
                 root = f"{session.ws.root}/app"
                 fs = session.ws.files.fs
@@ -980,14 +975,10 @@ class PublishingMixin:
         return versions[-1] if versions else None
 
     def _browser_files(self, ws: Workspace) -> set[str]:
-        libraries = getattr(self.apps, "browser_libraries", None)
+        libraries = self.apps.browser_libraries
         if not libraries:
             return set()
-        return {
-            f"{ws.root}/{p}"
-            for p in sdk_apps.browser_paths(ws, libraries)
-            if p != "app/"
-        }
+        return {f"{ws.root}/{p}" for p in browser_paths(ws, libraries) if p != "app/"}
 
     def _changed_since(self, session: Session, row: dict) -> dict:
         """The distance between a session's app files and the NEWEST
@@ -1046,7 +1037,7 @@ class PublishingMixin:
         )
         added, removed = set(diff.added), set(diff.removed)
         roots = tuple(f"{session.ws.root}/{name}/" for name in ("shared", "vendor"))
-        if getattr(self.apps, "browser_libraries", None) and any(
+        if self.apps.browser_libraries and any(
             path.startswith(roots) for path in (added | removed | diff.modified)
         ):
             # Adding/removing an entry point also changes exposure of helpers
@@ -1206,7 +1197,7 @@ class PublishingMixin:
             raise ValueError(f"this app has no version {since!r}")
         path = posixpath.normpath(path)
         app_file = path.startswith(f"{session.ws.root}/app/")
-        if not app_file and not getattr(self.apps, "browser_libraries", None):
+        if not app_file and not self.apps.browser_libraries:
             raise KeyError(f"{path!r} is not an app file")
         with self._version_tree(token, since) as tree:
             if tree is None:
