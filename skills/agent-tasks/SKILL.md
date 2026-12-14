@@ -92,10 +92,21 @@ yours rejects that answer, the check is right and the test is wrong:
 type the field (above) or assert the rejection; never loosen the check
 to suit the stand-in.
 
+<!--if:commands-->
+In `ws-pytest`, `test_app` and `ws-curl --env test`, Studio supplies
+`agex_stand_in` and the test database automatically. Use
+`call("triage", "POST", json={"report": "Stuck button"})` in a test with
+`from host import call`.
+
+Only with permission to spend a model call, try the real task once in
+`run_python` on a sample input. Keep it independent of live writes.
+<!--endif-->
+<!--if:no-commands-->
 - ws-pytest: `call('triage', 'POST', json={...}, db=testdb, agex=agex_stand_in)`,
   with `from host import call, testdb, agex_stand_in`.
 - test_app: `test_app(actions, bind={"db": "testdb", "agex": "agex_stand_in"})`.
 
 Only with permission to spend a model call, try the real task once.
 Remove just the `agex` binding and keep trial writes on `testdb`.
+<!--endif-->
 Report whether you used a stand-in or also tested the real task.

@@ -1,7 +1,7 @@
 """Serve GET and POST at api/scores.
 
 The app and all its published versions share a live SQLite database.
-Use a testdb binding for trial writes.
+See host/references/database.md in the app guide for trial writes.
 
 Two facts decide how this is written:
 

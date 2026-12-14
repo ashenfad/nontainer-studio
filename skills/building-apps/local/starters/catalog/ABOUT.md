@@ -13,7 +13,7 @@ if every missed day needs a row. It needs no page or public endpoint.
 cp -r skills/building-apps/starters/catalog/app skills/building-apps/starters/catalog/tests .
 ws-pytest -v
 ws-app-cron list
-ws-app-cron run catalog 2030-01-02T02:00Z
+ws-app-cron test catalog 2030-01-02T02:00Z
 ```
 
 The test seeds three items in testdb. Confirm the response says two for

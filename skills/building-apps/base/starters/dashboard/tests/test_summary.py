@@ -1,38 +1,12 @@
-"""Run ws-pytest -v to create sample data and exercise the dashboard.
+"""After python tests/seed_dashboard.py, run ws-pytest -v.
 
-Once you switch to real data, replace the fixture and assertions.
-Never overwrite existing rows with the example dataset.
+Replace these assertions when you switch to real data.
 """
-
-import os
-
-import pandas as pd
 
 from host import call
 
-DATA = "/workspace/app/data/records.parquet"
-
-# Small and known, and deliberately not tidy: one row has a null value,
-# which has to reach the page as null.
-ROWS = [
-    {"category": "a", "region": "north", "year": 2023, "value": 10.0},
-    {"category": "a", "region": "south", "year": 2024, "value": 20.0},
-    {"category": "b", "region": "north", "year": 2024, "value": 30.0},
-    {"category": "b", "region": "south", "year": 2024, "value": None},
-]
-
-
-def _seed():
-    """Write the parquet the handler reads. The directory first —
-    to_parquet will not create it, and fails with 'Cannot save file
-    into a non-existent directory'."""
-    os.makedirs(os.path.dirname(DATA), exist_ok=True)
-    if not os.path.exists(DATA):
-        pd.DataFrame(ROWS).to_parquet(DATA)
-
 
 def test_summary_returns_chart_ready_json():
-    _seed()
 
     resp = call("summary")
 
@@ -55,7 +29,6 @@ def test_summary_returns_chart_ready_json():
 
 
 def test_a_filter_that_matches_nothing_is_not_an_error():
-    _seed()
 
     resp = call("summary", params={"category": "a", "region": "east"})
 
@@ -73,7 +46,6 @@ def test_an_unknown_category_is_a_400():
     """The sad path. `raise HttpError(400, ...)` in the handler arrives
     here as a status, and the message rides in the JSON body the
     frontend's res.json() reads."""
-    _seed()
 
     resp = call("summary", params={"category": "nope"})
 
