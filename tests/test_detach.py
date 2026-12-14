@@ -12,7 +12,7 @@ import zlib
 from types import SimpleNamespace
 
 import pytest
-from nontainer.inbox import WAKE_HINT, Note, NoteImage
+from nontainer.inbox import WAKE_HINT, NoteImage
 from nontainer.turns import DeliveredNote
 from starlette.testclient import TestClient
 
@@ -783,9 +783,6 @@ def test_a_background_stop_stops_its_fork_s_task_helpers(registry, monkeypatch):
     assert seen == [(session.ws, {"s1-t1"})]
 
 
-@pytest.mark.skipif(
-    not hasattr(Note, "passive"), reason="needs local passive inbox support"
-)
 def test_passive_session_note_never_starts_a_turn(registry):
     from nontainer_studio.drivers import AgnoDriver
 

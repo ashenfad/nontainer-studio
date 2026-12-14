@@ -69,6 +69,30 @@ def test_both_grants_required(studio):
     assert home.ws.files.read("status") == b"ready\n"
 
 
+def test_workspace_schedule_gets_fresh_commons_but_publication_does_not(
+    studio, monkeypatch
+):
+    client, registry = studio
+    monkeypatch.setenv("NONTAINER_STUDIO_COMMONS", "on")
+    owner = registry.open("owner")
+    home = registry.open("home")
+    owner.ws.files.write("shared/slots/ABOUT.md", "old")
+    read = "cat /commons/slots/ABOUT.md"
+    assert home.ws.terminal(read).stdout == "old"
+    owner.ws.files.write("shared/slots/ABOUT.md", "new")
+    define(home, f"{read} > seen")
+    result = client.post(URL + "/run").json()
+    assert result["state"] == "ok", result
+    assert home.ws.files.read("seen") == b"new"
+    assert home.ws.terminal(read).stdout == "old"
+
+    home.ws.files.write("app/index.html", "hello")
+    published = registry.resolve(registry.publish("home")["token"])
+    assert "ws-commons" not in published.runtime.commands
+    assert "ws-lib" not in published.runtime.commands
+    assert not published.files.fs.exists("/commons/slots/ABOUT.md")
+
+
 def test_only_real_workspace_runs_get_the_grant(studio):
     client, registry = studio
     home = registry.open("home")

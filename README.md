@@ -17,6 +17,9 @@ branch as the files, so the two never disagree about what happened.
 - **Schedules.** Run workspace commands with the browser closed, or
   [publish a scheduled app](docs/apps.md#running-scheduled-apps) that
   keeps running after its authoring session is deleted.
+- **[Commons](docs/configuration.md#commons).** Opt in to sharing notes,
+  skills and pinned Python libraries across your sessions. Library changes
+  reach consumers on their next turn.
 - **Queue a message while it works.** The composer stays open, and a
   message sent mid-turn reaches the agent appended to its next tool
   result rather than interrupting it.

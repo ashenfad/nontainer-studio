@@ -601,7 +601,7 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
                     scheduled
                     and message is None
                     and not reports
-                    and all(getattr(note, "passive", False) for note in scheduled)
+                    and all(note.passive for note in scheduled)
                 ):
                     session.inbox._requeue(attempt=attempt)
                     break
@@ -904,8 +904,7 @@ async def _one_turn(
         if answers:
             wake_message = delegates.WAKE_MESSAGE
         elif any(note.origin for note in others) and all(
-            (note.hold and note.origin) or getattr(note, "passive", False)
-            for note in others
+            (note.hold and note.origin) or note.passive for note in others
         ):
             wake_message = SCHEDULE_WAKE_MESSAGE
         else:
