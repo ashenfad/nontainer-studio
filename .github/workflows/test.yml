@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [ main ]
 
+# Remove these pins when the published dependency floors include both changes.
+env:
+  SDK: "nontainer @ git+https://github.com/ashenfad/nontainer.git@0ef699ad5acc7717526a22092c92bc5060424ea6"
+  AGEX: "agex @ git+https://github.com/ashenfad/agex.git@ec0ed1e12de20881510470a2fc4ca8ed9e31d9b7"
+
 jobs:
   # The python matrix: no browser, no node — every test that needs one
   # skips cleanly without chromium, so this stays fast and the `browser`
@@ -31,7 +36,7 @@ jobs:
       run: |
         # [dud] too: its subprocess rung needs no hypervisor and no guest
         # image, so the host-object smoke test runs on both runners.
-        uv pip install --system -e ".[dev,dud]"
+        uv pip install --system -e ".[dev,dud]" "$SDK" "$AGEX"
 
     # For tests/stuck.py: a test whose wait for a turn gives up dumps the
     # sandbox workers' own stacks too, which py-spy can read on Linux.
@@ -62,7 +67,7 @@ jobs:
       run: |
         uv build
         uv venv --python 3.12
-        uv pip install dist/*.whl
+        uv pip install dist/*.whl "$SDK"
         .venv/bin/python -I scripts/check_wheel.py
 
   # Everything that needs a browser, in one job against the COMMITTED
@@ -85,7 +90,7 @@ jobs:
     - uses: astral-sh/setup-uv@v6
 
     - name: Install dependencies
-      run: uv pip install --system -e ".[dev]" py-spy
+      run: uv pip install --system -e ".[dev]" py-spy "$SDK" "$AGEX"
 
     - name: Install Playwright browser
       run: python -m playwright install --with-deps chromium
