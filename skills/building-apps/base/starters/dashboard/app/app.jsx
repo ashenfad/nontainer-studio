@@ -1,6 +1,6 @@
 // Reference frontend, half two of two: filters -> fetch -> stats, chart,
-// table, dialog. Copy this AND app.html AND format.js, which it imports;
-// it pairs with api-handler.py.
+// table, dialog. Copy this AND index.html AND format.js, which it imports;
+// it pairs with api/summary.py.
 //
 // This is a WORKING FILE, not an illustration. Copy it, then cut it down
 // to your data — rename the columns, delete the parts you don't need.

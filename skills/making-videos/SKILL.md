@@ -48,7 +48,7 @@ carrying its own narration: the shape to copy when a video is split into
 files (**Scenes in separate files**, below).
 
 What `vendor/` holds is listed in
-`/workspace/skills/building-apps/references/vendor.md`. For video:
+`/workspace/skills/building-apps/host/references/vendor.md`. For video:
 `hyperframes.runtime.js`, `hyperframes-player.js` and `anime.min.js`.
 Two guides adapted from HyperFrames go deeper than this page:
 

@@ -1,26 +1,7 @@
-"""Reference handler — filtered aggregates as chart-ready JSON.
+"""Serve filtered aggregates from a prepared parquet file.
 
-Copy to /workspace/app/api/summary.py and it serves GET /api/summary.
-The route is the filename WITHOUT the `.py` — the frontend fetches
-`api/summary`, never `api/summary.py`. The get/post/put/delete
-functions are the verbs, so a SECOND endpoint is a SECOND FILE, not
-another branch in here. `Request`, `Response` and `HttpError` are
-already in scope; do not import them.
-
-Two facts decide how this is written:
-
-1. The handler source is re-executed on EVERY request. Module-level
-   state does NOT survive between requests — a `_DF = None` lazy cache
-   reloads every single time. So keep the per-request read cheap:
-   parquet with an explicit column list, never a re-parse of the
-   original CSV.
-
-2. A GET's `cache` is READ-ONLY (writing from a GET raises, and you get
-   a 500). Anything too expensive to redo per request belongs in
-   `cache`, written ahead of time from run_python:
-
-       cache['summary_options'] = {...}     # in run_python, once
-       opts = cache.get('summary_options')  # here, every request
+The handler runs for each request. Precompute costly transformations
+once under app/data/ so the result travels with the published app.
 """
 
 import pandas as pd

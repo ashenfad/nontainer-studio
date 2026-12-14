@@ -138,7 +138,7 @@ npm i --no-audit --no-fund --silent \
 # icon — and covers what an agent actually reaches for.
 #
 # The cost of curating is that a name outside the list fails, so the
-# list is not a private detail: skills/building-apps/SKILL.md prints it
+# list is not a private detail: the building-apps vendor inventory lists it
 # for the agent, and a test asserts the two agree by reading the built
 # bundle's exports. Adding an icon here means adding it there.
 ICONS="Add Delete Edit Save Close Check Clear Search FilterList Sort Refresh Download Upload

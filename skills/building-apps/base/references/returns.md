@@ -1,23 +1,8 @@
-# Returns and requests: the whole contract
+# Tables, Arrow and downloads in Studio
 
-Read this before an endpoint returns more than a few thousand rows, a
-file download, or anything that isn't JSON. SKILL.md has the common
-case; this has the rest, with examples checked against this version.
-
-## What a handler can return
-
-| return | response |
-|---|---|
-| `dict` / `list` | JSON 200, encoded by the rules below |
-| a table: `DataFrame`, `Series`, pyarrow `Table` | JSON rows, or an Arrow stream when the request asks for one |
-| `str` | text |
-| `bytes` | `application/octet-stream`; wrap in `Response` to name the type |
-| `None` | 204, no body |
-| `Response(status=, body=, headers=)` | any of the above with your status and headers |
-| `raise HttpError(404, "why")` | `{"error": "why"}` with that status; 4xx/5xx only |
-
-Anything else is a 500. So is `HttpError(302, ...)`: redirects and
-other statuses go through `Response(status=...)`.
+For the common response types see `references/returns.md`. Studio also
+supports DataFrames, Series and PyArrow tables. Clients can request JSON
+rows or an Arrow stream.
 
 JSON encoding handles the data stack at any depth, so return values as
 they are, with no casting:
