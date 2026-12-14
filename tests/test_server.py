@@ -90,10 +90,9 @@ class GatedAgent(FakeAgent):
 
 @pytest.fixture(autouse=True)
 def knobs_off(monkeypatch):
-    """Every test in this file runs the studio as it ships: the `ws-git`
-    verb and the `sessions` tool are both withheld from the agent unless
-    a test says otherwise. Said out loud rather than inherited from
-    whatever the machine running the tests happens to export."""
+    """Start with Studio's defaults even when the developer running the
+    tests has enabled versioning, delegation or Commons locally."""
+    monkeypatch.delenv("NONTAINER_STUDIO_COMMONS", raising=False)
     monkeypatch.delenv("NONTAINER_STUDIO_WSGIT", raising=False)
     monkeypatch.delenv("NONTAINER_STUDIO_SESSIONS", raising=False)
 

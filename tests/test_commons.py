@@ -92,6 +92,7 @@ def test_installed_library_and_passive_update(registry):
     reader = registry.open("reader")
     assert Commons.primer in loops.instructions(reader)
     assert "ws-sessions" not in reader.ws.runtime.commands
+    assert "sessions" not in loops.tool_names(reader)
     offer(owner)
     command = "python -c 'from slots import summary; print(summary)'"
     assert "Initial availability" in terminal(owner, command)
