@@ -173,7 +173,7 @@ def test_the_brief_says_the_db_is_the_parents_store(registry):
     answer = _delegate(registry, parent, WRITE_A_NOTE)
     child = registry.open(answer.branch)
     asked = next(e for e in child.events if e["type"] == "user")
-    assert "Your `db` is `boss`'s own store, not a copy" in asked["text"]
+    assert "Your `db` is `boss`'s live store" in asked["text"]
     assert "call(..., db=testdb)" in asked["text"]
 
 
@@ -274,6 +274,91 @@ def test_a_fresh_delegate_is_not_told_about_a_conversation(registry):
     child = registry.open(answer.branch)
     asked = next(e for e in child.events if e["type"] == "user")
     assert "The conversation above" not in asked["text"]
+
+
+def test_terminal_calendar_fork_reads_live_source_only(registry, monkeypatch):
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
+    source = registry.open("calendar")
+    source.db.execute("CREATE TABLE events(title TEXT)")
+    source.db.execute("INSERT INTO events VALUES ('Team sync'), ('Dentist')")
+    asker = registry.open("planner")
+    task = '!tool run_python {"code":"print(db.query(\'SELECT title FROM events\'))"}\n!text Read.'
+    command = "ws-sessions ask --wait --name check --fork-from calendar " + shlex.quote(
+        task
+    )
+    events = _turn(asker, _terminal(command))
+    assert "Read." in _tool_results(events, "terminal")[0]
+    child = registry.open("planner.check")
+    result = _tool_results(child.events, "run_python")[0]
+    assert "Team sync" in result and "Dentist" in result
+    assert "Your `db` is `calendar`'s live store" in loops.sent(child)
+    assert child.db is source.db and registry.parent_of(child.name) == "planner"
+    assert not asker.db.query("SELECT name FROM sqlite_master WHERE name='events'")
+
+
+def test_historical_fork_uses_live_db_and_keeps_it_on_resume(tmp_path):
+    reg = _reborn(tmp_path)
+    try:
+        source = reg.open("maker")
+        source.ws.files.write("version", "old")
+        old = source.ws.head
+        source.ws.files.write("version", "new")
+        source.db.execute("CREATE TABLE events(title TEXT)")
+        source.db.execute("INSERT INTO events VALUES ('live')")
+        asker = reg.open("boss")
+        answer = _delegate(
+            reg,
+            asker,
+            "!text First.",
+            name="scout",
+            fork_from=f"maker@{old}",
+            inherit="fresh",
+        )
+        child = reg.open(answer.branch)
+        assert child.ws.files.read("version") == b"old"
+        assert child.db is source.db
+        reg.release(child.name)
+        reg.delete(source)
+        reg.sweep_dbs()
+        reg.open("maker").db.execute("CREATE TABLE unrelated(n INT)")
+    finally:
+        reg.close()
+    reg = _reborn(tmp_path)
+    try:
+        asker = reg.open("boss")
+        answer = _delegate(reg, asker, "!text Again.", resume="scout")
+        assert answer.status == "answered"
+        child = reg.open("boss.scout")
+        assert child.db.query("SELECT title FROM events") == [("live",)]
+        assert child.db is not reg.open("maker").db and child.db is not asker.db
+    finally:
+        reg.close()
+
+
+def test_publication_fork_after_author_deletion(registry):
+    source = registry.open("maker")
+    source.db.execute("CREATE TABLE events(title TEXT)")
+    pub = _make_app(registry, source, "Agenda")
+    registry.delete(source)
+    asker = registry.open("boss")
+    answer = _delegate(registry, asker, "!text Checking.", fork_from=pub["origin"])
+    assert answer.status == "answered"
+    child = registry.open(answer.branch)
+    assert child.db is not asker.db
+    assert child.db.query("SELECT title FROM events") == []
+    assert pub["origin"] in loops.sent(child)
+
+
+def test_unowned_tag_does_not_fall_back_to_asker(registry):
+    from nontainer import Ref
+
+    source = registry.open("maker")
+    registry._store.tags.add(Ref("maker", source.ws.head), "unowned")
+    asker = registry.open("boss")
+    answer = _delegate(registry, asker, "!text Wrong store.", fork_from="unowned")
+    assert answer.status == "failed"
+    assert "No live database" in str(answer)
+    assert not registry.delegates_of("boss")
 
 
 def test_a_delegate_and_its_parent_share_one_db(registry):
@@ -1005,7 +1090,7 @@ def test_the_others_action_lists_the_other_sessions_by_title(registry, monkeypat
     _delegate(registry, bob, "!text Looked.")  # bob.<pet>: not a row
 
     lines = _tool_results(_turn(boss, OTHERS), "sessions")[0].splitlines()
-    assert lines[0].endswith("fork_from=<name> asks one about its work:")
+    assert lines[0].endswith("fork_from=<name> forks its files and shares its live db:")
     assert lines[1] == "- bob: County scraper (just now, 1 delegate)"
     assert lines[2] == "- alice: Revenue dashboard (just now)"
     assert lines[3] == (

@@ -100,8 +100,9 @@ UNIT_TEST_PRIMER = (
 DELEGATE_STARTS = (
     "A delegate starts from your tree as it is the moment you ask, "
     "committed or not: write the files it should build against first, and "
-    "put the contract in the task as well. It shares your `db` rather than "
-    "a copy, and its brief tells it to test with `testdb`. `inherit` "
+    "put the contract in the task as well. It shares your `db` by default. "
+    "With `fork_from`, it uses the source session's or "
+    "published app's live `db`, even at an older commit. Tests use `testdb`. `inherit` "
     'decides which conversation it starts with. "fresh", the default for a '
     "delegate of yours, is none, so the task carries the context — right "
     'for a separable piece built to a contract. "full" is this conversation '
@@ -196,6 +197,9 @@ TERMINAL_DELEGATION = (
     "Use `ws-studio others` for sessions and `ws-studio published` for app origin "
     "tags. `ws-sessions ask --fork-from REF 'task'` starts there with that "
     "conversation unless you pass --inherit fresh. Use --resume NAME to follow up. "
+    "Delegates share your live db by default. --fork-from uses the source "
+    "session's or published app's live db, even with older files or a fresh "
+    "conversation. Writes take effect immediately. Test with testdb. "
     "Review the branch with ws-git before merging.\n"
     "For multiline tasks or text containing quotes, use a quoted heredoc "
     "to preserve literal text.\n"
@@ -415,7 +419,7 @@ def _render_others(rows: list[dict], now: float, *, terminal: bool = False) -> s
     fork = "--fork-from NAME" if terminal else "fork_from=<name>"
     lines = [
         "The human's other sessions, most recently active first — "
-        f"name: title (last active). {fork} asks one about its work:"
+        f"name: title (last active). {fork} forks its files and shares its live db:"
     ]
     for row in rows[:OTHERS_SHOWN]:
         title = row["title"] if row["title"] != DEFAULT_TITLE else "(untitled)"

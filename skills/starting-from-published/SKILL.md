@@ -40,7 +40,7 @@ ws-git diff <tag>                   # what yours already differs by
 name `app/` for the app alone and narrower paths when you want one
 handler or one frontend file.
 
-## Or ask the agent that built it
+## Or fork a delegate from the app
 
 ```
 <!--if:terminal-delegation-->
@@ -61,6 +61,8 @@ A delegate forked at the tag gets that session's tree at publication.
 `inherit="fresh"` for the files alone.
 <!--endif-->
 
-Either way the delegate works on a branch of its own, and its answer
+Both modes give the delegate the app's **live** `db`. Its database
+writes are immediate, even on an older version. Use `testdb` for trials.
+The delegate works on a branch of its own, and its answer
 and branch come back to you; nothing it writes touches your files until
 you merge or check out.
