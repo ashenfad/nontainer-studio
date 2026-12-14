@@ -1,6 +1,4 @@
-"""Reference ws-pytest file for api-scores.py, as copied to
-/workspace/app/api/scores.py. Copy this one to
-/workspace/tests/test_scores.py and run `ws-pytest -v`.
+"""Exercise the scores endpoint with ws-pytest -v.
 
 A handler that keeps state in `db` is tested against `testdb`: a second
 store with the same three methods, empty and in memory. `testdb.reset()`

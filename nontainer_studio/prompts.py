@@ -38,7 +38,7 @@ so it has to agree with the rule the run_python primer states."""
 
 FRONTEND_NOTES = """\
 Use local vendor/ assets only, never a CDN. See the building-apps skill's
-references/vendor.md for the inventory, icons and fonts. For React + MUI,
+host/references/vendor.md for the inventory, icons and fonts. For React + MUI,
 put JSX in __WS__/app/app.jsx and add to the HTML:
 
     <div id="root"></div>
@@ -50,7 +50,7 @@ Only that entry gets compiled. Use .js for helpers and bare imports
 <ThemeProvider theme={theme}> and <CssBaseline />. Plain pages use
 vendor/theme.css. Load Plotly and Tailwind with script tags for
 vendor/plotly.min.js and vendor/tailwind.js as needed.
-For thousands of rows or downloads, read references/returns.md first
+For thousands of rows or downloads, read host/references/returns.md first
 (Arrow streams via `import { tableFromIPC } from 'apache-arrow'`).
 For video read making-videos first. Use vendor/hyperframes-player.js
 with CSS or Anime.js. No GSAP or MP4 export.

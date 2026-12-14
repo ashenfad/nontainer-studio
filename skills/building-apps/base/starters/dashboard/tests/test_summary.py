@@ -1,36 +1,7 @@
-"""Reference ws-pytest file for api-handler.py, as copied to
-app/api/summary.py. Copy to /workspace/tests/test_summary.py and run
-`ws-pytest -v`.
+"""Run ws-pytest -v to create sample data and exercise the dashboard.
 
-tests/, NEVER under app/: app/ is what publishes, so a test file under
-it ships with the app and is fetchable from it.
-
-A bare `ws-pytest` collects `test_*.py` under tests/ only, so this
-reference never runs where it sits; copied to tests/test_summary.py, it
-does. The hyphen in its name keeps it out of a run pointed at the
-skills directory too, since a reference that ran itself would seed the
-parquet below into whatever app the session is building.
-
-`call` reaches a handler the way a request does — the same envelope, so
-`raise HttpError(400, ...)` comes back as `.status == 400` instead of
-raising. It comes from `host`, like `db`; `Request`, `Response` and
-`HttpError` are in scope without an import. The handler name is a literal
-string because the handler is composed into this program before the
-test runs, so a computed name cannot be resolved in time. What comes
-back has `.status`, `.json`, `.text`, `.headers` and `.ok` — `.json` is
-a property, not a method.
-
-`call` runs against whatever the session binds, so a handler reading
-`from host import db` reads the real db: seed the rows, call, assert.
-Substituting a fake (`call('summary', db=fake)`) is the option when a
-test wants isolation, and it is refused for a name the handler never
-reads — a fake nothing reads proves nothing.
-
-There are no fixtures and no conftest here: setup is the test's own
-code. This handler's setup is the parquet it reads, which `_seed()`
-writes. THAT FILE IS THIS APP'S DATA — once the app reads real data,
-delete `_seed()` and assert against what is there, or the test run
-overwrites the app's parquet every time.
+Once you switch to real data, replace the fixture and assertions.
+Never overwrite existing rows with the example dataset.
 """
 
 import os
@@ -56,7 +27,8 @@ def _seed():
     to_parquet will not create it, and fails with 'Cannot save file
     into a non-existent directory'."""
     os.makedirs(os.path.dirname(DATA), exist_ok=True)
-    pd.DataFrame(ROWS).to_parquet(DATA)
+    if not os.path.exists(DATA):
+        pd.DataFrame(ROWS).to_parquet(DATA)
 
 
 def test_summary_returns_chart_ready_json():

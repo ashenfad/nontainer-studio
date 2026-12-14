@@ -612,7 +612,7 @@ def test_starter_skills_are_mounted_read_only(studio):
     client.post("/api/sessions", json={"name": "s1"})
     files = client.get("/api/sessions/s1/files").json()["files"]
     assert "/workspace/skills/building-apps/SKILL.md" in files
-    assert "/workspace/skills/building-apps/references/app.jsx" in files
+    assert "/workspace/skills/building-apps/starters/dashboard/app/app.jsx" in files
 
     ws = registry.get("s1").ws
     with pytest.raises(PermissionError):
@@ -1153,9 +1153,7 @@ def test_shared_backend_code_lives_under_app(studio, tmp_path):
     finally:
         reborn.close()
 
-    skill = (
-        Path(__file__).parent.parent / "skills" / "building-apps" / "SKILL.md"
-    ).read_text()
+    skill = _app_guide()
     assert "app/api/_shared.py" in skill
     assert "from app.api._shared import fn" in skill
     assert "/helpers/<mod>.py" not in skill
@@ -6073,17 +6071,31 @@ def get(req):
 """
 
 
+def _app_guide():
+    return sessions_mod.Registry._starter_files(commands=True, wsgit=False)[
+        "building-apps/SKILL.md"
+    ].decode()
+
+
 def _reference_app(studio):
     """The reference set, copied verbatim into a session the way an agent
-    would, over a stand-in for api-handler.py that needs no parquet."""
-    refs = Path(__file__).parent.parent / "skills" / "building-apps" / "references"
+    would, over a stand-in for api/summary.py that needs no parquet."""
     client, registry = studio
     client.post("/api/sessions", json={"name": "s1"})
     ws = registry.get("s1").ws
     ws.files.fs.makedirs("/workspace/app/api", exist_ok=True)
-    ws.files.fs.write("/workspace/app/index.html", (refs / "app.html").read_bytes())
-    ws.files.fs.write("/workspace/app/app.jsx", (refs / "app.jsx").read_bytes())
-    ws.files.fs.write("/workspace/app/format.js", (refs / "format.js").read_bytes())
+    ws.files.fs.write(
+        "/workspace/app/index.html",
+        ws.files.read("skills/building-apps/starters/dashboard/app/index.html"),
+    )
+    ws.files.fs.write(
+        "/workspace/app/app.jsx",
+        ws.files.read("skills/building-apps/starters/dashboard/app/app.jsx"),
+    )
+    ws.files.fs.write(
+        "/workspace/app/format.js",
+        ws.files.read("skills/building-apps/starters/dashboard/app/format.js"),
+    )
     ws.files.fs.write("/workspace/app/api/summary.py", REFERENCE_HANDLER)
     ws.commit()
     return registry.get("s1")
@@ -6506,7 +6518,7 @@ def test_the_notes_name_both_theme_spellings(studio):
 
 
 def test_the_reference_handler_survives_nulls(studio):
-    """api-handler.py is a working file too, and it returns its data
+    """api/summary.py is a working file too, and it returns its data
     as pandas hands it over, with no casts: nulls in a string column,
     a numeric one, and an all-null mean all go out as null.
 
@@ -6514,7 +6526,6 @@ def test_the_reference_handler_survives_nulls(studio):
     bare NaN in the body would be a 200 that only fails in res.json(),
     looking fine from every angle except a rendered page."""
     pytest.importorskip("pandas")
-    refs = Path(__file__).parent.parent / "skills" / "building-apps" / "references"
     client, registry = studio
     client.post("/api/sessions", json={"name": "s1"})
     session = registry.get("s1")
@@ -6530,7 +6541,8 @@ def test_the_reference_handler_survives_nulls(studio):
         ').to_parquet("/workspace/app/data/records.parquet")\n'
     )
     ws.files.fs.write(
-        "/workspace/app/api/summary.py", (refs / "api-handler.py").read_bytes()
+        "/workspace/app/api/summary.py",
+        ws.files.read("skills/building-apps/starters/dashboard/app/api/summary.py"),
     )
 
     response = session.runtime.dispatch(nt_request("GET", "/api/summary"))
@@ -6580,10 +6592,10 @@ def test_the_skill_lists_exactly_the_icons_that_exist():
     the skill's own authority behind it."""
     root = Path(__file__).parent.parent
     bundled = _module_exports(root / "nontainer_studio" / "appassets" / "icons.min.js")
-    skill_dir = root / "skills" / "building-apps"
-    vendor = (skill_dir / "references" / "vendor.md").read_text()
-    skill = (skill_dir / "SKILL.md").read_text()
-    assert "only the names in `references/vendor.md`" in skill
+    files = sessions_mod.Registry._starter_files(commands=True, wsgit=False)
+    vendor = files["building-apps/host/references/vendor.md"].decode()
+    skill = files["building-apps/SKILL.md"].decode()
+    assert "only the names in `host/references/vendor.md`" in skill
 
     block = re.search(r"```\n(Add ArrowBack.*?)\n```", vendor, re.S)
     assert block, "the icon manifest is gone from references/vendor.md"
@@ -6675,7 +6687,6 @@ def test_the_reference_handler_survives_a_null_year(studio):
     never shows it, while the table's rows carry it. The row goes out
     with year null and the rest of the sample still reads as years."""
     pytest.importorskip("pandas")
-    refs = Path(__file__).parent.parent / "skills" / "building-apps" / "references"
     client, registry = studio
     client.post("/api/sessions", json={"name": "s1"})
     session = registry.get("s1")
@@ -6689,7 +6700,8 @@ def test_the_reference_handler_survives_a_null_year(studio):
         ').to_parquet("/workspace/app/data/records.parquet")\n'
     )
     ws.files.fs.write(
-        "/workspace/app/api/summary.py", (refs / "api-handler.py").read_bytes()
+        "/workspace/app/api/summary.py",
+        ws.files.read("skills/building-apps/starters/dashboard/app/api/summary.py"),
     )
 
     response = session.runtime.dispatch(nt_request("GET", "/api/summary"))
@@ -6719,7 +6731,7 @@ def test_scheduled_app_in_a_terminal_call(scripted):
     testdb = session.ws.runtime.python_config.host_objects["testdb"]
     testdb.execute("CREATE TABLE catalog(title TEXT, added_day TEXT)")
     testdb.execute("INSERT INTO catalog VALUES ('Paper', '2030-01-01')")
-    refs = "/workspace/skills/building-apps/references/catalog"
+    refs = "/workspace/skills/building-apps/starters/catalog/app/api"
     output = _terminal(
         client,
         "s1",
@@ -6736,59 +6748,81 @@ def test_seed_example_only_writes_to_testdb(studio):
     _, registry = studio
     session = registry.open("seed")
     ws = session.ws
-    refs = "skills/building-apps/references"
-    ws.files.write("app/api/scores.py", ws.files.read(f"{refs}/api-scores.py"))
-    guide = ws.files.read(f"{refs}/testing.md").decode()
+    guide_root = "skills/building-apps"
+    ws.files.write(
+        "app/api/scores.py",
+        ws.files.read(f"{guide_root}/starters/scores/app/api/scores.py"),
+    )
+    guide = ws.files.read(f"{guide_root}/host/references/database.md").decode()
     sample = guide.split("**Seed through", 1)[1].split("```sh", 1)[1].split("```", 1)[0]
     result = ws.terminal(sample)
     assert result.exit_code == 0 and "Ada" in result.stdout, result
     assert not session.db.query("SELECT name FROM sqlite_master WHERE name='scores'")
 
 
-def test_the_reference_tests_pass_against_the_reference_app(scripted):
-    """The templates, run. `test-summary.py` and `format.test.js` are
-    copied into sessions by agents who then adapt them, so a template
-    that no longer passes against the handler and module it was written
-    for is worse than no template: it teaches a spelling that fails and
-    costs the turn that discovers it.
+def test_dashboard_example_never_replaces_an_existing_dataset(studio):
+    _, registry = studio
+    ws = registry.open("existing-data").ws
+    guide = ws.files.read("skills/building-apps/SKILL.md").decode()
+    (command,) = re.findall(r"^cp -r .+$", guide, re.M)
+    assert ws.terminal(command).exit_code == 0
+    path = "app/data/records.parquet"
+    ws.files.write(path, b"existing data")
+    # The sample assertions cannot pass against this file. They must fail
+    # rather than making the example pass by overwriting the user's input.
+    result = ws.terminal("ws-pytest -v")
+    assert result.exit_code != 0
+    assert ws.files.read(path) == b"existing data"
 
-    Everything the pair needs is here — the parquet is written by the
-    Python template's own `_seed()`, since ws-pytest has no fixtures and
-    setup is the test's own code."""
+
+def test_scores_starter_runs_against_test_store(studio):
+    _, registry = studio
+    session = registry.open("scores")
+    ws = session.ws
+    about = ws.files.read("skills/building-apps/starters/scores/ABOUT.md").decode()
+    (command,) = re.findall(r"^cp -r .+$", about, re.M)
+    result = ws.terminal(command)
+    assert result.exit_code == 0, result
+    checks = ws.terminal("ws-pytest -v")
+    assert checks.exit_code == 0 and "5 passed" in checks.stdout, checks
+    assert not session.db.query("SELECT name FROM sqlite_master WHERE name='scores'")
+
+
+def test_the_reference_tests_pass_against_the_reference_app(scripted):
+    """Run the generated copy command, then exercise the copied dashboard."""
     pytest.importorskip("pandas")
     pytest.importorskip("playwright")
-    refs = Path(__file__).parent.parent / "skills" / "building-apps" / "references"
     client, registry = scripted
     client.post("/api/sessions", json={"name": "s1"})
     ws = registry.get("s1").ws
-    ws.files.fs.makedirs("/workspace/app/api", exist_ok=True)
-    ws.files.fs.makedirs("/workspace/tests", exist_ok=True)
-    for src, dest in (
-        ("app.html", "/workspace/app/index.html"),
-        ("app.jsx", "/workspace/app/app.jsx"),
-        ("format.js", "/workspace/app/format.js"),
-        ("api-handler.py", "/workspace/app/api/summary.py"),
-        ("test-summary.py", "/workspace/tests/test_summary.py"),
-        ("format.test.js", "/workspace/tests/format.test.js"),
-        ("api-scores.py", "/workspace/app/api/scores.py"),
-        ("test-scores.py", "/workspace/tests/test_scores.py"),
-    ):
-        ws.files.fs.write(dest, (refs / src).read_bytes())
-    ws.commit()
+    guide = ws.files.read("skills/building-apps/SKILL.md").decode()
+    (command,) = re.findall(r"^cp -r .+$", guide, re.M)
+    result = ws.terminal(command)
+    assert result.exit_code == 0, result
+    assert ws.files.exists("README.md")
+    assert not ws.files.exists("app/api/scores.py")
 
     pytest_out = _terminal(client, "s1", "ws-pytest -v")
-    assert "8 passed" in pytest_out, pytest_out
+    assert "3 passed" in pytest_out, pytest_out
     assert "failed" not in pytest_out, pytest_out
-    # A bare run collects tests/ only, so the seeded skill's own copy is
-    # never run where it sits — a reference that ran itself would seed
-    # its fixture parquet over whatever app the session is building.
-    assert "references/" not in pytest_out, pytest_out
+    # A mounted starter's tests should not produce misplaced-test warnings.
+    assert "building-apps/" not in pytest_out, pytest_out
 
     vitest_out = _terminal(client, "s1", "ws-vitest --reporter=verbose")
     if "unavailable" in vitest_out or "playwright install" in vitest_out:
         pytest.skip(vitest_out)
     assert "19 passed" in vitest_out, vitest_out
+    assert "building-apps/" not in vitest_out, vitest_out
     assert "tests/format.test.js" in vitest_out, vitest_out
+    result = registry.get("s1").runtime.test_app(
+        [
+            {"assert": "document.querySelector('#total').textContent === '4'"},
+            {"assert": "document.querySelector('#chart .plot-container') !== null"},
+            {"select": ["#f-category", "a"]},
+            {"assert": "document.querySelectorAll('#rows tbody tr').length === 2"},
+        ]
+    )
+    assert result.ok, render_test_app(result)
 
 
 def test_the_loader_does_not_mistake_another_stylesheet_for_the_house_one(studio):
@@ -7259,20 +7293,14 @@ def test_no_ttl_no_timer(tmp_path, monkeypatch):
 
 
 def test_the_skill_defines_done_and_ships_the_readme_reference():
-    """An app is done on evidence, not on a summary: the skill's Done
-    section names the three runs whose count lines the report quotes
-    and the README the reference set now carries, and the copy block
-    puts that README at the workspace root, beside app/ rather than in
-    the tree that publishes."""
-    root = Path(__file__).parent.parent / "skills" / "building-apps"
-    skill = (root / "SKILL.md").read_text()
-    done = skill[skill.index("## Done") : skill.index("## Page verification")]
-    assert "Headless jobs skip page and frontend checks" in done
-    assert "Explain any skipped suite" in done
+    files = sessions_mod.Registry._starter_files(commands=True, wsgit=False)
+    skill = files["building-apps/SKILL.md"].decode()
+    assert "Headless jobs skip page checks" in skill
+    assert "explain skipped checks" in skill
     for word in ("test_app", "ws-pytest -v", "ws-vitest", "README.md"):
-        assert word in done
-    assert "references/README.md       /workspace/README.md" in skill
-    readme = (root / "references" / "README.md").read_text()
+        assert word in skill
+    assert "cp -r skills/building-apps/starters/dashboard/README.md" in skill
+    readme = files["building-apps/starters/dashboard/README.md"].decode()
     for section in (
         "## What it does",
         "## Data",
@@ -7294,44 +7322,50 @@ def test_the_rules_that_bite_are_where_a_delegate_reads():
     lines = skill.splitlines()
     head = "\n".join(lines[:100])
     for rule in (
-        "cp /workspace/skills/building-apps/references/app.jsx",
+        "skills/building-apps/starters/dashboard/app",
         "house/theme",
         "@mui/icons-material",
         "ONE `.jsx` file",
         "native: true",
-        "VERB functions",
+        "Define `get(req)`",
         'req.require("n", int)',
-        "Only `app/` publishes",
+        "Only the app tree travels with a publication",
         "`db` is LIVE",
         "never under `app/`",
         "There is no `node`",
         "testdb",
-        "A 500 carries its handler's traceback",
+        "Read the traceback on stderr for a 500",
         "ws-curl",
     ):
         assert rule in head, f"{rule!r} is not in the first 100 lines"
     assert len(lines) <= 160, f"SKILL.md is {len(lines)} lines"
-    for name in ("frontend.md", "handlers.md", "testing.md", "debugging.md"):
-        assert f"references/{name}" in skill
-        assert (
-            Path(__file__).parent.parent
-            / "skills"
-            / "building-apps"
-            / "references"
-            / name
-        ).is_file()
+    for path in (
+        "host/references/frontend.md",
+        "host/references/database.md",
+        "references/handlers.md",
+        "references/testing.md",
+        "references/debugging.md",
+    ):
+        assert path in skill
+        assert f"building-apps/{path}" in files
 
 
-def test_a_references_conditional_blocks_are_resolved_too(studio):
-    """The detail moved into references/ carries `<!--if:...-->` blocks
-    of its own (the termish note in debugging.md), resolved for the
-    session like SKILL.md's, never served raw."""
-    client, registry = studio
-    client.post("/api/sessions", json={"name": "s1"})
-    fs = registry.get("s1").ws.files.fs
-    text = fs.read("/workspace/skills/building-apps/references/debugging.md").decode()
-    assert "<!--if:" not in text and "<!--endif-->" not in text
-    assert "Termish" in text  # the default rung is termish
+def test_invalid_app_extensions_leave_other_skills_mounted(tmp_path, monkeypatch):
+    monkeypatch.setenv("NONTAINER_STUDIO_SKILLS", str(tmp_path))
+    (tmp_path / "building-apps/base").mkdir(parents=True)
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other/SKILL.md").write_text("# Other")
+    files = sessions_mod.Registry._starter_files(commands=True, wsgit=False)
+    assert files == {"other/SKILL.md": b"# Other"}
+
+
+def test_custom_skill_root_can_replace_the_app_guide(tmp_path, monkeypatch):
+    monkeypatch.setenv("NONTAINER_STUDIO_SKILLS", str(tmp_path))
+    custom = tmp_path / "building-apps"
+    custom.mkdir()
+    (custom / "SKILL.md").write_text("# Custom app guide")
+    files = sessions_mod.Registry._starter_files(commands=True, wsgit=False)
+    assert files == {"building-apps/SKILL.md": b"# Custom app guide"}
 
 
 def test_the_primer_makes_the_unit_test_runs_part_of_done():
@@ -7378,20 +7412,19 @@ def test_the_vendor_inventory_matches_the_served_assets():
 def test_the_skill_says_when_to_read_the_returns_reference():
     """A bare "see returns.md" gets skipped, so the pointer names the
     cases that need it, and the file it names is really there."""
-    root = Path(__file__).parent.parent / "skills" / "building-apps"
-    skill = (root / "SKILL.md").read_text()
+    files = sessions_mod.Registry._starter_files(commands=True, wsgit=False)
+    skill = files["building-apps/SKILL.md"].decode()
     assert "more than a few thousand rows" in skill
-    assert "`references/returns.md`" in skill
-    assert (root / "references" / "returns.md").is_file()
-    assert "references/returns.md" in prompts.FRONTEND_NOTES
+    for path in ("references/returns.md", "host/references/returns.md"):
+        assert f"`{path}`" in skill
+        assert "building-apps/" + path in files
+    assert "host/references/returns.md" in prompts.FRONTEND_NOTES
     assert "'apache-arrow'" in prompts.FRONTEND_NOTES
 
 
 def test_the_skill_points_at_the_vendor_inventory():
-    root = Path(__file__).parent.parent
-    skill = (root / "skills" / "building-apps" / "SKILL.md").read_text()
-    assert "references/vendor.md" in skill
-    assert "references/vendor.md" in prompts.FRONTEND_NOTES
+    assert "host/references/vendor.md" in _app_guide()
+    assert "host/references/vendor.md" in prompts.FRONTEND_NOTES
 
 
 VIDEO_SKILL = Path(__file__).parent.parent / "skills" / "making-videos"
@@ -8083,7 +8116,7 @@ def test_an_older_session_sees_the_current_starter_skills(studio):
         fs = reborn.open("s1").ws.files.fs
         text = fs.read("/workspace/skills/building-apps/SKILL.md").decode()
         assert text != "an old copy" and "ws-curl" in text
-        assert fs.exists("/workspace/skills/building-apps/references/vendor.md")
+        assert fs.exists("/workspace/skills/building-apps/host/references/vendor.md")
     finally:
         reborn.close()
 

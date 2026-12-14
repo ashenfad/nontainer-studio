@@ -17,6 +17,30 @@ Python function or one frontend module under test, so a failing assertion
 names the broken piece where a blank page does not. The `building-apps`
 skill every session is given is what teaches the loop.
 
+## The app-building skill
+
+Studio uses Nontainer’s `apps.skill_files` to build one read-only guide at
+`/workspace/skills/building-apps/`. The SDK supplies the handler contract,
+testing, debugging and publication guidance. Studio adds the files in
+`skills/building-apps/` before caching the assembled guide with the other
+starter skills.
+
+- `base/` supplies the opening database checks, frontend guidance, local
+  asset inventory, and the dashboard and scores starters.
+- `local/` adds simulation guidance and the catalog and reminders
+  starters when `ws-app-cron` is available. Other sessions get `remote/`
+  with a brief explanation of the limitation.
+- `tasks/` adds the pointer to agent tasks only for sessions granted them.
+
+Each starter contains an `ABOUT.md` and a project in workspace layout.
+The dashboard is the default. Tests live next to the app directory so
+they stay out of publications. Host references appear under
+`host/references/` within the guide. To change the vendor inventory,
+update the assets and run `uv run python scripts/vendor_inventory.py`.
+
+A custom `NONTAINER_STUDIO_SKILLS` directory can supply a complete
+`building-apps/SKILL.md`. That file takes precedence over composition.
+
 ## What a handler returns
 
 A handler returns pandas and numpy values as they are. Since nontainer
@@ -35,7 +59,7 @@ a page decodes with the vendored apache-arrow (below). Text responses
 are capped at 10 MB and binary ones at 32 MB, so the skill steers an
 agent to aggregate on the server, paginate, or use Arrow before a
 response reaches either cap. The whole contract is in the skill's
-`references/returns.md`, and its page-side helpers are the ones a
+`host/references/returns.md`, and its page-side helpers are the ones a
 browser test in the suite runs.
 
 ## Publish

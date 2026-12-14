@@ -21,10 +21,13 @@ import os
 import re
 import shutil
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
-from .config import sessions_tool_enabled, terminal_delegation
+from nontainer import apps
+
+from .config import apps_config, sessions_tool_enabled, terminal_delegation
 
 log = logging.getLogger(__name__)
 
@@ -208,7 +211,12 @@ class SkillsMixin:
 
     @staticmethod
     def _starter_files(
-        *, commands: bool, wsgit: bool, modules: Any = (), tasks: bool = False
+        *,
+        commands: bool,
+        wsgit: bool,
+        modules: Any = (),
+        tasks: bool = False,
+        config: apps.AppsConfig | None = None,
     ) -> dict[str, bytes]:
         """The starter set a session with this executor and ws-git
         answer is given, as ``{"<skill>/<path>": bytes}``: each seed's
@@ -257,6 +265,28 @@ class SkillsMixin:
                 continue
             for rel, (label, body) in generated.items():
                 out[f"{seed.name}/{rel}"] = _stamp_generated(label, body)
+        # An explicit SKILL.md in NONTAINER_STUDIO_SKILLS still wins.
+        # Select extension directories before composition so unavailable
+        # starters and references never reach the mount or its catalog.
+        guide = SkillsMixin._skill_root() / "building-apps"
+        if "building-apps/SKILL.md" not in out and (guide / "base").is_dir():
+            extensions = [guide / "base", guide / ("local" if commands else "remote")]
+            if tasks:
+                extensions.append(guide / "tasks")
+            spec = apps.AppSkill(
+                extensions=tuple(extensions), starter="dashboard", schedules=commands
+            )
+            try:
+                configured = replace(config or apps_config(), skill=spec)
+                guide_files = apps.skill_files(configured)
+            except (OSError, ValueError):
+                # A malformed local extension must not drop other starter
+                # skills. With no mounted guide the SDK keeps its primer.
+                log.warning("could not compose building-apps", exc_info=True)
+            else:
+                for rel, data in guide_files.items():
+                    out[f"building-apps/{rel}"] = data
+
         taken = {rel.split("/", 1)[0] for rel in out}
         for name, files in _module_skills(modules):
             if name in taken:
@@ -282,7 +312,11 @@ class SkillsMixin:
         a directory of its own. ``None`` when there are no starter
         skills."""
         files = self._starter_files(
-            commands=commands, wsgit=wsgit, modules=modules, tasks=tasks
+            commands=commands,
+            wsgit=wsgit,
+            modules=modules,
+            tasks=tasks,
+            config=self.apps,
         )
         if not files:
             return None

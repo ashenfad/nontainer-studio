@@ -1,10 +1,7 @@
-"""Reference handler, half two: state the app's USERS mutate, kept in `db`.
+"""Serve GET and POST at api/scores.
 
-Copy to /workspace/app/api/scores.py and it serves GET and POST
-/api/scores. Where api-handler.py reads a parquet the agent prepared,
-this one owns a table: `db` is the live SQLite store every published
-version of the app serves over, so what a user posts here is there for
-the next request, the next version, and the next session.
+The app and all its published versions share a live SQLite database.
+Use a testdb binding for trial writes.
 
 Two facts decide how this is written:
 

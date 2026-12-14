@@ -6,7 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
-- Require nontainer 0.26.0. Enable [Commons](docs/configuration.md#commons)
+- Require nontainer 0.27.0. Compose the [building-apps skill](docs/apps.md#the-app-building-skill)
+  with Studio’s test database, frontend and runnable starter projects.
+
+- Enable [Commons](docs/configuration.md#commons)
   with `NONTAINER_STUDIO_COMMONS=on` for discovery, managed Python libraries
   and passive update notices in Agno and agex on the local executor.
 

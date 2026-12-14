@@ -32,17 +32,9 @@ def terminal(ws, command):
 
 
 def copy_example(ws, example):
-    refs = "/workspace/skills/building-apps/references/" + example
-    terminal(ws, "mkdir -p app/api tests")
-    for path in ws.files.list(refs):
-        name = path.split("/")[-1]
-        if name.startswith("test-"):
-            dest = "tests/" + name.replace("-", "_")
-        elif name.endswith(".py"):
-            dest = "app/api/" + name
-        else:
-            dest = "app/" + name
-        terminal(ws, f"cp {path} {dest}")
+    guide = ws.files.read(f"skills/building-apps/starters/{example}/ABOUT.md").decode()
+    (command,) = [line for line in guide.splitlines() if line.startswith("cp -r ")]
+    terminal(ws, command)
     output = terminal(ws, "ws-pytest -v")
     assert "1 passed" in output, output
 
@@ -182,13 +174,19 @@ def test_schedule_simulation_taught_only_with_local_commands():
         assert guide.count(b"description:") == 1
         assert b"description-no-commands:" not in guide
         label = frontmatter(guide)["description"]
-        assert "For chat reminders use scheduling" in label
+        assert ("scheduled routes" in label) is local
         if local:
-            assert "headless jobs that publish with an app" in label
-            assert "app/api/_cron.py, ws-app-cron" in label
-            assert b"A headless job needs no browser check" in guide
-            assert b"schedule needs both checks" in guide
-        else:
-            assert "require the local executor" in label
-        for name in ("SKILL.md", "references/schedules.md"):
-            assert (b"ws-app-cron" in files["building-apps/" + name]) is local
+            assert b"Headless jobs skip page checks" in guide
+            assert b"run both checks" in guide
+        assert b"chat reminders" in guide
+        assert (b"require the local executor" in guide) is not local
+        assert (b"There is no `node`" in guide) is local
+        for name in (
+            "references/schedules.md",
+            "host/references/schedules.md",
+            "starters/catalog/app/api/_cron.py",
+            "starters/reminders/app/index.html",
+        ):
+            assert ("building-apps/" + name in files) is local
+        for name in ("SKILL.md", "host/references/schedules.md"):
+            assert (b"ws-app-cron" in files.get("building-apps/" + name, b"")) is local

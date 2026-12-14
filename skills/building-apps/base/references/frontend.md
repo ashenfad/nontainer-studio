@@ -7,7 +7,7 @@ before your first change to `app.jsx` beyond renaming.
 ## One stack
 
 There is one frontend stack here — MUI with React and JSX, compiled in
-the browser — so there is nothing to choose between. `app.html` is
+the browser — so there is nothing to choose between. `index.html` is
 tiny: a `#root` div and one `<script src="vendor/jsx-loader.js">` tag.
 That tag compiles your JSX and resolves the imports, so write bare names
 (`react`, `@mui/material`, `house/theme`) exactly as in any React
@@ -66,7 +66,7 @@ per-file path does NOT resolve here, and it fails with *"Failed to
 resolve module specifier"*, whose advice to use a relative path is
 wrong and will send you rewriting a correct import.
 
-Only the 66 names listed in `references/vendor.md` exist — the full
+Only the 66 names listed in `host/references/vendor.md` exist — the full
 package is 4.3 MB for ~2,100 icons, so it is curated down to what apps
 actually use. A name outside that list fails with *"does not provide an
 export named …"*, so check the list rather than guessing.
@@ -76,7 +76,7 @@ and CSS are always available — don't try to load a package from a CDN.
 
 ## Frontend
 
-Copy `references/app.{html,jsx}`. Between them they cover the shapes
+See `starters/dashboard/app/index.html` and `app.jsx`. Between them they cover the shapes
 that keep coming up: a relative fetch, error and empty states, filters
 that stay populated as the user narrows, and `Plotly.react` to redraw in
 place (cheaper than newPlot per change, and it leaves no stale trace

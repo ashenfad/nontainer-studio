@@ -24,7 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "nontainer_studio" / "appassets"
 FETCH = ROOT / "scripts" / "fetch-appassets.sh"
-OUT = ROOT / "skills" / "building-apps" / "references" / "vendor.md"
+OUT = ROOT / "skills" / "building-apps" / "base" / "references" / "vendor.md"
 
 # What each file is, in the words an agent needs; versions come from
 # the bundles or the fetch script below, never from here.
