@@ -1,6 +1,7 @@
 """Run the skill templates as a Studio author, including private POSTs."""
 
 import json
+import sqlite3
 from contextlib import closing
 
 import pytest
@@ -190,3 +191,31 @@ def test_schedule_simulation_taught_only_with_local_commands():
             assert ("building-apps/" + name in files) is local
         for name in ("SKILL.md", "host/references/schedules.md"):
             assert (b"ws-app-cron" in files.get("building-apps/" + name, b"")) is local
+
+
+def test_busy_live_copy_can_retry_in_the_same_scope(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from nontainer.environments import EnvironmentScope
+
+    from nontainer_studio.environments import _test_db
+
+    path = tmp_path / "calendar.db"
+    scope = EnvironmentScope(copy_live=True)
+    with closing(sqlite3.connect(path)) as live:
+        live.execute("CREATE TABLE bookings(title)")
+        live.execute("INSERT INTO bookings VALUES ('Ada')")
+        live.commit()
+        try:
+            # Always release the lock, even if SQLite retries indefinitely.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                live.execute("BEGIN EXCLUSIVE")
+                try:
+                    copy = pool.submit(_test_db, scope, path)
+                    with pytest.raises(TimeoutError, match="copying the live database"):
+                        copy.result(timeout=5)
+                finally:
+                    live.rollback()
+            assert _test_db(scope, path).query("SELECT * FROM bookings") == [("Ada",)]
+        finally:
+            scope._close()
