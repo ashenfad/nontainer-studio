@@ -238,13 +238,16 @@ work in relative paths from its cwd.
 
 ## Testing the services integration locally
 
-This branch depends on unreleased Nontainer environment support and the
-agex task profile fix. Start with both local checkouts on their integration
-branches. Install them after syncing the locked dependencies. Run the
-virtual environment's Python directly to keep the editable installs.
+The draft pins Nontainer and agex to exact Git commits until their
+releases. A normal sync installs the required revisions. Git and network
+access are needed the first time.
 
 ```sh
-uv sync --locked --extra dev --extra dud
-uv pip install --no-deps -e /path/to/nontainer -e /path/to/agex
+uv sync --extra dev --extra dud
 .venv/bin/python -m pytest tests/test_server.py tests/test_schedule_authoring.py
 ```
+
+To try local changes, run
+`uv pip install --no-deps -e /path/to/nontainer -e /path/to/agex`
+after syncing. Use the virtual environment’s Python directly to keep those
+editable installs.
