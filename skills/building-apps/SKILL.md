@@ -30,14 +30,10 @@ the README (see **Done**).
   test_app for the page.
 - **There is no `node`**, nor `npm` or `npx`. JavaScript runs in the
   browser: through `ws-vitest`, or the page through test_app.
-- `testdb` is an empty store beside the live `db`. A ws-pytest test runs
-  `testdb.reset()`, then `call('scores', ..., db=testdb)` (`call` exists
-  only there). For a browser check or trial write, copy the live data in
-  with `testdb.reset(copy=True)`, then test_app `bind={"db": "testdb"}`
-  or `ws-curl --bind db=testdb`. Never undo test writes on the live `db`.
-- To seed sample rows, run `testdb.reset()` in run_python, then POST
-  to the handler with `ws-curl --bind db=testdb`. Use the same binding
-  for the page check. See the example in `references/testing.md`.
+- Seed `testdb` with `testdb.reset()` and POST via `ws-curl --bind db=testdb`
+  (see `references/testing.md`), or copy live rows with `testdb.reset(copy=True)`.
+  Use test_app `bind={"db":"testdb"}` for the page. In ws-pytest only,
+  use `call('scores', ..., db=testdb)`. Never undo test writes on the live `db`.
 - A 500 carries its handler's traceback: `ws-curl $APP_ORIGIN/api/x`
   prints it on stderr, and test_app lists it under the failed request.
   Read it before changing code. `ws-curl` tries an endpoint without the
