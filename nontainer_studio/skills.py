@@ -27,7 +27,12 @@ from typing import Any, Callable
 
 from nontainer import apps
 
-from .config import apps_config, sessions_tool_enabled, terminal_delegation
+from .config import (
+    apps_config,
+    commons_enabled,
+    sessions_tool_enabled,
+    terminal_delegation,
+)
 
 log = logging.getLogger(__name__)
 
@@ -271,13 +276,22 @@ class SkillsMixin:
         guide = SkillsMixin._skill_root() / "building-apps"
         if "building-apps/SKILL.md" not in out and (guide / "base").is_dir():
             extensions = [guide / "base", guide / ("local" if commands else "remote")]
+            commons = commands and commons_enabled()
+            if commons and (guide / "commons").is_dir():
+                extensions.append(guide / "commons")
             if tasks:
                 extensions.append(guide / "tasks")
             spec = apps.AppSkill(
                 extensions=tuple(extensions), starter="dashboard", schedules=commands
             )
             try:
-                configured = replace(config or apps_config(), skill=spec)
+                base = config or apps_config()
+                configured = replace(
+                    base,
+                    browser_libraries=base.browser_libraries if commons else None,
+                    skill=spec,
+                    test_environment="test" if commands else None,
+                )
                 guide_files = apps.skill_files(configured)
             except (OSError, ValueError):
                 # A malformed local extension must not drop other starter

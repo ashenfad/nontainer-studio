@@ -69,7 +69,7 @@ STUDIO_PRIMER = (
     "You work in nontainer-studio. The human sees your workspace and a live "
     "preview of pages in /workspace/app. Uploads arrive in /workspace/uploads/. "
     "Workspace files are versioned. Only `app/` publishes. All versions share "
-    "the live `db`. Use `testdb` for trial writes.\n\n"
+    "the live `db`. Keep trial writes out of live data.\n\n"
     "APPS. Before building or substantially changing an app, read "
     "/workspace/skills/building-apps/SKILL.md. For a page, verify actual data "
     "and interactions with test_app. For a scheduled app route, simulate the "
@@ -166,6 +166,22 @@ NO_VERSIONING_PRIMER = (
 )
 
 
+TEST_ENV_PRIMER = (
+    "Ordinary Python, preview and ws-curl use live data. "
+    "test_app and ws-pytest share an isolated test database by default. "
+    "Use `ws-curl --env test` for the same rows and `testdb.query(...)` "
+    "to inspect them in run_python. `ws-env reset test` starts empty. "
+    "Add `--copy-live` to copy each database on first use."
+)
+
+BIND_TEST_PRIMER = (
+    "Use `testdb.reset()` for an empty test database or `testdb.reset(copy=True)` "
+    "for a copy of live rows. Direct trial writes there with "
+    '`call(..., db=testdb)` in ws-pytest, `bind={"db": "testdb"}` in test_app '
+    "and `ws-curl --bind db=testdb`. Unbound requests use live data."
+)
+
+
 def _versioning_primer(wsgit: bool) -> str:
     """The ws-git half of the primer, under ws-git's own gate.
 
@@ -187,7 +203,17 @@ def _unit_test_primer(ws: Workspace) -> str:
     a separate registration, so neither one's presence answers for the
     other.
     """
-    return UNIT_TEST_PRIMER if "ws-pytest" in ws.runtime.commands else ""
+    commands = ws.runtime.commands
+    if "ws-pytest" not in commands:
+        return ""
+    guidance = TEST_ENV_PRIMER if "ws-env" in commands else BIND_TEST_PRIMER
+    if "ws-service" in commands:
+        guidance += (
+            " Calls to bound services follow the same choice of live or test data. "
+            "Check host/references/services.md in the building-apps skill before "
+            "using a service in an app."
+        )
+    return UNIT_TEST_PRIMER + " " + guidance
 
 
 TERMINAL_DELEGATION = (
@@ -199,7 +225,7 @@ TERMINAL_DELEGATION = (
     "conversation unless you pass --inherit fresh. Use --resume NAME to follow up. "
     "Delegates share your live db by default. --fork-from uses the source "
     "session's or published app's live db, even with older files or a fresh "
-    "conversation. Writes take effect immediately. Test with testdb. "
+    "conversation. Writes take effect immediately. Keep trial writes in testdb. "
     "Review the branch with ws-git before merging.\n"
     "For multiline tasks or text containing quotes, use a quoted heredoc "
     "to preserve literal text.\n"
@@ -456,15 +482,9 @@ DB_PRIMER = (
     "`db.execute(sql, params=())` for writes (INSERT / UPDATE / "
     "`CREATE TABLE IF NOT EXISTS`), `db.executemany(sql, rows)` for "
     "bulk inserts (one commit), `db.query(sql, params=()) -> list "
-    "of row tuples` for reads. Thread-safe; just call it. `testdb` is "
-    "a second store with the same API, empty and in memory, for tests: "
-    "`testdb.reset()` first, then `call('x', db=testdb)`, so a test "
-    "never seeds rows into the live store and never needs `sqlite3`, "
-    "which the sandbox refuses. A browser check or a trial write uses it "
-    "too: `testdb.reset(copy=True)` copies the live data into it, then "
-    'test_app `bind={"db": "testdb"}` and `ws-curl --bind db=testdb` '
-    "hand the handlers `testdb` where they read `db`. Without the binding "
-    "they write into the live store; never undo test writes there by hand."
+    "of row tuples` for reads. Use these methods instead of sqlite3. "
+    "Inspect local test rows with `testdb.query(sql, params=())` in run_python. "
+    "Keep trial writes out of live data."
 )
 
 

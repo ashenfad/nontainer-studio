@@ -20,16 +20,18 @@ Use `starters/catalog/ABOUT.md` or `starters/reminders/ABOUT.md` in a fresh work
 `app/`. Copy `starters/dashboard/README.md` to `/workspace/README.md` and document
 the data source, schedule, side effects and test results.
 
-1. Reset and seed `testdb` in run_python or use `testdb.reset(copy=True)`
-   for a live-data copy. Bind page tests with `bind={"db": "testdb"}`.
-2. `ws-app-cron list` freezes a disposable copy of the current app, reads
-   definitions against testdb and validates entries and routes. Inspect
-   the JSON. A failed read blocks all jobs. Invalid entries are
-   reported by ID or list index. A valid peer can still run.
-3. `ws-app-cron run ID DUE` reads again and simulates one matching nominal
-   instant, including an offset. No waiting or publishing. A POST error
-   names the handler and HTTP status. Check earlier writes in testdb even
-   on failure. A 2xx response still needs a data assertion.
-4. Inspect rows from run_python. Each command gets fresh claims, so repeat
-   a run to test idempotence. Only writes to testdb carry over. No live
-   history, holds or timers change.
+1. Start with `ws-env reset test` or `ws-env reset test --copy-live`.
+   Seed reminders using `test_app` or `ws-curl --env test`. Keep that
+   data for the next steps.
+2. `ws-app-cron list` reads the current draft's `app/api/_cron.py` with
+   test data. Check the JSON for the expected IDs, routes and times.
+   A discovery failure blocks every job. An invalid entry is reported
+   by ID or index. Other valid entries can still run.
+3. `ws-app-cron test ID DUE` reads the draft again and simulates a
+   matching occurrence. Include a time zone, for example
+   `ws-app-cron test reminder-1 2030-01-02T10:00Z`.
+4. Check the result in `test_app` or inspect rows in `run_python` with
+   `testdb.query(...)`. A successful POST still needs a data assertion.
+   Failed requests may have written earlier rows. Each simulation starts
+   with fresh scheduling state, so a repeat can expose duplicate writes.
+   No live timers, holds or history change.

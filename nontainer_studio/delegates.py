@@ -137,16 +137,23 @@ VERSIONING = (
 )
 
 
-def shared_db(owner: str) -> str:
+def shared_db(owner: str, *, environments: bool) -> str:
     """Identify the live database separately from the task's sender."""
+    if environments:
+        trial = (
+            "test_app and ws-pytest share test data by default. For endpoint tests "
+            "use `ws-curl --env test`. Plain ws-curl and ordinary Python use live data."
+        )
+    else:
+        trial = (
+            "For trial writes use `call(..., db=testdb)` in a test, "
+            '`bind={"db": "testdb"}` in test_app and `ws-curl --bind db=testdb`. '
+            "Unbound requests use live data."
+        )
     return (
         f"Your `db` is `{owner}`'s live store. Writes take effect immediately. "
-        "A failed read leaves the answer unknown. Report the error. Test with `testdb`: "
-        "`call(..., db=testdb)` in a test; for test_app with "
-        '`bind={"db": "testdb"}` and `ws-curl --bind db=testdb`, '
-        "`testdb.reset(copy=True)` first gives it the live data. Unbound, "
-        "test_app and ws-curl write into that store, and nothing you write "
-        "there is yours to delete.\n\n"
+        "A failed read leaves the answer unknown. Report the error. "
+        f"{trial} Inspect test rows with testdb.query(...).\n\n"
     )
 
 
@@ -187,6 +194,7 @@ def brief(
     inherited_from: str | None = None,
     source: str | None = None,
     db_owner: str | None = None,
+    environments: bool = False,
 ) -> str:
     """The whole frame a delegated task carries, ready to prepend.
 
@@ -203,7 +211,7 @@ def brief(
         provenance_header(parent, commit, source)
         + (inherited_conversation(parent, inherited_from) if inherited else "")
         + (VERSIONING if versioning else "")
-        + shared_db(db_owner or parent)
+        + shared_db(db_owner or parent, environments=environments)
         + "The task follows.\n\n"
     )
 
@@ -526,6 +534,7 @@ class StudioRunner:
             self._parent,
             forked_at,
             versioning=child.wsgit,
+            environments="ws-env" in child.ws.runtime.commands,
             inherited=owner is not None,
             inherited_from=owner,
             source=self._fork_source(child.name),

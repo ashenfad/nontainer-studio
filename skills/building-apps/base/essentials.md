@@ -1,9 +1,6 @@
-- `db` is LIVE. The published app, its versions and delegates use the
-  same store. Never undo test writes on the live database.
-- Reset `testdb` with `testdb.reset()` or copy live rows with
-  `testdb.reset(copy=True)`. Use `ws-curl --bind db=testdb` for endpoints,
-  `bind={"db":"testdb"}` in test_app and `call("scores", db=testdb)`
-  inside ws-pytest. See `host/references/database.md` for seeds and migrations.
+- In preview and ordinary Python `db` is LIVE. The published app, its versions
+  and delegates share the store. Keep test writes out of live data.
+- See `host/references/database.md` for test data and migrations.
 - For more than a few thousand rows or a download, read
   `host/references/returns.md` first. For parquet and empty filters see
   `host/references/data.md`.
