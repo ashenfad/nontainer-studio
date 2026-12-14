@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -22,15 +23,19 @@ def _test_db(scope, path: Path, live: Db | None = None) -> Db:
         db = Db(":memory:", live=live)
         try:
             if scope.copy_live:
-                if live is not None:
-                    db.reset(copy=True)
-                else:
-                    with closing(
-                        sqlite3.connect(
-                            path.as_uri() + "?mode=ro", uri=True, timeout=0.5
-                        )
-                    ) as source:
-                        source.backup(db._c)
+                # Read only committed data, including for the root session.
+                # SQLite backup retries BUSY and LOCKED beyond the connection
+                # timeout. Bound retries while the scope is creating a resource.
+                deadline = time.monotonic() + 1
+
+                def progress(status, remaining, total):
+                    if status != sqlite3.SQLITE_DONE and time.monotonic() >= deadline:
+                        raise TimeoutError("timed out copying the live database")
+
+                with closing(
+                    sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.1)
+                ) as source:
+                    source.backup(db._c, pages=256, progress=progress, sleep=0.05)
             return db
         except BaseException:
             db.close()
