@@ -7329,7 +7329,9 @@ def test_the_rules_that_bite_are_where_a_delegate_reads():
         "native: true",
         "Define `get(req)`",
         'req.require("n", int)',
-        "Only the app tree travels with a publication",
+        "For portable backend imports",
+        "`app/api/_shared.py`",
+        "request and publication rules",
         "`db` is LIVE",
         "never under `app/`",
         "There is no `node`",
@@ -7348,6 +7350,8 @@ def test_the_rules_that_bite_are_where_a_delegate_reads():
     ):
         assert path in skill
         assert f"building-apps/{path}" in files
+    handlers = files["building-apps/references/handlers.md"].decode()
+    assert "an installed library outside the app tree" in handlers
 
 
 def test_invalid_app_extensions_leave_other_skills_mounted(tmp_path, monkeypatch):
