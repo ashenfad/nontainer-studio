@@ -1,6 +1,7 @@
 """Commons through Studio's real workspaces and both scripted agent loops."""
 
 import asyncio
+from pathlib import Path
 
 import loops
 import pytest
@@ -120,10 +121,20 @@ def test_installed_library_and_passive_update(registry):
     assert "Fixed timezone conversion" in terminal(reader, command)
 
 
+@pytest.fixture(scope="module")
+def chromium():
+    pytest.importorskip("playwright")
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as driver:
+        if not Path(driver.chromium.executable_path).exists():
+            pytest.skip("Install Chromium with playwright install chromium")
+
+
 @pytest.mark.skipif(
     not hasattr(sdk_apps, "BrowserLibraries"), reason="Requires browser library SDK"
 )
-def test_component_build_import_and_publication(registry):
+def test_component_build_import_and_publication(registry, chromium):
     from nontainer.apps import AppRuntime, request
 
     owner = registry.open("planner")
@@ -220,7 +231,7 @@ def test_export_selection_follows_entry_point(registry):
     assert registry.resolve(first["token"]).files.exists("shared/panel/dist/extra.js")
 
 
-def test_typed_jsx_entry_in_preview_and_publication(registry):
+def test_typed_jsx_entry_in_preview_and_publication(registry, chromium):
     from nontainer.apps import AppRuntime
 
     session = registry.open("typed")
