@@ -94,6 +94,13 @@ jobs:
       run: |
         pytest tests/test_e2e.py tests/test_server.py tests/test_schedule_authoring.py -n auto -v
 
+    # Use the reviewed SDK revision until the first release with browser libraries.
+    - name: Exercise Commons preview and publication against nontainer PR 478
+      run: |
+        uv pip install --system --no-deps "nontainer @ git+https://github.com/ashenfad/nontainer.git@b3b91d5e785cf672a61b14c6b2f6715c2afa819c"
+        python -c 'from nontainer.apps import BrowserLibraries'
+        pytest tests/test_commons.py -v
+
   # The frontend is committed as a built bundle, so "forgot to rebuild"
   # is this repo's standing footgun: the source says one thing and the
   # served app another. Rebuilding and diffing catches exactly that.
