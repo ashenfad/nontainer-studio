@@ -84,9 +84,10 @@ def _executor_factory() -> Callable[[], Any] | None:
 
 
 def apps_config() -> AppsConfig:
-    """The ONE ``AppsConfig`` for this process.
+    """Shared assets and serving policy for the process.
 
-    It governs two lifecycles that must not disagree: **authoring**
+    Local authoring adds a test environment to this base. All other
+    settings govern two lifecycles that must agree: **authoring**
     (``enable_apps`` — test_app's request interception, the budgets a
     handler runs under, and what the agent is told in its tool
     description) and **serving** (``build_router`` — the CSP a published
