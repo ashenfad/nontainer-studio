@@ -1,7 +1,6 @@
 """Commons through Studio's real workspaces and both scripted agent loops."""
 
 import asyncio
-from pathlib import Path
 
 import loops
 import pytest
@@ -124,11 +123,15 @@ def test_installed_library_and_passive_update(registry):
 @pytest.fixture(scope="module")
 def chromium():
     pytest.importorskip("playwright")
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import Error, sync_playwright
 
     with sync_playwright() as driver:
-        if not Path(driver.chromium.executable_path).exists():
-            pytest.skip("Install Chromium with playwright install chromium")
+        try:
+            driver.chromium.launch().close()
+        except Error as error:
+            if "Executable doesn't exist" in str(error):
+                pytest.skip("Install Chromium with playwright install chromium")
+            raise
 
 
 @pytest.mark.skipif(
