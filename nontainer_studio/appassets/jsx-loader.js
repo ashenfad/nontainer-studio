@@ -1,4 +1,4 @@
-// Compile an agent's JSX in the browser, and keep its stack traces honest.
+// Compile an agent's JSX or TSX in the browser, and keep its stack traces honest.
 //
 // This file is OURS (hand-written, not produced by fetch-appassets.sh).
 // It exists so the agent writes one <script> tag instead of reproducing a
@@ -7,7 +7,7 @@
 //
 //   <script type="module" src="vendor/jsx-loader.js" data-app="app.jsx"></script>
 //
-// Three details are load-bearing, each verified against Chromium rather
+// Four details are load-bearing, each verified against Chromium rather
 // than assumed:
 //
 // 1. INLINE injection, not a Blob. The obvious approach -- compile to a
@@ -133,7 +133,7 @@ try {
     throw new Error(`could not load ${entry} (HTTP ${response.status})`);
   }
   const { code } = transform(await response.text(), {
-    transforms: ["jsx"],
+    transforms: /\.tsx$/i.test(entry) ? ["typescript", "jsx"] : ["jsx"],
     jsxRuntime: "automatic",
     production: true,
     filePath: entry,

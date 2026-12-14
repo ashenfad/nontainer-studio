@@ -18,6 +18,7 @@ from nontainer import (
     Ref,
     Workspace,
 )
+from nontainer import apps as sdk_apps
 from nontainer.apps import mint_token
 from nontainer.apps.dispatch import PUBLISH_EXCLUDE
 from nontainer.errors import WorkspaceError
@@ -639,9 +640,25 @@ class PublishingMixin:
             # nothing under `app/` — is a ValueError and leaves as one,
             # so the route answers 400; a WorkspaceError is the store's
             # own state and keeps its 500.
+            libraries = getattr(self.apps, "browser_libraries", None)
+            paths = (
+                sdk_apps.browser_paths(session.ws, libraries)
+                if libraries
+                else ("app/",)
+            )
+            if len(paths) > 1:
+                root = f"{session.ws.root}/app"
+                fs = session.ws.files.fs
+                excluded = tuple(f"{session.ws.root}/{p}" for p in PUBLISH_EXCLUDE)
+                if not fs.isdir(root) or not any(
+                    not p.startswith(excluded) and fs.isfile(p)
+                    for p in session.ws.files.list(root, recursive=True)
+                ):
+                    raise ValueError("Nothing under app/ to publish")
             published = self._store.publish(
                 session.ws,
                 pub,
+                paths=paths,
                 version=version,
                 current=False,
                 # Studio's own provenance. `tool`, `name`, `version`
@@ -962,6 +979,16 @@ class PublishingMixin:
         versions = row.get("versions") or []
         return versions[-1] if versions else None
 
+    def _browser_files(self, ws: Workspace) -> set[str]:
+        libraries = getattr(self.apps, "browser_libraries", None)
+        if not libraries:
+            return set()
+        return {
+            f"{ws.root}/{p}"
+            for p in sdk_apps.browser_paths(ws, libraries)
+            if p != "app/"
+        }
+
     def _changed_since(self, session: Session, row: dict) -> dict:
         """The distance between a session's app files and the NEWEST
         version of its app — two answers, because they are two
@@ -975,7 +1002,7 @@ class PublishingMixin:
 
         ``since`` names that version (None where the app has none yet).
         ``count`` / ``paths`` / ``files`` are the CONTENT question:
-        files under ``<root>/app`` whose bytes differ from it. A file
+        app files and browser exports whose bytes differ from it. A file
         re-saved with the bytes it already had is not in them, and
         neither is anything under the directories a publish leaves out
         (``app/logs/``, ``app/screenshots/``): those are the authoring
@@ -1017,12 +1044,35 @@ class PublishingMixin:
             for p in (diff.added | diff.removed | diff.modified)
             if p.startswith(prefix) and not p.startswith(unpublished)
         )
+        added, removed = set(diff.added), set(diff.removed)
+        roots = tuple(f"{session.ws.root}/{name}/" for name in ("shared", "vendor"))
+        if getattr(self.apps, "browser_libraries", None) and any(
+            path.startswith(roots) for path in (added | removed | diff.modified)
+        ):
+            # Adding/removing an entry point also changes exposure of helpers
+            # whose own bytes never changed.
+            with session.ws.lock:
+                live = self._browser_files(session.ws)
+            token = row["token"]
+            entry = self._manifest()["apps"].get(token)
+            pub = self._store.publication(_pub_name(entry, token)) if entry else None
+            version = pub.version(newest["name"]) if pub else None
+            previous = {
+                f"{session.ws.root}/{p}"
+                for p in (version.paths if version else ())
+                if p.startswith(("shared/", "vendor/"))
+            }
+            added.update(live - previous)
+            removed.update(previous - live)
+            paths = sorted(
+                set(paths) | (live ^ previous) | (live & previous & diff.modified)
+            )
         return {
             "since": newest["name"],
             "count": len(paths),
             "paths": paths,
             "files": self._change_rows(
-                session, row["token"], newest["name"], paths, diff
+                session, row["token"], newest["name"], paths, added, removed
             ),
             "up_to_date": _head_tree(session.ws) == newest.get("tree"),
         }
@@ -1033,7 +1083,8 @@ class PublishingMixin:
         token: str,
         version: str,
         paths: list[str],
-        diff: Any,
+        added: set[str],
+        removed: set[str],
     ) -> list[dict]:
         """``{path, status, size}`` per changed path, in path order.
 
@@ -1043,13 +1094,14 @@ class PublishingMixin:
         measure, because this list is recomputed on every version tick
         and an app that merely grew must cost no open at all.
         """
-        removed = [p for p in paths if p in diff.removed]
-        old_sizes = self._version_sizes(token, version, removed)
+        old_sizes = self._version_sizes(
+            token, version, [p for p in paths if p in removed]
+        )
         rows = []
         with session.ws.lock:
             live = session.ws.files.fs
             for path in paths:
-                if path in diff.removed:
+                if path in removed:
                     rows.append(
                         {
                             "path": path,
@@ -1061,7 +1113,7 @@ class PublishingMixin:
                 rows.append(
                     {
                         "path": path,
-                        "status": "added" if path in diff.added else "modified",
+                        "status": "added" if path in added else "modified",
                         "size": _fs_size(live, path),
                     }
                 )
@@ -1152,19 +1204,24 @@ class PublishingMixin:
             since = max(versions, key=lambda name: versions[name].get("created", 0))
         elif since not in versions:
             raise ValueError(f"this app has no version {since!r}")
-        # Normalized before the check, so no spelling of `..` reaches
-        # past the app tree: what is published is `app/` and what this
-        # answers for is `app/`.
         path = posixpath.normpath(path)
-        prefix = f"{session.ws.root}/app/"
-        if not path.startswith(prefix):
+        app_file = path.startswith(f"{session.ws.root}/app/")
+        if not app_file and not getattr(self.apps, "browser_libraries", None):
             raise KeyError(f"{path!r} is not an app file")
         with self._version_tree(token, since) as tree:
             if tree is None:
                 raise KeyError(f"the store no longer holds app {token!r}")
-            had, old_size, old = _side(tree.files.fs, path)
+            had, old_size, old = (
+                _side(tree.files.fs, path)
+                if app_file or path in self._browser_files(tree)
+                else (False, None, None)
+            )
         with session.ws.lock:
-            has, new_size, new = _side(session.ws.files.fs, path)
+            has, new_size, new = (
+                _side(session.ws.files.fs, path)
+                if app_file or path in self._browser_files(session.ws)
+                else (False, None, None)
+            )
         if not had and not has:
             raise KeyError(f"neither {since} nor the session holds {path!r}")
         if not has:

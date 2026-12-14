@@ -175,9 +175,9 @@ and when published alike. The config declares no script hosts at all, so
 a stray CDN tag fails where the agent can see it rather than working in
 the preview and failing offline.
 
-JSX is compiled in the browser (sucrase, 201 KB) rather than by a build
-step the agent would have to run — it writes `app.jsx`, and stack traces
-still point at its own lines. Components are MUI because that is where a
+Studio compiles the JSX entry in the browser with Sucrase. The default
+is `app.jsx`. Setting `data-app="app.tsx"` also strips TypeScript syntax.
+Stack traces still point at the original lines. Components are MUI because that is where a
 model's training mass is: it writes `<Button variant="contained">` from
 memory, and imports bare names (`@mui/material`, `react`) exactly as in
 any React project.

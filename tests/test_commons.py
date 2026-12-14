@@ -4,6 +4,7 @@ import asyncio
 
 import loops
 import pytest
+from nontainer import apps as sdk_apps
 from nontainer.commons import Commons
 
 from nontainer_studio import config, turns
@@ -117,3 +118,127 @@ def test_installed_library_and_passive_update(registry):
     assert "Initial availability" in terminal(reader, command)
     terminal(reader, "ws-lib update slots")
     assert "Fixed timezone conversion" in terminal(reader, command)
+
+
+@pytest.mark.skipif(
+    not hasattr(sdk_apps, "BrowserLibraries"), reason="Requires browser library SDK"
+)
+def test_component_build_import_and_publication(registry):
+    from nontainer.apps import AppRuntime, request
+
+    owner = registry.open("planner")
+    reader = registry.open("reports")
+    guide = reader.ws.files.read("skills/building-apps/SKILL.md")
+    assert b"ws-lib build" in guide
+    assert {
+        "react",
+        "react/jsx-runtime",
+        "react-dom/client",
+        "@mui/material",
+        "house/theme",
+    } <= registry.apps.browser_libraries.imports.keys()
+    src = "shared/chart/src/index.tsx"
+    output = "shared/chart/dist/index.js"
+    owner.ws.files.write("shared/chart/ABOUT.md", "Usage example")
+    owner.ws.files.write(
+        src, "export function Chart({n}:{n:number}) {return <b>{n} shifts</b>}"
+    )
+    terminal(owner, "ws-lib build chart")
+    first = owner.ws.files.read(output)
+    assert b"react/jsx-runtime" in first
+    owner.ws.files.write(src, "export const Chart = (")
+    assert not owner.ws.terminal("ws-lib build chart")
+    assert owner.ws.files.read(output) == first
+    owner.ws.files.write(
+        src, "export function Chart({n}:{n:number}) {return <b>{n} shifts</b>}"
+    )
+    owner.ws.commit()
+    terminal(reader, "ws-lib install chart")
+    reader.ws.files.write(
+        "app/index.html",
+        """<!doctype html><div id="root"></div>
+        <script src="_libs/imports.js"></script>
+        <script type="module" src="vendor/jsx-loader.js" data-app="app.jsx"></script>""",
+    )
+    reader.ws.files.write(
+        "app/app.jsx",
+        """import {Chart} from 'chart';
+        import {createRoot} from 'react-dom/client';
+        createRoot(document.querySelector('#root')).render(<Chart n={5}/>);""",
+    )
+    actions = [{"assert": "document.querySelector('b')?.textContent === '5 shifts'"}]
+    assert reader.runtime.test_app(actions)
+    published = registry.publish("reports")
+    token = published["token"]
+    snapshot = registry.resolve(token)
+    assert not snapshot.files.exists("vendor/chart/src/index.tsx")
+    assert not snapshot.files.exists("vendor/chart/ABOUT.md")
+    rt = AppRuntime(snapshot, registry.apps, frozen=True)
+    assert rt.test_app(actions)
+    assert rt.dispatch(request("GET", "/_libs/chart/index.js")).content == first
+    owner.ws.files.write(src, "export function Chart() {return <b>new</b>}")
+    terminal(owner, "ws-lib build chart")
+    turns._take_reports(reader)
+    terminal(reader, "ws-lib update chart")
+    path = "/workspace/vendor/chart/dist/index.js"
+    assert registry.session_apps(reader)[0]["changed_since"]["paths"] == [path]
+    assert registry.app_file_change(reader, token, path)["status"] == "modified"
+    with pytest.raises(KeyError):
+        registry.app_file_change(reader, token, "/workspace/vendor/chart/src/index.tsx")
+    assert rt.test_app(actions)
+    owner.ws.files.write(output, "handwritten")
+    assert not owner.ws.terminal("ws-lib build chart")
+    assert owner.ws.files.read(output) == b"handwritten"
+
+
+@pytest.mark.skipif(
+    not hasattr(sdk_apps, "BrowserLibraries"), reason="Requires browser library SDK"
+)
+def test_export_selection_follows_entry_point(registry):
+    session = registry.open("widgets")
+    ws = session.ws
+    ws.files.write("shared/panel/dist/extra.js", "export const x = 1")
+    ws.files.write("shared/panel/dist/index.js", "export * from './extra.js'")
+    with pytest.raises(ValueError, match="app/"):
+        registry.publish(session.name)
+    ws.files.write("app/index.html", "ok")
+    first = registry.publish(session.name)
+    ws.terminal("rm shared/panel/dist/index.js")
+    changes = registry.session_apps(session)[0]["changed_since"]
+    assert [c["status"] for c in changes["files"]] == ["removed", "removed"]
+    assert (
+        registry.app_file_change(
+            session, first["token"], "/workspace/shared/panel/dist/extra.js"
+        )["status"]
+        == "removed"
+    )
+    registry.publish(session.name)
+    assert not registry.resolve(first["token"]).files.exists(
+        "shared/panel/dist/extra.js"
+    )
+    registry.set_current(first["token"], first["version"])
+    assert registry.resolve(first["token"]).files.exists("shared/panel/dist/extra.js")
+
+
+def test_typed_jsx_entry_in_preview_and_publication(registry):
+    from nontainer.apps import AppRuntime
+
+    session = registry.open("typed")
+    session.ws.files.write(
+        "app/index.html",
+        """<!doctype html><div id="root"></div>
+        <script type="module" src="vendor/jsx-loader.js" data-app="app.tsx"></script>""",
+    )
+    session.ws.files.write(
+        "app/app.tsx",
+        """import {createRoot} from 'react-dom/client';
+        const n: number = 3;
+        createRoot(document.querySelector('#root')!).render(<b>{n} shifts</b>);""",
+    )
+    actions = [{"assert": "document.querySelector('b')?.textContent === '3 shifts'"}]
+    assert session.runtime.test_app(actions)
+    published = registry.publish(session.name)
+    runtime = AppRuntime(
+        registry.resolve(published["token"]), registry.apps, frozen=True
+    )
+    assert runtime.test_app(actions)

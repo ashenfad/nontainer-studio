@@ -153,7 +153,8 @@ than changing it.
   everything that changes. That keeps the file you edit small enough to
   rewrite wholesale when an edit gets hairy, which a 900-line
   index.html never is.
-- **One .jsx file, though.** Only the entry named by `data-app` gets
+- **One JSX or TSX entry.** Set `data-app="app.tsx"` to strip types
+  from a typed entry. Only the entry named by `data-app` gets
   compiled, so `import Chart from './chart.jsx'` does NOT work — the
   browser fetches that file itself and chokes on the raw JSX. Keep your
   components in `app.jsx` and use ordinary functions to organize them.
