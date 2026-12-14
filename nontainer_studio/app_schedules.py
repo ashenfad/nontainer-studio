@@ -157,13 +157,19 @@ def scheduled_runtime(
     publication, version, python_config, database, registry, *, hint=None, log_sink=None
 ):
     """Use the same grants and budgets for a simulation and a live fire."""
+    python, config = _schedule_config(python_config, database, hint, registry.max_bytes)
+    with closing(publication.open(version, execute=True, python=python)) as ws:
+        yield AppRuntime(ws, config, frozen=True, log_sink=log_sink)
+
+
+def _schedule_config(python_config, database, hint, max_bytes):
     if hint is None:
         db = DiscoveryDb(database)
         grants = {"db": db}
         config = AppsConfig(
             request_timeout=2,
             request_deadline=3,
-            max_response_bytes=registry.max_bytes,
+            max_response_bytes=max_bytes,
         )
     else:
         db = JobDb(database)
@@ -172,8 +178,24 @@ def scheduled_runtime(
             request_timeout=20, request_tick_limit=40_000_000, request_deadline=30
         )
     python = replace(python_config(db, scheduled=True), host_objects=grants)
-    with closing(publication.open(version, execute=True, python=python)) as ws:
-        yield AppRuntime(ws, config, frozen=True, log_sink=log_sink)
+    return python, config
+
+
+class _TestHint:
+    def changed(self):
+        # Simulation always rediscovers on the next command.
+        pass
+
+
+def simulation_profile(python_config):
+    def select(draft, discovery):
+        objects = draft.runtime.python_config.host_objects
+        testdb = objects["db"]
+        hint = None if discovery else _TestHint()
+        python, apps = _schedule_config(python_config, testdb, hint, 1_000_000)
+        return python, apps
+
+    return select
 
 
 class AppSchedules:

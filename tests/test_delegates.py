@@ -174,7 +174,7 @@ def test_the_brief_says_the_db_is_the_parents_store(registry):
     child = registry.open(answer.branch)
     asked = next(e for e in child.events if e["type"] == "user")
     assert "Your `db` is `boss`'s live store" in asked["text"]
-    assert "call(..., db=testdb)" in asked["text"]
+    assert "ws-curl --env test" in asked["text"]
 
 
 def test_a_full_delegate_is_told_whose_conversation_it_opens_on(registry):

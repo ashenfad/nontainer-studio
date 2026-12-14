@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- Local app tests share a [test environment](docs/apps.md#test-environments)
+  with draft schedule checks and bound services. Use `ws-app-cron test`
+  in place of `ws-app-cron run`. The optional [Commons](docs/configuration.md#commons)
+  now supports explicit service bindings and consumer lookup.
+
 - Require nontainer 0.27.0. Compose the [building-apps skill](docs/apps.md#the-app-building-skill)
   with Studio’s test database, frontend and runnable starter projects.
 

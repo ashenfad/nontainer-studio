@@ -17,6 +17,27 @@ Python function or one frontend module under test, so a failing assertion
 names the broken piece where a blank page does not. The `building-apps`
 skill every session is given is what teaches the loop.
 
+## Test environments
+
+In a local session, ordinary Python, preview and unqualified `ws-curl`
+use live data. Browser checks with `test_app`, Python checks with
+`ws-pytest` and `ws-curl --env test` share a separate test environment.
+The selection follows service calls across every hop. The current draft
+is captured once per check, including pending edits. Scratch file changes
+expire at the end of that check. Run `python tests/seed_dashboard.py`
+in the copied dashboard project to create its example dataset.
+
+Use `ws-env reset test` to start empty. Add `--copy-live` to copy
+each database lazily on first access. Older `testdb` snippets still
+work for the local database. A local substitution such as `--bind
+db=testdb` by itself leaves downstream services live.
+
+List draft app schedules with `ws-app-cron list` and simulate a due
+occurrence with `ws-app-cron test ID DUE`, supplying an ISO timestamp
+with offset. This replaces `ws-app-cron run`. No job is scheduled by
+the test. Discovery and the POST share test data and temporary schedule
+history. Every invocation starts with new history.
+
 ## The app-building skill
 
 Studio uses Nontainer’s `apps.skill_files` to build one read-only guide at
@@ -214,3 +235,16 @@ rung: `dud-vm` mounts the workspace at `/workspace`, so they mean what
 they mean in the local sandbox, while `dud` keeps the workspace in a
 temp directory of the subprocess's own, so an agent on that rung should
 work in relative paths from its cwd.
+
+## Testing the services integration locally
+
+This branch depends on unreleased Nontainer environment support and the
+agex task profile fix. Start with both local checkouts on their integration
+branches. Install them after syncing the locked dependencies. Run the
+virtual environment's Python directly to keep the editable installs.
+
+```sh
+uv sync --locked --extra dev --extra dud
+uv pip install --no-deps -e /path/to/nontainer -e /path/to/agex
+.venv/bin/python -m pytest tests/test_server.py tests/test_schedule_authoring.py
+```

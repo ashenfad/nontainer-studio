@@ -55,15 +55,14 @@ from nontainer import (
 from nontainer.adapters.agno import WorkspaceTools
 from nontainer.adapters.agno_db import KvgitStoreDb
 from nontainer.adapters.tools import Toolset
-from nontainer.apps import AppRuntime, AppsConfig, enable_apps
+from nontainer.apps import AppRuntime, AppsConfig, enable_apps, register_schedule_test
 from nontainer.commons import Commons
 from nontainer.errors import SessionIdError
 from nontainer.inbox import Inbox
 from nontainer.sessions import Sessions, run_action
 from nontainer.wsgit import register_wsgit
 
-from .app_schedule_test import register_schedule_test
-from .app_schedules import AppSchedules
+from .app_schedules import AppSchedules, simulation_profile
 from .calls import Call, CallContext, CallsMixin, calls_offered, voice_primer
 from .config import (
     AGENT_PYTHON_TIMEOUT,
@@ -92,6 +91,7 @@ from .config import (
 )
 from .delegates import DELEGATE_TURNS, DelegationMixin, ReadsAnswers, StudioRunner
 from .drivers import DriverSpec, call_options
+from .environments import authoring_profile
 from .manifest import ManifestMixin
 from .prompts import (
     SESSIONS_TOOL_DESCRIPTION,
@@ -881,7 +881,11 @@ class Registry(
             # same three methods plus reset().
             host_objects={
                 "db": db,
-                **({} if scheduled else {"testdb": Db(":memory:", live=db)}),
+                **(
+                    {}
+                    if scheduled or (agent and executor_runs_commands())
+                    else {"testdb": Db(":memory:", live=db)}
+                ),
                 **extra,
             },
             # Longer where web and media are on, whose code does more
@@ -969,10 +973,13 @@ class Registry(
                 )
                 cleanup.callback(view.close)
                 mounts.update(view.mounts)
+            profile = self._with_tasks(python, model) if tasks else python
+            if commands:
+                profile = authoring_profile(self, profile, view)
             ws = self._store.open(
                 name,
                 create=create,
-                python=self._with_tasks(python, model) if tasks else python,
+                python=profile,
                 mounts=mounts,
                 ignore=WORKSPACE_IGNORE,
                 **_ws_kwargs(),
@@ -1059,10 +1066,11 @@ class Registry(
     ) -> Session:
         # Apps dispatch works on both executors (stage 3c dissolved the
         # LocalExecutor-only sandbox surface into exec_python(view=)).
-        # self.apps, not a fresh AppsConfig: the router serves published
-        # snapshots under this same declaration (see apps_config).
-        runtime = enable_apps(ws, self.apps)
-        register_schedule_test(ws, self._python_config)
+        config = self.apps
+        if ws.runtime.supports_commands:
+            config = replace(config, test_environment="test")
+        runtime = enable_apps(ws, config)
+        register_schedule_test(ws, simulation_profile(self._python_config))
         wsgit = self._wsgit(ws)
         log_dir = self._store.path / "events"
         log_dir.mkdir(parents=True, exist_ok=True)

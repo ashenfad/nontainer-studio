@@ -44,19 +44,19 @@ def test_headless_catalog(author):
     copy_example(ws, "catalog")
     db = ws.runtime.python_config.host_objects["testdb"]
     assert not ws.files.exists("app/index.html")
-    assert "testdb" in terminal(ws, "ws-app-cron --help")
+    assert "test environment" in terminal(ws, "ws-app-cron --help")
     db.execute("DELETE FROM catalog_daily")
     head = ws.head
     (entry,) = json.loads(terminal(ws, "ws-app-cron list"))
     assert entry["cron"] == "0 2 * * *"
     assert entry["route"] == "_rollup"
     assert not db.query("SELECT * FROM catalog_daily")
-    assert ws.terminal("ws-app-cron run catalog 2030-01-02T02:00").exit_code == 2
-    assert "not due" in ws.terminal("ws-app-cron run catalog 2030-01-02T01:00Z").stderr
+    assert ws.terminal("ws-app-cron test catalog 2030-01-02T02:00").exit_code == 2
+    assert "not due" in ws.terminal("ws-app-cron test catalog 2030-01-02T01:00Z").stderr
     assert not db.query("SELECT * FROM catalog_daily")
     for _ in range(2):
-        report = terminal(ws, "ws-app-cron run catalog 2030-01-02T03:00+01:00")
-        assert "POST _rollup (testdb) 200" in report
+        report = terminal(ws, "ws-app-cron test catalog 2030-01-02T03:00+01:00")
+        assert "POST _rollup (test) 200" in report
     assert db.query("SELECT * FROM catalog_daily") == [("2030-01-01", 2)]
     assert ws.head == head
 
@@ -87,10 +87,10 @@ def test_reminder_editor(author):
     (entry,) = json.loads(terminal(ws, "ws-app-cron list"))
     assert entry["body"] == {"id": 1}
     assert (
-        "not due" in ws.terminal("ws-app-cron run reminder-1 2030-01-02T09:00Z").stderr
+        "not due" in ws.terminal("ws-app-cron test reminder-1 2030-01-02T09:00Z").stderr
     )
     assert db.query("SELECT ready FROM reminders") == [(0,)]
-    terminal(ws, "ws-app-cron run reminder-1 2030-01-02T10:00:00.125Z")
+    terminal(ws, "ws-app-cron test reminder-1 2030-01-02T10:00:00.125Z")
     assert db.query("SELECT ready FROM reminders") == [(1,)]
     report = author.runtime.test_app(
         [
@@ -125,7 +125,7 @@ def post(req):
     raise HttpError(409, "job conflict")
 """,
     )
-    command = "ws-app-cron run write 2030-01-02T02:00Z"
+    command = "ws-app-cron test write 2030-01-02T02:00Z"
     db.execute("ATTACH DATABASE ? AS other", (author.db._path,))
     ws.files.write(
         "app/api/_cron.py", "def get(): return db.query('SELECT * FROM other.writes')"
@@ -141,7 +141,7 @@ def post(req):
     ]:
         ws.files.write("app/api/_cron.py", f"def get():\n    {action}\n")
         result = ws.terminal(command)
-        assert result.exit_code and "discovery (testdb)" in result.stderr, result
+        assert result.exit_code and "discovery (test)" in result.stderr, result
         assert db.query("SELECT * FROM writes") == [("live",)]
     ws.files.write(
         "app/api/_cron.py",
@@ -155,7 +155,7 @@ def post(req):
     )
     # Discovery reports the invalid peers, but a valid ID can still run.
     result = ws.terminal(command)
-    assert result.exit_code and "POST _write (testdb) 409" in result.stderr, result
+    assert result.exit_code and "POST _write (test) 409" in result.stderr, result
     assert "job conflict" in result.stderr
     rows = db.query("SELECT * FROM writes")
     assert rows[1] == ("2030-01-02T02:00:00+00:00",)
@@ -163,7 +163,7 @@ def post(req):
 
     ws.files.write("app/api/_write.py", 'def post(req): raise ValueError("broken job")')
     result = ws.terminal(command)
-    assert result.exit_code and "POST _write (testdb) 500" in result.stderr
+    assert result.exit_code and "POST _write (test) 500" in result.stderr
     assert "broken job" in result.stderr
 
 

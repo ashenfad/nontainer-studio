@@ -256,8 +256,9 @@ required. Before enabling it on an existing store, check for these paths.
 
 - A nonempty `shared/NAME/ABOUT.md` offers **the entire directory**, including
   hidden files, to other sessions in this Studio. Keep private files outside it.
-- Python can import from `shared/` and `vendor/`. Studio reserves `vendor/`
-  and `ws-libs.toml` for managed installs. Move unrelated files first.
+- Python can import from `shared/` and `vendor/`. Studio reserves `vendor/` and
+  `ws-libs.toml` for installs and `ws-services.toml` for bindings. Move
+  unrelated files first.
 
 For example, give one session a `shared/slots/ABOUT.md` explaining a calendar
 helper and a `shared/slots/__init__.py` that defines `normalize`. Once committed,
@@ -280,7 +281,17 @@ The read-only catalog covers top-level sessions in this store, including
 user forks. Delegates can read it. Their contributions become visible
 through a parent after a merge. A view refreshes on the next turn, and
 each workspace schedule gets its own view. Enabling Commons grants
-neither direct messaging nor access to a peer's database.
+neither direct messaging nor a database handle.
+
+Services share live app behavior. A committed `shared/NAME/service.toml`
+lists the public routes under `[service]` in `routes`. **All visible peers
+can bind the listed routes, including writes.** Inspect `ws-commons info
+NAME` and bind with `ws-service use NAME`. Use the local alias in Python,
+for example `from host import services` and
+`services.get("calendar", "/api/events")`. A service can call its own
+dependencies. Inspect direct dependencies with `ws-service ls` and
+`ws-service consumers NAME`. Published links do not inherit these bindings.
+See [testing apps](apps.md#test-environments) before exercising a write.
 
 Browser libraries use `shared/NAME/dist/index.js`. Include
 `<script src="_libs/imports.js"></script>` before any module or JSX loader

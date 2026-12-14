@@ -5201,8 +5201,9 @@ def test_app_verification_depends_on_the_component():
     assert "simulate the due time against testdb" in primer
     assert "Do both checks if both apply" in primer
     assert "Headless jobs need no page or browser check" in primer
-    assert 'bind={"db": "testdb"}' in prompts.DB_PRIMER
-    assert "ws-curl --bind db=testdb" in prompts.DB_PRIMER
+    assert "ws-env reset test" in prompts.TEST_ENV_PRIMER
+    assert "ws-curl --env test" in prompts.TEST_ENV_PRIMER
+    assert "ws-curl --bind db=testdb" in prompts.BIND_TEST_PRIMER
 
 
 def test_the_db_primer_says_the_store_is_shared():
@@ -5624,6 +5625,8 @@ def test_one_appsconfig_reaches_authoring_and_serving(tmp_path):
     and let both fall through to defaults, so they agreed by luck — and
     customizing either alone was an app that verifies green and breaks
     published."""
+    from dataclasses import replace
+
     from nontainer.apps import DEFAULT_SCRIPT_HOSTS, AppsConfig
 
     apps = AppsConfig(script_hosts=(*DEFAULT_SCRIPT_HOSTS, "esm.corp.internal"))
@@ -5634,7 +5637,8 @@ def test_one_appsconfig_reaches_authoring_and_serving(tmp_path):
             session = registry.get("s1")
 
             # authoring: the runtime the agent's tools drive
-            assert session.runtime.config is apps
+            assert session.runtime.config == replace(apps, test_environment="test")
+            assert registry.apps is apps
 
             # serving: the published snapshot's CSP derives from the
             # SAME script_hosts, not from a second, default config
@@ -6220,11 +6224,7 @@ def post(req):
 
 
 def test_a_browser_check_bound_to_testdb_leaves_the_live_db_alone(studio):
-    """Every live delegated build ended each browser check with a manual
-    DELETE on the live db, which every published version serves over.
-    `bind={"db": "testdb"}` (taught by the skill, the db primer and a
-    delegate's brief) runs the page's handlers against the test store;
-    unbound, a run reaches the live one, as it always has."""
+    """Explicit local bindings and ordinary browser tests share the same test state."""
     pytest.importorskip("playwright")
     client, registry = studio
     client.post("/api/sessions", json={"name": "s1"})
@@ -6247,9 +6247,13 @@ def test_a_browser_check_bound_to_testdb_leaves_the_live_db_alone(studio):
         "SELECT name FROM sqlite_master WHERE name = 'names'"
     )  # the live store never saw the table
 
-    result = session.runtime.test_app(check)
+    result = session.runtime.test_app(
+        [{"assert": "document.getElementById('out').textContent === '2'"}]
+    )
     assert result.ok, render_test_app(result)
-    assert session.db.query("SELECT name FROM names") == [("from the page",)]
+    assert result.environment == "test"
+    assert testdb.query("SELECT COUNT(*) FROM names") == [(2,)]
+    assert not session.db.query("SELECT name FROM sqlite_master WHERE name = 'names'")
 
 
 def test_testdb_resets_to_a_copy_of_the_live_db(studio):
@@ -6723,6 +6727,78 @@ def _terminal(client, session: str, command: str) -> str:
     return next(e for e in events if e["type"] == "tool_end")["result"]
 
 
+def test_services_across_studio_turns(scripted, monkeypatch):
+    """A real terminal turn on each adapter, with nested live and test writes."""
+    monkeypatch.setenv("NONTAINER_STUDIO_COMMONS", "on")
+    client, registry = scripted
+    for name in ("calendar", "staffing", "dashboard"):
+        assert client.post("/api/sessions", json={"name": name}).status_code == 200
+    calendar, staffing, dashboard = (
+        registry.get(n) for n in ("calendar", "staffing", "dashboard")
+    )
+    for owner in (calendar, staffing):
+        prefix = f"shared/{owner.name}"
+        owner.ws.files.write(f"{prefix}/ABOUT.md", owner.name)
+        owner.ws.files.write(
+            f"{prefix}/service.toml",
+            '[service]\nroutes=["POST /api/book", "GET /api/book"]',
+        )
+    calendar.ws.files.write(
+        "app/api/book.py",
+        """from host import db
+def get(req):
+    db.execute("CREATE TABLE IF NOT EXISTS bookings(title)")
+    return [row[0] for row in db.query("SELECT title FROM bookings ORDER BY rowid")]
+def post(req):
+    get(req)
+    db.execute("INSERT INTO bookings VALUES (?)",(req.require("title"),))
+    return get(req)
+""",
+    )
+    calendar.ws.commit()
+    staffing.ws.files.write(
+        "app/api/book.py",
+        """from host import services
+def get(req):
+    return services.get("cal","/api/book")
+def post(req):
+    return services.post("cal","/api/book",{"title":req.require("title")})
+""",
+    )
+    assert staffing.ws.terminal("ws-service use calendar --as cal")
+    staffing.ws.commit()
+    dashboard.ws.files.write(
+        "app/api/book.py",
+        staffing.ws.files.read("app/api/book.py").replace(b'"cal"', b'"staff"'),
+    )
+    dashboard.ws.commit()
+
+    def run(command):
+        return _terminal(client, "dashboard", command)
+
+    run("ws-service use staffing --as staff")
+    assert dashboard.ws.files.exists("ws-services.toml")
+    live = 'ws-curl -X POST --json \'{"title":"Ada"}\' "$APP_ORIGIN/api/book"'
+    assert "Ada" in run(live)
+    assert calendar.db.query("SELECT * FROM bookings") == [("Ada",)]
+    run("ws-env reset test --copy-live")
+    trial = live.replace("ws-curl", "ws-curl --env test").replace("Ada", "Eve")
+    result = run(trial)
+    assert "Ada" in result and "Eve" in result, result
+    assert calendar.db.query("SELECT * FROM bookings") == [("Ada",)]
+    assert "Eve" in run('ws-curl --env test "$APP_ORIGIN/api/book"')
+    assert "Eve" not in run('ws-curl "$APP_ORIGIN/api/book"')
+    run("ws-env reset test")
+    assert "[]" in run('ws-curl --env test "$APP_ORIGIN/api/book"')
+    assert "dashboard" in _terminal(client, "staffing", "ws-service consumers staffing")
+    calendar.ws.files.write(
+        "shared/calendar/service.toml", '[service]\nroutes=["GET /api/book"]'
+    )
+    calendar.ws.commit()
+    assert "Ada" not in run(live)
+    assert calendar.db.query("SELECT * FROM bookings") == [("Ada",)]
+
+
 def test_scheduled_app_in_a_terminal_call(scripted):
     """The simulation sees the active call's staged tree and the session testdb."""
     client, registry = scripted
@@ -6737,9 +6813,9 @@ def test_scheduled_app_in_a_terminal_call(scripted):
         "s1",
         f"mkdir -p app/api && cp {refs}/_cron.py app/api/_cron.py && "
         f"cp {refs}/_rollup.py app/api/_rollup.py && "
-        "ws-app-cron run catalog 2030-01-02T02:00Z",
+        "ws-app-cron test catalog 2030-01-02T02:00Z",
     )
-    assert "POST _rollup (testdb) 200" in output, output
+    assert "POST _rollup (test) 200" in output, output
     assert testdb.query("SELECT * FROM catalog_daily") == [("2030-01-01", 1)]
     assert not session.db.query("SELECT * FROM sqlite_master")
 
@@ -6768,6 +6844,7 @@ def test_dashboard_example_never_replaces_an_existing_dataset(studio):
     assert ws.terminal(command).exit_code == 0
     path = "app/data/records.parquet"
     ws.files.write(path, b"existing data")
+    assert ws.terminal("python tests/seed_dashboard.py")
     # The sample assertions cannot pass against this file. They must fail
     # rather than making the example pass by overwriting the user's input.
     result = ws.terminal("ws-pytest -v")
@@ -6802,6 +6879,7 @@ def test_the_reference_tests_pass_against_the_reference_app(scripted):
     assert ws.files.exists("README.md")
     assert not ws.files.exists("app/api/scores.py")
 
+    assert ws.terminal("python tests/seed_dashboard.py")
     pytest_out = _terminal(client, "s1", "ws-pytest -v")
     assert "3 passed" in pytest_out, pytest_out
     assert "failed" not in pytest_out, pytest_out
@@ -8927,7 +9005,15 @@ def test_the_agent_tasks_skill_is_given_with_the_tasks_only():
     assert "agent-tasks/SKILL.md" not in without
     tasks = with_tasks["agent-tasks/SKILL.md"].decode()
     assert "Only with permission to spend a model call" in tasks
-    assert 'bind={"db": "testdb", "agex": "agex_stand_in"}' in tasks
+    assert "agex_stand_in" in tasks
+    assert 'bind={"db": "testdb"' not in tasks
+    remote = sessions_mod.Registry._starter_files(
+        commands=False, wsgit=False, tasks=True
+    )
+    assert (
+        b'bind={"db": "testdb", "agex": "agex_stand_in"}'
+        in remote["agent-tasks/SKILL.md"]
+    )
     assert "`agent-tasks`" not in without["building-apps/SKILL.md"].decode()
     assert "`agent-tasks`" in with_tasks["building-apps/SKILL.md"].decode()
 
