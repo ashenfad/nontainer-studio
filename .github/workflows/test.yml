@@ -97,7 +97,7 @@ jobs:
     # Use the reviewed SDK revision until the first release with browser libraries.
     - name: Exercise Commons preview and publication against nontainer PR 478
       run: |
-        uv pip install --system --no-deps "nontainer @ git+https://github.com/ashenfad/nontainer.git@b3b91d5e785cf672a61b14c6b2f6715c2afa819c"
+        uv pip install --system --no-deps "nontainer @ git+https://github.com/ashenfad/nontainer.git@574018726c9d271add9f0960ffe543a3120e6991"
         python -c 'from nontainer.apps import BrowserLibraries'
         pytest tests/test_commons.py -v
 
