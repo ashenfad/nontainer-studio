@@ -17,12 +17,8 @@ Three rules hold this together:
   db. So the registry has to be able to build a session over a branch it
   did not create, and ``Registry.open`` already is that: it opens the
   branch, builds the same ``WorkspaceTools``, the same python config
-  with the same app-db policy, and the same agent. The one thing a
-  delegate needs that a new session does not is the parent's live app
-  state, and it gets it by REFERENCE: the child's row names the
-  parent's db file, so a delegate writes to the store its parent is
-  looking at rather than to a copy of it, the way a real subagent
-  does.
+  with the same app-db policy, and the same agent. The fork source
+  supplies the live database. The asker owns the delegate's lifecycle.
 - **The runner never takes the parent's turn lock.** Its run starts
   inside ``Sessions.ask`` while the parent's own turn is still running,
   so touching the parent's lock would deadlock the turn that asked. It
@@ -42,7 +38,9 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from nontainer import Answer, conversation
+from nontainer import Answer, Ref, conversation
+from nontainer.calltable import Child
+from nontainer.errors import SessionsError
 from nontainer.sessions import auntil_settled, jobs, render_answer
 
 if TYPE_CHECKING:
@@ -113,18 +111,18 @@ def provenance_header(
             "delegation mechanism speaking, not the person at the keyboard]\n"
             f"Your workspace is a fork of `{source}`{at}, not of `{parent}`: "
             "its files and its cache, on a branch that is yours "
-            f"alone. Nothing you write reaches `{source}` or `{parent}` "
-            "unless one merges your branch, and nothing either does from "
-            f"here reaches you. Your reply is the whole of what `{parent}` "
+            f"alone. No file edits reach `{source}` or `{parent}` "
+            "unless one merges your branch. Later file edits stay separate. "
+            f"Your reply is the whole of what `{parent}` "
             "reads back, so answer with what you did and what you found.\n\n"
         )
     return (
         f"[delegated by session `{parent}`{at} — this is the studio's "
         "delegation mechanism speaking, not the person at the keyboard]\n"
         f"Your workspace is a fork of `{parent}`{at}: its files and its "
-        "cache, on a branch that is yours alone. Nothing you write "
-        f"reaches `{parent}` unless it merges your branch, and nothing it "
-        "does from here reaches you. Your reply is the whole of what it "
+        "cache, on a branch that is yours alone. No file edits "
+        f"reach `{parent}` unless it merges your branch. Later file edits "
+        "stay separate. Your reply is the whole of what it "
         "reads back, so answer with what you did and what you found.\n\n"
     )
 
@@ -139,18 +137,11 @@ VERSIONING = (
 )
 
 
-def shared_db(parent: str) -> str:
-    """What a delegate's ``db`` is.
-
-    The child's row names its parent's db file (see
-    :meth:`DelegationMixin.open_delegate`), so the store is the one the
-    parent is looking at. A delegate that tried an endpoint with
-    ``ws-curl`` wrote a row the parent then found on its leaderboard:
-    said here, it tests against ``testdb`` instead.
-    """
+def shared_db(owner: str) -> str:
+    """Identify the live database separately from the task's sender."""
     return (
-        f"Your `db` is `{parent}`'s own store, not a copy: a row you write "
-        f"there is a row `{parent}` reads. Test with `testdb`: "
+        f"Your `db` is `{owner}`'s live store. Writes take effect immediately. "
+        "A failed read leaves the answer unknown. Report the error. Test with `testdb`: "
         "`call(..., db=testdb)` in a test; for test_app with "
         '`bind={"db": "testdb"}` and `ws-curl --bind db=testdb`, '
         "`testdb.reset(copy=True)` first gives it the live data. Unbound, "
@@ -195,6 +186,7 @@ def brief(
     inherited: bool = False,
     inherited_from: str | None = None,
     source: str | None = None,
+    db_owner: str | None = None,
 ) -> str:
     """The whole frame a delegated task carries, ready to prepend.
 
@@ -211,7 +203,7 @@ def brief(
         provenance_header(parent, commit, source)
         + (inherited_conversation(parent, inherited_from) if inherited else "")
         + (VERSIONING if versioning else "")
-        + shared_db(parent)
+        + shared_db(db_owner or parent)
         + "The task follows.\n\n"
     )
 
@@ -374,10 +366,8 @@ async def _on_thread(
 class StudioRunner:
     """``SessionRunner`` over one parent session's delegates.
 
-    Built per parent because the answer's frame is per parent: the
-    header names the session that asked, and the child's row names
-    that session's db file, so what the delegate writes lands in the
-    store its parent is looking at.
+    Built per asker. A delegate's brief identifies both the asker
+    and the source of the live database it can change.
 
     Async: ``Sessions`` runs each delegate as a task on the registry's
     loop, the server's own while it serves, so a delegate's turns run
@@ -424,9 +414,8 @@ class StudioRunner:
             return _shut_down()
         turns = self._budget(budget)
         parent = self._parent
-        source = self._fork_source(session)
         child = await _on_thread(
-            lambda: registry.open_delegate(parent, session, source=source),
+            lambda: registry.open_delegate(parent, session, recorded=True),
             # a child opened as the run was cancelled is let go here,
             # since the release below is never reached
             undo=lambda _: registry.release(session),
@@ -540,6 +529,9 @@ class StudioRunner:
             inherited=owner is not None,
             inherited_from=owner,
             source=self._fork_source(child.name),
+            db_owner=self._registry._manifest()["sessions"][child.name].get(
+                "db_source"
+            ),
         )
 
     def _fork_source(self, name: str) -> str | None:
@@ -907,41 +899,70 @@ class DelegationMixin:
         cap = self.delegate_depth
         return cap > 0 and self.depth_of(name, manifest) >= cap
 
+    def _delegate_db(
+        self, parent: str, child: Child | None, manifest: dict
+    ) -> tuple[str, str]:
+        """Resolve the recorded fork point once, before the child starts.
+
+        Nontainer records session sources as session@commit and store tags
+        as a bare commit. Never reinterpret a vanished tag as a session.
+        """
+        # A schedule forces fork_from to its scratch snapshot. That branch
+        # belongs to the home workspace and has no independent database.
+        if child is None or child.origin is None or child.fire is not None:
+            if db := self._db_of(parent, manifest):
+                return parent, db
+            raise SessionsError(f"No live database for parent {parent!r}")
+        given, commit = child.origin
+        source = child.source or ""
+        if "@" in source:
+            ref = Ref.parse(source)
+            if ref.tag is None and (db := self._db_of(ref.session, manifest)):
+                # A deleted session's name can have been reused since the fork.
+                with self._store.resolve(ref):
+                    return ref.session, db
+            tag = ref.tag
+        else:
+            tag = given
+        if tag:
+            for app in manifest["apps"].values():
+                if app.get("db") and any(
+                    row.get("origin") == tag and row.get("commit") == commit
+                    for row in app["versions"].values()
+                ):
+                    return tag, app["db"]
+        raise SessionsError(
+            f"No live database for {given!r}. Fork from a Studio session "
+            "or a published app's origin tag, or use ws-git to read files."
+        )
+
     def open_delegate(
-        self, parent: str, name: str, *, source: str | None = None
+        self, parent: str, name: str, *, recorded: bool = False
     ) -> Session:
-        """Assemble a session over a branch ``ws.fork`` already made.
-
-        A fork is a BRANCH. A branch is not a model, a toolkit, a python
-        config or an app db, and a delegate needs all four to be an
-        agent at all — so the child is opened the way every other
-        session is, and gets what every other session gets.
-
-        The exception is the app db, which the fork does not carry: it
-        is live external state that never versions. The child's row
-        NAMES the parent's file instead of getting a copy of it — `db`
-        stands in for a production store, and a delegate sent to work
-        on an app writes to the store its parent is looking at, the way
-        a real subagent does.
-
-        This is also where the studio writes ``child -> parent`` down,
-        the index of who owns whom. Only what is written down is a
-        delegate: the naming convention says who asked, the record says
-        who OWNS, and a branch the helper forked whose run never reached
-        here has neither a record nor a session row. ``source`` is
-        unused here: where the child was forked from is the parent's
-        call table's to say (:attr:`Child.origin`).
+        """The asker owns retention and cancellation. The fork source
+        supplies the live database. Keep the original binding on resume,
+        including delegates created before source binding was supported.
         """
         with self._lock:
             manifest = self._manifest()
+            if name in manifest["delegates"]:
+                if self.parent_of(name, manifest) != parent:
+                    raise SessionsError(f"{name!r} belongs to another parent")
+                return self.open(name)
+            if name in manifest["sessions"]:
+                raise SessionsError(f"{name!r} is already a Studio session")
+            child = None
+            if recorded:
+                table = self._table_of(parent)
+                child = table.children().get(name) if table is not None else None
+                if child is None:
+                    raise SessionsError(f"Missing fork record for {name!r}")
+            owner, db = self._delegate_db(parent, child, manifest)
             manifest["delegates"][name] = {"parent": parent}
+            manifest["sessions"][name] = {"db": db, "db_source": owner}
             self._save_manifest(manifest)
-            # The row before the open that reads it: `open` builds the
-            # child's python config over the file its row names.
-            self._record(name, db=self._db_of(parent, manifest))
         try:
-            # minting: the record above is this call's own doing, and
-            # the branch is the fork that brought us here.
+            # The branch already exists, and this call reserved its row.
             return self.open(name, minting=True)
         except BaseException:
             # An unopened name whose record stayed would hide a session

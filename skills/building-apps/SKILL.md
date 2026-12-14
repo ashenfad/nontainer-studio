@@ -60,8 +60,8 @@ the README (see **Done**).
 - Only `app/` publishes. Shared backend code goes in
   `app/api/_shared.py`, imported as `from app.api._shared import fn`; a
   module outside `app/` imports in the preview and fails once published.
-- `db` is LIVE: the published app, every later version and every
-  delegate use the same store. `CREATE TABLE IF NOT EXISTS` creates a
+- `db` is LIVE across published versions. A delegate shares its fork
+  source's live store. `CREATE TABLE IF NOT EXISTS` creates a
   table but never changes one: a new column on a table that exists needs
   `ALTER TABLE ... ADD COLUMN`, run when `PRAGMA table_info` lacks it.
 - If an endpoint returns more than a few thousand rows, a file download,

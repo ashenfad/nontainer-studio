@@ -36,6 +36,19 @@ ws-sessions cancel reviewer
 
 `ws-studio` reads Studio's own catalogs. Pass a session or published
 origin tag to `ws-sessions ask --fork-from REF 'task'` to start there.
+Delegates write to a **live database**. The default is the asker's.
+With `--fork-from`, a session or `session@commit` supplies that session's
+current database. A published origin tag supplies the app's database,
+even after the authoring session is gone. Studio refuses a tag it cannot
+associate with an app. Use `ws-git` for a files-only inspection.
+
+Only files and conversation are historical. Database writes take effect
+without a merge and survive rewind. Use `testdb` for trial writes. A
+resumed delegate keeps its original database, including one created
+before this change. The asker still owns the child, its budget and its
+lifetime. Scheduled delegates always start from their run's snapshot
+and use the home database. The same rules apply to the tool's `fork_from` option.
+
 A new local delegate starts from the last commit, so finish edits in
 a separate call before asking. The same depth cap applies to new forks.
 `--resume` can still give an existing child more work at the cap.
@@ -170,8 +183,7 @@ waits to be read, beside the next one.
 A delegate is a fork with an agent on it. `ask` forks the session under a
 name scoped to it (`analyst.sleepy-otter`), and the studio assembles that
 branch the way it assembles any session — same model, same tools, same
-python config, and the same app db, because a delegate works against the
-store its parent is looking at, the way a real subagent does. Then it
+python config and the live database of its fork source. Then it
 runs the task as that session's turn, exactly as a human's turn runs. The
 task arrives with a provenance header saying whose delegation it is, so
 the mechanism is explicit rather than felt as an instruction from the

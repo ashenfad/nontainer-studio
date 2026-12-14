@@ -84,6 +84,8 @@ def test_only_real_workspace_runs_get_the_grant(studio):
 
     result = client.post(URL + "/run").json()
     assert result["state"] == "ok", result
+    manifest = registry._manifest()
+    assert registry._db_of("home.scout", manifest) == registry._db_of("home", manifest)
     assert b"Ready." in home.ws.files.read("answer")
     assert home.delegates.result("scout").text == "Ready."
     assert not home.returned_answers and not home.reports()

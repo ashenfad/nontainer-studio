@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Require nontainer 0.25.0 for shell conditionals, bounded loops, Python CLI support and protection against delayed writes after a failed script.
 
+- New cross-session delegates use the fork source's live app database.
+  [Database writes](docs/delegation.md) take effect immediately. Resuming
+  an existing delegate keeps its original database.
+
 - [Scheduled delegation](docs/delegation.md#scheduled-delegation) on Agno
   and agex requires terminal delegation and a separate host opt-in for
   unattended model spend. Upgrade all readers of a shared store to
