@@ -50,6 +50,18 @@ fails in run_python. To watch a handler answer, write the test (what a
 test prints is in the report), or `ws-curl` the endpoint. `testdb` is
 bound everywhere, run_python included.
 
+**Seed through the app's own handler.** For the reference scores app,
+run `testdb.reset()` once in run_python. In the terminal, send one JSON
+object per request and check the result.
+
+```sh
+ws-curl --bind db=testdb -X POST --json '{"name":"Ada"}' "$APP_ORIGIN/api/scores"
+ws-curl --bind db=testdb "$APP_ORIGIN/api/scores"
+```
+
+The GET should include Ada. Use `bind={"db":"testdb"}` in test_app to
+check the seeded page. Resetting again clears the samples.
+
 **A browser check runs against `testdb` too, when you ask.**
 `test_app(actions, bind={"db": "testdb"})` hands the handlers of the
 requests that run makes `testdb` where they read `db`, so a page you click

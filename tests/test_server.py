@@ -6732,6 +6732,19 @@ def test_scheduled_app_in_a_terminal_call(scripted):
     assert not session.db.query("SELECT * FROM sqlite_master")
 
 
+def test_seed_example_only_writes_to_testdb(studio):
+    _, registry = studio
+    session = registry.open("seed")
+    ws = session.ws
+    refs = "skills/building-apps/references"
+    ws.files.write("app/api/scores.py", ws.files.read(f"{refs}/api-scores.py"))
+    guide = ws.files.read(f"{refs}/testing.md").decode()
+    sample = guide.split("**Seed through", 1)[1].split("```sh", 1)[1].split("```", 1)[0]
+    result = ws.terminal(sample)
+    assert result.exit_code == 0 and "Ada" in result.stdout, result
+    assert not session.db.query("SELECT name FROM sqlite_master WHERE name='scores'")
+
+
 def test_the_reference_tests_pass_against_the_reference_app(scripted):
     """The templates, run. `test-summary.py` and `format.test.js` are
     copied into sessions by agents who then adapt them, so a template
