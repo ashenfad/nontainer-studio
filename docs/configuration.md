@@ -279,9 +279,22 @@ starts no model work. The copy stays pinned until `ws-lib update slots`.
 The read-only catalog covers top-level sessions in this store, including
 user forks. Delegates can read it. Their contributions become visible
 through a parent after a merge. A view refreshes on the next turn, and
-each workspace schedule gets its own view. Published apps still ship
-their app tree alone. Enabling Commons grants neither direct messaging
-nor access to a peer's database.
+each workspace schedule gets its own view. Enabling Commons grants
+neither direct messaging nor access to a peer's database.
+
+Browser libraries use `shared/NAME/dist/index.js`. Include
+`<script src="_libs/imports.js"></script>` before any module or JSX loader
+in `app/index.html`. Both the author and an installing peer import from
+`"NAME"`. Only peers run `ws-lib install NAME`. For a typed component,
+write `shared/NAME/src/index.tsx` and run `ws-lib build NAME` after editing.
+Studio uses its local Sucrase bundle. No npm install is needed.
+
+Treat the dist directories of browser libraries under both `shared/` and
+`vendor/` as public. Publishing includes browser exports even for unused
+libraries and local libraries without an ABOUT file. The preview and
+publication expose these under `_libs/`. Source trees, descriptions and
+pins stay out of that URL space. Keep private data elsewhere. Keep
+Commons enabled when serving publications that depend on these URLs.
 
 See [Nontainer's Commons guide](https://github.com/ashenfad/nontainer/blob/v0.26.0/docs/commons.md)
 for package versions, duplicate names and update checks.

@@ -18,7 +18,7 @@ branch as the files, so the two never disagree about what happened.
   [publish a scheduled app](docs/apps.md#running-scheduled-apps) that
   keeps running after its authoring session is deleted.
 - **[Commons](docs/configuration.md#commons).** Opt in to sharing notes,
-  skills and pinned Python libraries across your sessions. Library changes
+  skills and pinned Python and browser libraries across your sessions. Library changes
   reach consumers on their next turn.
 - **Queue a message while it works.** The composer stays open, and a
   message sent mid-turn reaches the agent appended to its next tool
@@ -42,6 +42,13 @@ ANTHROPIC_API_KEY=... uv run nontainer-studio
 ```
 
 The frontend is a committed build — no node needed to run.
+
+For the browser library preview, use the sibling Nontainer checkout
+on `feat/commons-esm`. Nontainer 0.27.0 supports Python libraries only.
+
+```sh
+NONTAINER_STUDIO_COMMONS=on uv run --with-editable ../nontainer nontainer-studio
+```
 
 Before using schedules, upgrade every writer sharing the store to
 [nontainer 0.23.0 or later](https://github.com/ashenfad/nontainer/releases/tag/v0.23.0).

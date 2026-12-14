@@ -34,7 +34,7 @@ internet can still write an app that renders.
 | `fonts/source-serif-4-italic.woff2` | npm `@fontsource-variable/source-serif-4@5.3.0`, `files/source-serif-4-latin-wght-italic.woff2` | `663e7ef3037a56dce81dfc33f68c1e6445995ffd8887991b3c0b68a7689c9da5` |
 | `fonts/jetbrains-mono.woff2` | npm `@fontsource-variable/jetbrains-mono@5.3.0`, `files/jetbrains-mono-latin-wght-normal.woff2` | `18be452724bfdc236c074ca94a249a7f41a86752c7d04ab258ce9ed5651f6a7e` |
 | `fonts/archivo.woff2` | npm `@fontsource-variable/archivo@5.3.0`, `files/archivo-latin-wdth-normal.woff2` | `e3a28eade21a900c7155a247757f4b2834c07bb7ef07ad7efa55cebaac1e8f5e` |
-| `jsx-loader.js` | **ours** — hand-written, not generated | `d411a706fa7f225db507370c659b43f9b60cee5af8170763acd4d028f8d51159` |
+| `jsx-loader.js` | **ours** — hand-written, not generated | `73853f02b8689d07d796412e0fc37d003dc02360f93d7de40129084f0c084cbf` |
 | `mui-utils.js` | **ours** — subpath shim for the icon bundle | `752c227b022b40b2de39d925f56b32f9264dd964a7bd0399e54ca175114c21f9` |
 | `theme.css` | **ours** — the shell's palette, app-facing | `46abd6279d31325886178ead73abce4d0c2ce39edbaa46fa6c8828ba0aa8361e` |
 | `theme.js` | **ours** — that palette as a MUI theme | `09d0ff29e9a032e84dd4412d141fe8554f89e17248d36afed5bf3ae86bbb8e7d` |
