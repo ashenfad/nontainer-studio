@@ -4,7 +4,6 @@ import asyncio
 
 import loops
 import pytest
-from nontainer import apps as sdk_apps
 from nontainer.commons import Commons
 
 from nontainer_studio import config, turns
@@ -134,9 +133,6 @@ def chromium():
             raise
 
 
-@pytest.mark.skipif(
-    not hasattr(sdk_apps, "BrowserLibraries"), reason="Requires browser library SDK"
-)
 def test_component_build_import_and_publication(registry, chromium):
     from nontainer.apps import AppRuntime, request
 
@@ -205,9 +201,6 @@ def test_component_build_import_and_publication(registry, chromium):
     assert owner.ws.files.read(output) == b"handwritten"
 
 
-@pytest.mark.skipif(
-    not hasattr(sdk_apps, "BrowserLibraries"), reason="Requires browser library SDK"
-)
 def test_export_selection_follows_entry_point(registry):
     session = registry.open("widgets")
     ws = session.ws

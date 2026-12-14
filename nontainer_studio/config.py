@@ -17,8 +17,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from nontainer import Workspace
-from nontainer import apps as sdk_apps
-from nontainer.apps import AppsConfig
+from nontainer.apps import AppsConfig, BrowserLibraries
 
 from .prompts import (
     FRONTEND_NOTES,
@@ -117,9 +116,8 @@ def apps_config() -> AppsConfig:
     to make impossible; the notes tell the agent scripts may load only
     from the app itself.
     """
-    # Preserve Python-only Commons on the released 0.27.0 SDK.
-    options = {}
-    if commons_enabled() and hasattr(sdk_apps, "BrowserLibraries"):
+    libraries = None
+    if commons_enabled():
         # Same literal import names the offline vendor inventory extracts.
         # A custom asset tree can omit the JSX loader or the compiler.
         loader = app_assets_dir() / "jsx-loader.js"
@@ -131,11 +129,9 @@ def apps_config() -> AppsConfig:
             )
         )
         compiler = app_assets_dir() / "sucrase.min.js"
-        options["browser_libraries"] = sdk_apps.BrowserLibraries(
-            imports, compiler if compiler.is_file() else None
-        )
+        libraries = BrowserLibraries(imports, compiler if compiler.is_file() else None)
     return AppsConfig(
-        **options,
+        browser_libraries=libraries,
         static_assets={"vendor": app_assets_dir()},
         frontend_notes=FRONTEND_NOTES,
         handler_example=HANDLER_EXAMPLE,

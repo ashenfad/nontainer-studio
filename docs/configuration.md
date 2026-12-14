@@ -296,7 +296,7 @@ publication expose these under `_libs/`. Source trees, descriptions and
 pins stay out of that URL space. Keep private data elsewhere. Keep
 Commons enabled when serving publications that depend on these URLs.
 
-See [Nontainer's Commons guide](https://github.com/ashenfad/nontainer/blob/v0.26.0/docs/commons.md)
+See [Nontainer's Commons guide](https://github.com/ashenfad/nontainer/blob/v0.28.0/docs/commons.md)
 for package versions, duplicate names and update checks.
 
 ## The web
