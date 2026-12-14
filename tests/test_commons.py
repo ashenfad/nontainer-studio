@@ -42,6 +42,7 @@ def test_requires_opt_in_and_local_executor(registry, monkeypatch):
     monkeypatch.delenv("NONTAINER_STUDIO_COMMONS")
     home = registry.open("home")
     assert "ws-commons" not in loops.instructions(home)
+    assert "Before saying you lack access" not in loops.instructions(home)
     assert "ws-lib" not in home.ws.runtime.commands
     home.ws.files.write("vendor/notes", "ordinary file")
     monkeypatch.setenv("NONTAINER_STUDIO_COMMONS", "1")
@@ -90,7 +91,11 @@ def test_failed_open_releases_captured_providers(registry, monkeypatch):
 def test_installed_library_and_passive_update(registry):
     owner = registry.open("owner")
     reader = registry.open("reader")
-    assert Commons.primer in loops.instructions(reader)
+    primer = loops.instructions(reader)
+    assert Commons.primer in primer
+    assert "Before saying you lack access" in primer
+    assert "Installing it grants no access" in primer
+    assert "consider sharing independently useful work" in primer
     assert "ws-sessions" not in reader.ws.runtime.commands
     assert "sessions" not in loops.tool_names(reader)
     offer(owner)

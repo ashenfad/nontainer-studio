@@ -35,6 +35,9 @@ the README (see **Done**).
   only there). For a browser check or trial write, copy the live data in
   with `testdb.reset(copy=True)`, then test_app `bind={"db": "testdb"}`
   or `ws-curl --bind db=testdb`. Never undo test writes on the live `db`.
+- To seed sample rows, run `testdb.reset()` in run_python, then POST
+  to the handler with `ws-curl --bind db=testdb`. Use the same binding
+  for the page check. See the example in `references/testing.md`.
 - A 500 carries its handler's traceback: `ws-curl $APP_ORIGIN/api/x`
   prints it on stderr, and test_app lists it under the failed request.
   Read it before changing code. `ws-curl` tries an endpoint without the

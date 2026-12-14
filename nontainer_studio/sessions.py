@@ -97,6 +97,7 @@ from .prompts import (
     SESSIONS_TOOL_DESCRIPTION,
     STUDIO_PRIMER,
     TERMINAL_DELEGATION,
+    _commons_primer,
     _delegation_primer,
     _depth_primer,
     _depth_refusal,
@@ -1290,11 +1291,7 @@ class Registry(
             # about.
             instructions=(
                 STUDIO_PRIMER
-                + (
-                    "\n\n" + Commons.primer
-                    if "ws-commons" in ws.runtime.commands
-                    else ""
-                )
+                + _commons_primer(ws)
                 + _versioning_primer(wsgit)
                 + _unit_test_primer(ws)
                 + (

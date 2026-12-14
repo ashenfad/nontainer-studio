@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from nontainer import Workspace
 from nontainer.adapters.render import SESSIONS_DESCRIPTION
+from nontainer.commons import Commons
 
 HANDLER_EXAMPLE = """\
 Handlers export verb functions; example __WS__/app/api/scores.py:
@@ -177,6 +178,21 @@ def _versioning_primer(wsgit: bool) -> str:
     not there.
     """
     return VERSIONING_PRIMER if wsgit else ""
+
+
+def _commons_primer(ws: Workspace) -> str:
+    if "ws-commons" not in ws.runtime.commands:
+        return ""
+    return (
+        "\n\nBefore saying you lack access to the user's data or app, search "
+        "with ws-commons search and read the matching ABOUT.md. A library "
+        "provides code. Installing it grants no access to the author's live data. "
+        "An unsuccessful query cannot establish that a dataset is empty.\n"
+        + Commons.primer
+        + "\nWhen finishing a substantial app, consider sharing independently useful "
+        "work. A short ABOUT.md can describe what exists and how to use it. "
+        "Say whose data it uses. Keep private records out of shared/."
+    )
 
 
 def _unit_test_primer(ws: Workspace) -> str:
