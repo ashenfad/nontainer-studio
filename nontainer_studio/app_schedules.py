@@ -12,7 +12,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from nontainer.apps import AppRuntime, AppScheduleClock, AppScheduleRegistry, AppsConfig
-from nontainer.schedule_specs import _cron, get_zone
 
 from .session import Db
 
@@ -339,6 +338,18 @@ def schedule_names(view):
     return set().union(view.schedules, view.errors, view.running, view.holds)
 
 
+def _next_recurring(spec, now):
+    if hasattr(spec, "next_after"):
+        return spec.next_after(now)
+
+    # Compatibility with 0.29.0 until the minimum SDK includes next_after.
+    from nontainer.schedule_specs import _cron, get_zone
+
+    return _cron(spec.cron).search(
+        max(now, spec.cutoff), get_zone(spec.tz), forward=True
+    )
+
+
 def status(entry, view):
     now = time.time()
     result = dict(
@@ -380,10 +391,7 @@ def status(entry, view):
             and name not in view.holds
         ):
             if spec.cron:
-                # The pinned core exposes only previous_at on AppSchedule.
-                due = _cron(spec.cron).search(
-                    max(now, spec.cutoff), get_zone(spec.tz), forward=True
-                )
+                due = _next_recurring(spec, now)
             elif (
                 spec.at not in view.claims.get(name, ())
                 and (not run or run.due != spec.at)

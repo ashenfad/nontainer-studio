@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- The local app guide explains the one-minute recurrence limit and how
+  to preview and test the next scheduled POST with SDKs that offer
+  `ws-app-cron next`. View runs uses the SDK's schedule calendar.
+
 - Local app tests share a [test environment](docs/apps.md#test-environments)
   with draft schedule checks and bound services. Use `ws-app-cron test`
   in place of `ws-app-cron run`. The optional [Commons](docs/configuration.md#commons)

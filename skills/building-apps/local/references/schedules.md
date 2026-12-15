@@ -1,5 +1,10 @@
 # Scheduled apps
 
+Recurring jobs use five-field cron, at most once per minute. An absolute
+`at` time can include seconds and runs once. Check `ws-app-cron --help`
+before writing code. If a requested cadence is unsupported, explain the
+limit before offering an approximation.
+
 A published app can run on a schedule with or without a page. Preview
 has no clock. The human publishes the app, opens **View runs** and
 chooses **Enable schedules**. Check the status before saying it is on.
@@ -27,9 +32,11 @@ the data source, schedule, side effects and test results.
    test data. Check the JSON for the expected IDs, routes and times.
    A discovery failure blocks every job. An invalid entry is reported
    by ID or index. Other valid entries can still run.
-3. `ws-app-cron test ID DUE` reads the draft again and simulates a
-   matching occurrence. Include a time zone, for example
-   `ws-app-cron test reminder-1 2030-01-02T10:00Z`.
+3. If help lists `next`, inspect future UTC times with `ws-app-cron next ID`
+   and use `ws-app-cron test ID --next` to send one POST immediately.
+   For a specific occurrence, including a past reminder, supply an offset
+   as in `ws-app-cron test reminder-1 2030-01-02T10:00Z`. Simulated jobs
+   receive the nominal time as `req.cron.due`. Wall time stays unchanged.
 4. Check the result in `test_app` or inspect rows in `run_python` with
    `testdb.query(...)`. A successful POST still needs a data assertion.
    Failed requests may have written earlier rows. Each simulation starts

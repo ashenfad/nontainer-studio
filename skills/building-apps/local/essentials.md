@@ -5,7 +5,9 @@
   `run_python`.
 - For the sample dashboard run `python tests/seed_dashboard.py` after copying
   the starter. Test runs discard file edits.
-- For a published job, read `host/references/schedules.md`. Preview has no
-  clock. Check `app/api/_cron.py` with `ws-app-cron list`, simulate with
-  `ws-app-cron test ID DUE` and inspect the resulting rows in `testdb`.
+- For published jobs, check `ws-app-cron --help` and read
+  `host/references/schedules.md`. Preview has no clock. Validate with
+  `ws-app-cron list`. If available, preview with `ws-app-cron next ID`
+  and simulate with `ws-app-cron test ID --next`. For a fixed time use
+  `ws-app-cron test ID DUE`. Inspect the resulting rows in `testdb`.
   If the app also has a page, run both checks. Use `scheduling` for chat reminders.

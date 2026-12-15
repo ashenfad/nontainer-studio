@@ -32,11 +32,19 @@ each database lazily on first access. Older `testdb` snippets still
 work for the local database. A local substitution such as `--bind
 db=testdb` by itself leaves downstream services live.
 
-List draft app schedules with `ws-app-cron list` and simulate a due
-occurrence with `ws-app-cron test ID DUE`, supplying an ISO timestamp
-with offset. This replaces `ws-app-cron run`. No job is scheduled by
-the test. Discovery and the POST share test data and temporary schedule
-history. Every invocation starts with new history.
+A draft has no running clock. Published jobs use five-field cron
+(minimum one minute) or a one-shot `at` with an explicit offset.
+Use **View runs → Enable schedules** after publishing.
+
+Check `ws-app-cron --help` for supported commands. List definitions
+with `ws-app-cron list`. On SDKs offering `next`, preview nominal UTC
+times with `ws-app-cron next ID -n 3` and dispatch the next occurrence
+immediately with `ws-app-cron test ID --next`. For an exact time or
+a past one-shot, use `ws-app-cron test ID DUE` with an ISO timestamp
+and offset. This sets `req.cron.due` without advancing wall time.
+Every command starts with fresh scheduling history and uses the shared
+test environment. Inspect test data to verify the effect. Check live
+activation and holds separately in **View runs**.
 
 ## The app-building skill
 
