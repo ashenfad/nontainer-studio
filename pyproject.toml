@@ -10,7 +10,7 @@ authors = [
 requires-python = ">=3.11"
 dependencies = [
     # Temporary until scoped environments and services are released.
-    "nontainer[agno,apps] @ git+https://github.com/ashenfad/nontainer.git@14fe82075d94042fddec2a8274d56f62a3fbbd9e",
+    "nontainer[agno,apps] @ git+https://github.com/ashenfad/nontainer.git@ff4ba71f1925d681f997fc10a8b1cbba1f112596",
     # A turn that hits a provider error resumes in place through agno
     # 3's continue of an errored run; agno 2 has no such path, and the
     # nontainer extra alone only guarantees agno 2.1.
@@ -38,7 +38,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # The agex loop also supplies AgexTraces for ws-git worktree add --trace.
-agex = ["agex @ git+https://github.com/ashenfad/agex.git@ec0ed1e12de20881510470a2fc4ca8ed9e31d9b7"]
+agex = ["agex @ git+https://github.com/ashenfad/agex.git@f4780d2a92295e8577c49bb16b16922b1e8a6f9a"]
 dev = [
     "ruff",
     "pytest",
@@ -48,7 +48,7 @@ dev = [
     # the browser tests; run `uv run playwright install chromium` once
     "playwright",
     # the tests drive both loops
-    "agex @ git+https://github.com/ashenfad/agex.git@ec0ed1e12de20881510470a2fc4ca8ed9e31d9b7",
+    "agex @ git+https://github.com/ashenfad/agex.git@f4780d2a92295e8577c49bb16b16922b1e8a6f9a",
     # writes a store in the disk layout nontainer 0.16 and earlier kept
     "diskcache",
 ]

@@ -18,8 +18,8 @@ branch as the files, so the two never disagree about what happened.
   [publish a scheduled app](docs/apps.md#running-scheduled-apps) that
   keeps running after its authoring session is deleted.
 - **[Commons](docs/configuration.md#commons).** Opt in to sharing notes,
-  skills and pinned Python and browser libraries across your sessions. Library changes
-  reach consumers on their next turn.
+  skills, pinned libraries and live app services across your sessions.
+  Library changes reach consumers on their next turn.
 - **Queue a message while it works.** The composer stays open, and a
   message sent mid-turn reaches the agent appended to its next tool
   result rather than interrupting it.
@@ -43,7 +43,7 @@ ANTHROPIC_API_KEY=... uv run nontainer-studio
 
 The frontend is a committed build — no node needed to run.
 
-To share Python packages and browser libraries between local sessions,
+To share libraries and live app services between local sessions,
 [enable Commons](docs/configuration.md#commons).
 
 ```sh
