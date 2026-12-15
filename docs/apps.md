@@ -132,6 +132,9 @@ reasoning behind all of that is in [What owns what](design.md).
 
 ## Running scheduled apps
 
+See the [published schedule workload](../benchmarks/app_schedules.md)
+for measurements of visitor requests and job delays under load.
+
 An app can publish just `app/api/_cron.py` and its private POST handlers.
 There is no need for a page or public endpoint. A version with both
 `_cron.py` and `app/index.html` serves a dashboard as well. The
