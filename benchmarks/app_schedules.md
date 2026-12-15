@@ -1,0 +1,106 @@
+# Published schedules under load
+
+With a ten-second override, ten fast apps ahead of a minute app took
+**16 of 60** and **14 of 60** fast slots. The minute job never started
+in either sample. In one shared app the minute job started **9.55 s** and
+**10.08 s** late. Keep the one-minute live minimum while investigating
+fairness. These short samples cannot establish a safe production limit.
+
+## Two passes with a visitor
+
+Each cell gives pass 1 / pass 2. The second pass ran the same cases
+in reverse order with fresh stores. Each 69-second window includes
+six slots per enabled fast job and a **single** minute slot. The minute
+columns are individual observations. A dash means no admission or write.
+
+| Workload | Fast writes out of 60 | Minute admission lag, s | Minute write lag, s | Median poll, ms | Visitor p95, ms | Visits |
+|---|---:|---:|---:|---:|---:|---:|
+| Minute alone | — | 1.09 / 1.24 | 1.74 / 1.90 | 0.20 / 0.13 | 618.05 / 928.94 | 69 / 68 |
+| Default policy | Rejected | 1.81 / 1.45 | 2.79 / 2.38 | 0.31 / 0.15 | 1,052.51 / 1,057.59 | 66 / 68 |
+| Shared app | 58 / 54 | 9.55 / 10.08 | 10.26 / 10.95 | 697.63 / 667.25 | 892.65 / 1,193.19 | 67 / 67 |
+| Separate apps | 16 / 14 | — / — | — / — | 6,459.25 / 6,942.73 | 989.78 / 940.37 | 61 / 60 |
+
+The default policy rejected each of the ten fast definitions while
+allowing the minute job. Both override cases used the same worker limit.
+All admitted fires had a corresponding SQLite row. There were no duplicate
+slots, unmatched rows or visitor errors. The two baseline samples give
+too little evidence for a reliable visitor latency target. Compare raw
+latencies and request counts before attributing a difference to scheduling.
+
+## Which jobs progressed?
+
+Fast jobs are shown in registration order. Every job had six nominal slots.
+
+| Layout and pass | 00 | 01 | 02 | 03 | 04 | 05 | 06 | 07 | 08 | 09 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Shared app 1 | 6 | 6 | 6 | 6 | 6 | 6 | 6 | 6 | 5 | 5 |
+| Shared app 2 | 6 | 6 | 6 | 6 | 6 | 6 | 5 | 5 | 4 | 4 |
+| Separate apps 1 | 6 | 6 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
+| Separate apps 2 | 6 | 5 | 2 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
+
+In separate apps, the first two jobs accounted for 12 of 16 and 11 of 14
+writes. With a median poll of over six seconds, one pass can consume much
+of a ten-second interval. The [clock](https://github.com/ashenfad/nontainer/blob/20142db79ef51eeab72ea5bb727aa8b78594e495/nontainer/apps/clock.py#L146-L228)
+reaps completed workers at the start of a pass, polls deployments in
+registration order and checks capacity after synchronous discovery.
+[Studio](../nontainer_studio/app_schedules.py) waits another second
+between polls. The pattern warrants measuring fair rotation and bounded
+discovery separately. The experiment does not isolate their individual
+contributions.
+
+The `coalesced` field only counts earlier slots folded into an admitted
+run. A job that never starts cannot report them. A missing write at cutoff
+could also still be eligible on a later poll. The tables use committed
+rows and nominal slots independently of the 50-record history.
+
+## Control without visitors
+
+With one ten-second job and no page requests, all three slots in
+35 seconds reached SQLite. Maximum admission lag was 1.49 s and maximum
+write lag was 2.18 s. This is a short functional control.
+
+## Reproduce
+
+Run in the Studio development environment with the local executor.
+The [workload](app_schedules.py) does not contact a model provider.
+Each case uses a new temporary directory, published handlers and the
+normal two-worker clock. The override is local to the disposable registry.
+
+```sh
+PYTHONPATH=. python benchmarks/app_schedules.py > first.jsonl
+PYTHONPATH=. python benchmarks/app_schedules.py \
+  --case split --case aligned --case default --case baseline > reverse.jsonl
+PYTHONPATH=. python benchmarks/app_schedules.py \
+  --case aligned --jobs 1 --seconds 35 --visits-per-second 0 > headless.jsonl
+python -m pytest tests/test_schedule_benchmark.py
+```
+
+- `baseline` publishes the minute job alone. `default` adds ten invalid
+  ten-second jobs. `aligned` permits those jobs in that same publication.
+  `split` gives each fast job its own publication and database, then
+  registers the minute app last.
+- A fixed initial discovery timestamp aligns the grids. The timed
+  window includes this first read. Subsequent ticks use real time.
+  The poll distribution excludes initial discovery. Shutdown finishes
+  an in-flight poll and drains workers, so a slot due inside the window
+  can be admitted or written after it ends.
+- A serial in-process HTTP client warms the minute app, then targets
+  one read per second after initial discovery. Slow responses reduce
+  the visit count. Percentiles use nearest rank. The no-visitor case
+  also omits the warm-up.
+- Admission lag uses registry start time minus nominal due time. Write
+  lag uses the timestamp SQLite samples inside the scheduled INSERT.
+  The benchmark reads committed rows directly after draining. This
+  measures through the INSERT, excluding the subsequent commit latency.
+
+Measured 2026-12-15 on an Apple M4 with 24 GiB, macOS 26.5 arm64, Python
+3.12.3, Starlette 1.10.0 and kvgit 0.5.3. Studio `22bdeb1` and Nontainer
+`20142db` supplied the runtime. The [raw observations](app_schedules.jsonl)
+are ordered first pass, reverse pass, then control. The first pass preceded
+the final reporting edits. It records the configured job count even for
+the baseline and lacks the later `after_window` counter. The reverse pass
+and control used the committed harness at `6318f69`.
+
+The [SDK registry workload](https://github.com/ashenfad/nontainer/pull/505)
+measures retained history independently. Here the stores start empty.
+A 24-hour soak and long-term starvation tests remain separate follow-ups.
