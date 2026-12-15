@@ -1,5 +1,6 @@
 """Studio lifecycle over real frozen publications, workers and SQLite."""
 
+import json
 import sqlite3
 import time
 from contextlib import closing
@@ -338,3 +339,31 @@ def post(req):
         assert len(host.tick(now + 1)) == 1
         host.clock.drain()
         assert session.db.query("SELECT * FROM writes") == [("replacement",)]
+
+
+def test_interval_policy_and_display(tmp_path):
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        session.ws.files.write(
+            "app/api/_cron.py",
+            """def get():
+    return [{"id": "fast", "every": "10s", "route": "_send"},
+            {"id": "poll", "every": "420s", "route": "_send"}]
+""",
+        )
+        help_text = session.ws.terminal("ws-app-cron --help").stdout
+        assert "1m live, 10s in tests" in help_text
+        entries = json.loads(session.ws.terminal("ws-app-cron list").stdout)
+        assert entries[0]["every"] == "10s"
+        preview = session.ws.terminal("ws-app-cron next fast")
+        assert (
+            preview and "test only" in preview.stdout and "every 10s" in preview.stdout
+        )
+        token = reg.publish("author")["token"]
+        reg.app_schedule_status(token, "enable")
+        now = int(time.time())
+        assert not reg.app_schedules.tick(now)
+        fast, poll = reg.app_schedule_status(token)["schedules"]
+        assert "minimum interval is 1m" in fast["error"] and fast["next_due"] is None
+        assert poll["every"] == "7m" and poll["next_due"] == now + 420

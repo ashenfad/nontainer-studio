@@ -9,7 +9,7 @@ authors = [
 ]
 requires-python = ">=3.11"
 dependencies = [
-    "nontainer[agno,apps]>=0.29.0",
+    "nontainer[agno,apps] @ git+https://github.com/ashenfad/nontainer.git@3078034f4042df1bd78efebc12f4f4a2661bf2fc",
     # A turn that hits a provider error resumes in place through agno
     # 3's continue of an errored run; agno 2 has no such path, and the
     # nontainer extra alone only guarantees agno 2.1.
@@ -67,6 +67,10 @@ nontainer-studio = "nontainer_studio.server:main"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+# Remove after the scheduling stack has a released SDK.
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["nontainer_studio"]
