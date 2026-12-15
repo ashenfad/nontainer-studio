@@ -107,19 +107,47 @@ def test_minute_and_every_fast_job_progress_under_continuous_load(
         for _ in range(len(views) - 1):
             assert not host.tick(start)
         runs = []
-        for step in range(1, 6):
+        for step in range(1, 5):
             batch = host.tick(start + step * 60)
             host.clock.drain()
             assert len(batch) == 2
+            assert "minute" in {run.id for run in batch}
             assert all(run.due == start + step * 60 for run in batch)
             runs.extend(batch)
         result = workload["report"](databases, runs)
-        assert result["commits"] == dict.fromkeys(
-            ["minute", *(f"fast-{i:02}" for i in range(4))], 2
-        )
+        assert result["commits"] == {
+            "minute": 4,
+            **{f"fast-{i:02}": 1 for i in range(4)},
+        }
         assert (
             result["uncommitted"]
             == result["duplicate_slots"]
             == result["unexpected"]
             == 0
         )
+
+
+def test_one_fast_interval_limit_leaves_minute_and_controls_available(
+    tmp_path, workload
+):
+    with closing(Registry(store=tmp_path, model_factory=lambda *a: None)) as reg:
+        reg._build_agent = lambda *a, **kw: None
+        host = reg.app_schedules
+        assert host.registry.min_interval == 60
+        workload["setup"](reg, "limited", 4)
+        (token,) = reg._manifest()["apps"]
+        start = int(time()) + 1
+        assert not host.tick(start)
+        status = reg.app_schedule_status(token)
+        assert not status["discovery_error"]
+        assert [row["id"] for row in status["schedules"] if row["error"]] == [
+            "fast-01",
+            "fast-02",
+            "fast-03",
+        ]
+        assert {r.id for r in host.tick(start + 60)} == {"minute", "fast-00"}
+        host.clock.drain()
+        reg.app_schedule_status(token, "pause", "fast-00")
+        assert [r.id for r in host.tick(start + 120)] == ["minute"]
+        host.clock.drain()
+        assert not reg.app_schedule_status(token, "disable")["enabled"]

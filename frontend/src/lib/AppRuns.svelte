@@ -65,6 +65,12 @@
         second: '2-digit', timeZoneName: 'short',
     })
     const when = (seconds) => clock.format(seconds * 1000)
+    const waiting = {
+        rate_limit: 'Shared start limit reached',
+        reserved_worker: 'Worker reserved for regular schedules',
+        capacity: 'All workers busy',
+        admission_limit: 'Waiting for the next poll',
+    }
 </script>
 
 {#if !app.headless}
@@ -129,7 +135,9 @@
                     {#if job.running}
                         <p class="on">Running {job.running.version} · started {when(job.running.started)}</p>
                     {/if}
-                    {#if job.next_due != null}
+                    {#if job.deferred && !job.hold && !job.running && snapshot.enabled}
+                        <p role="status">Waiting · {waiting[job.deferred.reason] ?? 'Waiting for capacity'} · due {when(job.deferred.due)}</p>
+                    {:else if job.next_due != null}
                         <p>Next due {when(job.next_due)}</p>
                     {/if}
                     {#if job.last}

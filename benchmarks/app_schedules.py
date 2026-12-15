@@ -23,7 +23,7 @@ from starlette.testclient import TestClient
 from nontainer_studio.server import build_app
 from nontainer_studio.sessions import Registry
 
-CASES = ("baseline", "default", "aligned", "split")
+CASES = ("baseline", "default", "limited", "aligned", "split")
 POST = """from host import db
 def post(req):
     db.execute("INSERT INTO ticks VALUES (?, ?, ?, "
@@ -67,8 +67,11 @@ def publish(reg, name, jobs):
 def setup(reg, case, jobs):
     # Only this disposable registry allows sub-minute jobs. Keep the real
     # clock, workers, database monitors and execution budgets.
-    if case in ("aligned", "split"):
+    if case in ("limited", "aligned", "split"):
         reg.app_schedules.registry.min_interval = 10
+    if case == "aligned":
+        # Deliberately exceed the one-fast-interval Studio policy to stress dispatch.
+        reg.app_schedules.registry.max_fast_intervals = jobs
     fast = {f"fast-{i:02}": "10s" for i in range(jobs)} if case != "baseline" else {}
     databases = []
     if case == "split":
@@ -141,6 +144,15 @@ def measure(case, seconds, jobs, period):
         tick = host.tick
 
         ready = Event()
+        reads = Counter()
+        reconcile = host.registry.reconcile
+
+        def measured_read(view, entries, *, validate_route, now):
+            # After activation the workload only writes via scheduled POST.
+            # Count refreshes without a pending occurrence separately.
+            if ready.is_set():
+                reads["due" if view.candidates(now) else "idle"] += 1
+            return reconcile(view, entries, validate_route=validate_route, now=now)
 
         def observed():
             if not ready.is_set():
@@ -158,6 +170,7 @@ def measure(case, seconds, jobs, period):
 
         with (
             patch.object(host, "tick", observed),
+            patch.object(host.registry, "reconcile", measured_read),
             TestClient(build_app(reg), raise_server_exceptions=False) as client,
         ):
             databases, url = setup(reg, case, jobs)
@@ -203,6 +216,7 @@ def measure(case, seconds, jobs, period):
                 "visitors": visitors,
                 "visitor_errors": errors,
                 "polls": distribution(polls),
+                "discovery_reads": dict(reads),
                 "rejected": {k: msg for v in views for k, msg in v.errors.items()},
                 "expected": expected,
                 **report(databases, runs, start + seconds),
@@ -220,6 +234,7 @@ def retention(jobs, step, repeats=25):
         registry = host.registry
         if step == 10:
             registry.min_interval = step
+            registry.max_fast_intervals = jobs
         rows = {f"job-{i:02}": f"{step}s" for i in range(jobs)}
         publish(reg, "ordinary", rows)
         (token,) = reg._manifest()["apps"]

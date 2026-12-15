@@ -187,6 +187,11 @@ discovery until a supported executor is available.
   unpublish request cancellation on the next tick. Already committed
   writes survive cancellation. Use a business key or `req.cron.fire`
   for deduplication. After a crash, an unresolved run keeps its claim.
+- All one-shots share a start allowance across the server. Up to two
+  can start immediately. One start becomes available each second, up to
+  two. A busy batch leaves a worker for due cron and ordinary intervals
+  when possible. The server never interrupts a POST to reclaim its slot.
+  Live intervals still require at least one minute.
 - Each poll reads at most two deployments in parallel and makes up to
   32 admission attempts. Deployments take turns, then IDs within each
   deployment rotate. When both POST workers are busy, runnable jobs wait
@@ -199,6 +204,14 @@ discovery until a supported executor is available.
   and the clock reads again before dispatch. After discovery fails, the
   retry delay doubles from one second up to one minute. Repeated hints
   coalesce during the wait. A short late window may expire before a refresh.
+
+**View runs** reports the last wait observed by this server. Each schedule's
+`deferred` field is null or an object containing the nominal Unix `due` and
+a `reason`. The reasons are `rate_limit` (shared allowance), `reserved_worker`
+(regular work waiting), `capacity` (workers busy) or `admission_limit`
+(poll limit). The occurrence remains unclaimed. The clock checks eligibility
+again before dispatch. Restarting the server clears this advisory status
+and restores the initial allowance.
 
 Use `GET /api/apps/{token}/schedules` to inspect the current definitions,
 discovery errors, running jobs and latest 50 settled decisions. Timestamps

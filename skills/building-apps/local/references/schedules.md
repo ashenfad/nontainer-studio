@@ -12,6 +12,11 @@ has no clock. The human publishes the app, opens **View runs** and
 chooses **Enable schedules**. Check the status before saying it is on.
 Workspace `cron/` commands stay in the session and do not publish.
 
+One-shots share a server-wide allowance of one start per second with a
+burst of two. A batch can wait. Check **View runs** for the reason.
+Keep stable IDs and allow enough time in the late window. Do not create
+new IDs to retry waiting reminders or chain one-shots for a faster cadence.
+
 Read `references/schedules.md` for the route contract. In Studio,
 discovery can only use `db.query`. Scheduled handlers can write through
 `db`. Neither can invoke agent tools or paid model calls.
