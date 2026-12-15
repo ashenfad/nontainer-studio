@@ -19,6 +19,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from contextlib import nullcontext
+from datetime import UTC, datetime
 from typing import Any
 
 from nontainer.adapters.render import artifact_kind, parse_artifacts_note
@@ -591,6 +592,7 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
             reports = _take_reports(session)
         while True:
             scheduled_attempt = None
+            deferred_attempt = None
             if message is None:
                 # Give held notes their own delivery lease, independent of
                 # the driver's tool-result attempt and any in-place resume.
@@ -598,6 +600,17 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
                 message, from_queue, reports = _take_waiting(
                     session, include_held=False
                 )
+                # An ordinary answer may still wake the session. Keep the
+                # pending schedule under lease through the driver's own
+                # opening read so it cannot consume deferred work.
+                budget = session.scheduled_budget
+                if (
+                    message is None
+                    and budget is not None
+                    and budget.retry_at() is not None
+                    and any(n.origin for n in scheduled)
+                ):
+                    deferred_attempt, scheduled = attempt, []
                 # A report may have disappeared since the wake decision.
                 # Passive notes must never become the reason for a turn.
                 if (
@@ -620,15 +633,19 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
                 if message is not None or reports
                 else nullcontext([])
             )
-            with opening as changes:
-                ran = await _one_turn(
-                    session,
-                    message,
-                    registry,
-                    from_queue,
-                    [*reports, *changes],
-                    scheduled_attempt=scheduled_attempt,
-                )
+            try:
+                with opening as changes:
+                    ran = await _one_turn(
+                        session,
+                        message,
+                        registry,
+                        from_queue,
+                        [*reports, *changes],
+                        scheduled_attempt=scheduled_attempt,
+                    )
+            finally:
+                if deferred_attempt is not None:
+                    session.inbox._requeue(attempt=deferred_attempt)
             if ran is False:
                 if session.schedule_retry_at:
                     if any(
@@ -731,7 +748,7 @@ async def _wake_on_reports(session: Any, registry: Any) -> None:
                 continue
             if session.reports():
                 delay = session.schedule_retry_at - time.monotonic()
-                if session.wake_ok and session.wakes_left > 0 and delay > 0:
+                if session.wake_ok and delay > 0 and registry.may_wake(session):
                     await asyncio.sleep(min(delay, REPORTS_POLL))
                     continue
                 if await _maybe_wake(session, registry) or session.in_turn:
@@ -759,10 +776,25 @@ async def _maybe_wake(session: Any, registry: Any) -> bool:
     True when one started."""
     if registry.stopping or session.in_turn or session.turn_lock.locked():
         return False
-    if session.schedule_retry_at > time.monotonic():
-        return False
     if not registry.may_wake(session):
+        budget = session.scheduled_budget
+        if budget is not None and session.wake_ok and registry.defer_scheduled_wake:
+            ready = budget.retry_at()
+            if ready and any(n.hold and n.origin for n in session.reports()):
+                if registry.defer_scheduled_wake(session.name, ready):
+                    when = datetime.fromtimestamp(ready, UTC).isoformat(
+                        timespec="seconds"
+                    )
+                    await session.emit(
+                        {
+                            "type": "notice",
+                            "text": f"Scheduled wake budget spent. Next eligible at {when}.",
+                        }
+                    )
+                return False
         await _note_spent_wakes(session, registry)
+        return False
+    if session.schedule_retry_at > time.monotonic():
         return False
     if not session.turn_lock.acquire(blocking=False):
         return False
@@ -922,7 +954,12 @@ async def _one_turn(
                 skipped = True
                 return None
         if woken:
-            session.wakes_left -= 1
+            if scheduled_attempt is not None and session.scheduled_budget is not None:
+                # Reserve once for the entire turn, after planning has ruled
+                # out a no-op. Provider resumes stay in the same turn.
+                await asyncio.to_thread(registry.charge_scheduled_wake, session)
+            else:
+                session.wakes_left -= 1
         # head here = the workspace BEFORE this turn: the user event's
         # stamp is the undo anchor (check it out = unwind this turn)
         if woken:
@@ -1065,7 +1102,7 @@ async def _finish_scheduled_wake(
     if (
         closing
         or not session.wake_ok
-        or session.wakes_left <= 0
+        or (session.scheduled_budget is None and session.wakes_left <= 0)
         or session.schedule_failures > len(SCHEDULE_RETRY_DELAYS)
     ):
         return

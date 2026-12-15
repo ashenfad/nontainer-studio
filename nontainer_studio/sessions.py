@@ -81,6 +81,7 @@ from .config import (
     _delegate_depth,
     _delegate_tool_calls,
     _delegate_ttl_hours,
+    _delegate_wakes,
     _unbind_host_objects,
     _view_workers,
     _ws_kwargs,
@@ -133,6 +134,7 @@ from .terminal_delegation import (
     register_catalog,
 )
 from .titles import TitlesMixin
+from .wake_budget import ScheduledWakeBudget
 
 log = logging.getLogger(__name__)
 
@@ -205,8 +207,20 @@ class Registry(
         delegate_depth: int | None = None,
         delegate_tool_calls: int | None = None,
         agex_model: Callable[[str], Any] | None = None,
+        scheduled_wake_limits: dict[str, int] | None = None,
     ) -> None:
         self.curator = memory.settings()
+        self._scheduled_wake_limits = dict(scheduled_wake_limits or {})
+        if self.curator:
+            self._scheduled_wake_limits.setdefault(curator.HOME, self.curator.wakes)
+        if self._scheduled_wake_limits and not _delegate_wakes():
+            raise ValueError(
+                "Scheduled wake limits require automatic wakes to be enabled"
+            )
+        for name, limit in self._scheduled_wake_limits.items():
+            validate_session_id(name)
+            ScheduledWakeBudget(limit)
+        self.defer_scheduled_wake: Callable[[str, float], bool] | None = None
         self._model_factory = model_factory  # (spec) -> agno Model
         # (spec) -> what agex's Agent takes: a model name, a pydantic-ai
         # Model, or a provider (a scripted one, in tests)
@@ -275,7 +289,7 @@ class Registry(
         self._sessions: dict[str, Session] = {}
         # Releasing a clock-opened workspace must not refill its wake budget
         # or lift a stop when the next occurrence opens the session again.
-        self._released_wakes: dict[str, tuple[int, bool, bool]] = {}
+        self._released_wakes: dict[str, tuple[int, bool, bool, int, float]] = {}
         # token -> (version, the frozen workspace serving it). The
         # VERSION rides along because an app's URL can be repointed
         # (see set_current) and a stale snapshot is indistinguishable
@@ -709,6 +723,12 @@ class Registry(
                         name, ws, db, model, scheduled_child=scheduled_child
                     )
                     session.commons = view
+                    if parent is None and name in self._scheduled_wake_limits:
+                        row = manifest["sessions"].get(name, {})
+                        session.scheduled_budget = ScheduledWakeBudget(
+                            self._scheduled_wake_limits[name],
+                            tuple(row.get("scheduled_wakes", [])),
+                        )
                     loaded = self._load_events(session.log_path)
                     session.events.extend(loaded)
                     session.next_seq = (loaded[-1]["seq"] + 1) if loaded else 0
@@ -739,7 +759,13 @@ class Registry(
                 raise
             self._record(name, model, db=rel)
             if state := self._released_wakes.pop(name, None):
-                session.wakes_left, session.wake_ok, session.wake_cap_noted = state
+                (
+                    session.wakes_left,
+                    session.wake_ok,
+                    session.wake_cap_noted,
+                    session.schedule_failures,
+                    session.schedule_retry_at,
+                ) = state
             self._listen_for_reports(session)
             return session
 
@@ -757,6 +783,20 @@ class Registry(
         finally:
             with self._lock:
                 session.schedule_users -= 1
+
+    def charge_scheduled_wake(self, session: Session) -> None:
+        """Persist under the host lock before letting a scheduled turn spend."""
+        with self._lock:
+            budget = session.scheduled_budget
+            if budget is None or self._sessions.get(session.name) is not session:
+                raise RuntimeError("Scheduled session is no longer open")
+            manifest = self._manifest_strict()
+            if not manifest or session.name not in manifest["sessions"]:
+                raise RuntimeError("Cannot record scheduled wake")
+            starts = budget.reserve()
+            manifest["sessions"][session.name]["scheduled_wakes"] = starts
+            self._save_manifest(manifest)
+            budget.starts = starts
 
     def release_schedule(self, session: Session) -> bool:
         """Release a clock-opened session if it has become idle."""
@@ -779,6 +819,8 @@ class Registry(
                 session.wakes_left,
                 session.wake_ok,
                 session.wake_cap_noted,
+                session.schedule_failures,
+                session.schedule_retry_at,
             )
             self._sessions.pop(session.name)
         try:

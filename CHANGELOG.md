@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- Allow 32 automatic turns between human messages by default. The opt-in
+  memory curator has a separate allowance of 32 review attempts per rolling
+  24 hours. Hosts can [enable rolling budgets](docs/configuration.md#scheduled-wake-budgets)
+  for other scheduled sessions. Pending work resumes when capacity returns.
+
 - Add a scheduled counter starter with a read-only page and replayable tests. Report skipped interval slots as `coalesced` in run status.
 
 - Test a sequence of scheduled calls against Studio’s shared test data with `ws-app-cron simulate`.

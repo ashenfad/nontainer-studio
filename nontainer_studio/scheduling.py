@@ -12,7 +12,7 @@ from nontainer.adapters.wssessions import scheduled_directory
 from nontainer.schedule_fires import kill_fires, run_fire
 from nontainer.scheduler import Scheduler
 
-from . import curator
+from . import curator, wake_budget
 from .config import directory_enabled
 from .terminal_delegation import TerminalSessions
 from .turns import RESERVED_RETRY, watch_reports
@@ -29,6 +29,7 @@ class StudioSchedules:
         self.stopping = False
         self._wakes = {}
         self._pending_wakes = set()
+        self._deferred: dict[str, asyncio.TimerHandle] = {}
         self._active = set()
         self._active_lock = threading.Lock()
         self._manual = asyncio.Semaphore(2)
@@ -42,6 +43,7 @@ class StudioSchedules:
         )
 
     def start(self):
+        self.registry.defer_scheduled_wake = self.defer
         self.clock.start()
         self._startup = self.loop.create_task(self._wake_pending())
 
@@ -49,6 +51,10 @@ class StudioSchedules:
         with self._active_lock:
             self.stopping = True
             active = tuple(self._active)
+        self.registry.defer_scheduled_wake = None
+        for timer in self._deferred.values():
+            timer.cancel()
+        self._deferred.clear()
         self._startup.cancel()
         await asyncio.gather(self._startup, return_exceptions=True)
 
@@ -106,6 +112,22 @@ class StudioSchedules:
         # The clock follows a notifying outcome with on_wake.
         if not result.wake:
             self.loop.call_soon_threadsafe(self._start_wake, name, False)
+
+    def defer(self, name: str, ready: float) -> bool:
+        """Recheck the held report even for a one-shot, without keeping a
+        workspace open. Startup rediscovers pending reports after a restart.
+        """
+        if self.stopping or name in self._deferred:
+            return False
+
+        self._deferred[name] = self.loop.call_later(
+            max(0.0, ready - wake_budget.now()), self._retry_deferred, name
+        )
+        return True
+
+    def _retry_deferred(self, name):
+        self._deferred.pop(name, None)
+        self._start_wake(name)
 
     def signal(self, name):
         self.loop.call_soon_threadsafe(self._start_wake, name, True)

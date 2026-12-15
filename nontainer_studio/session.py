@@ -27,6 +27,7 @@ from nontainer.inbox import Inbox, Note
 
 from .calls import CallContext
 from .config import _delegate_wakes
+from .wake_budget import ScheduledWakeBudget
 
 log = logging.getLogger(__name__)
 
@@ -281,6 +282,9 @@ class Session:
     wake_cap_noted: bool = False
     """Whether the human has been told that answers are waiting because
     the wake budget is spent, so the notice is said once."""
+
+    scheduled_budget: ScheduledWakeBudget | None = None
+    """Optional separate budget for automatic turns triggered by a schedule."""
 
     schedule_only: bool = False
     """The clock opened this session. A request can make it resident."""

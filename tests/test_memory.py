@@ -7,7 +7,7 @@ import time
 import loops
 import pytest
 
-from nontainer_studio import curator, dummy, memory, turns
+from nontainer_studio import curator, dummy, memory, turns, wake_budget
 from nontainer_studio.scheduling import StudioSchedules
 from nontainer_studio.sessions import Registry
 
@@ -16,6 +16,8 @@ pytestmark = pytest.mark.usefixtures("loop")
 
 @pytest.fixture
 def studio(tmp_path, monkeypatch):
+    monkeypatch.delenv("NONTAINER_STUDIO_DELEGATE_WAKES", raising=False)
+    monkeypatch.delenv("NONTAINER_STUDIO_CURATOR_WAKES", raising=False)
     for flag in ("COMMONS", "DIRECTORY", "WSGIT", "CURATOR"):
         monkeypatch.setenv("NONTAINER_STUDIO_" + flag, "on")
     monkeypatch.setenv("NONTAINER_STUDIO_CURATOR_TOOL_CALLS", "12")
@@ -84,6 +86,8 @@ def test_review(studio, monkeypatch):
     reg = studio()
     home = reg.open(".memory")
     assert loops.tool_call_cap(home) == 12
+    assert home.scheduled_budget.limit == 32
+    assert home.wakes_left == 32
     home.ws.files.write("instructions.md", "Curate confirmed decisions.")
     home.ws.commit()
     source = reg.open("source")
@@ -113,12 +117,13 @@ def test_review(studio, monkeypatch):
             # an unchanged review, consume budget or leave a wake loop.
             home.ws.files.write("check.py", "print('check anyway')\n")
             home.ws.commit()
-            budget = home.wakes_left
+            assert home.scheduled_budget.status()["remaining"] == 31
             before = list(home.events)
             assert await poll(clock, due + 900)
             await settled(home)
             assert home.events == before
-            assert home.wakes_left == budget
+            assert home.scheduled_budget.status()["remaining"] == 31
+            assert home.wakes_left == 32
             assert not reg.may_wake(home)
             assert sum(e["type"] == "wake" for e in home.events) == 1
             await ask(reg, source, "!text next")
@@ -130,6 +135,53 @@ def test_review(studio, monkeypatch):
             assert "durable" in loops.sent(reader)
         finally:
             clock.clock.close()
+
+    asyncio.run(run())
+
+
+def test_rollover_when_busy_keeps_one_wake_and_resumes(studio, monkeypatch):
+    script(monkeypatch)
+    monkeypatch.setenv("NONTAINER_STUDIO_CURATOR_WAKES", "1")
+    now = 100.0
+    monkeypatch.setattr(wake_budget, "now", lambda: now)
+    reg = studio()
+    home = reg.open(".memory")
+    source = reg.open("source")
+
+    async def run():
+        nonlocal now
+        clock = StudioSchedules(reg)
+        # Drive the real clock with explicit ticks and simulate timer expiry.
+        monkeypatch.setattr(clock.clock, "start", lambda: None)
+        clock.start()
+        try:
+            due = clock.list(home)[0]["next"]
+            clock.clock.tick(now=due - 1)
+            await ask(reg, source, "!text first")
+            assert await poll(clock, due)
+            await settled(home)
+            assert home.scheduled_budget.status()["remaining"] == 0
+            first = home.ws.files.read("cursors.json")
+            home.human_spoke()
+            assert home.scheduled_budget.retry_at() == 100 + wake_budget.DAY
+            await ask(reg, source, "!text second")
+            assert await poll(clock, due + 300)
+            async with asyncio.timeout(5):
+                while not clock._deferred:
+                    await asyncio.sleep(0.01)
+            assert await poll(clock, due + 600)
+            assert len(home.inbox.pending()) == 1
+            assert home.ws.files.read("cursors.json") == first
+            assert sum(e["type"] == "wake" for e in home.events) == 1
+            now += wake_budget.DAY
+            clock._deferred[home.name].cancel()
+            clock._retry_deferred(home.name)
+            await settled(home)
+            assert sum(e["type"] == "wake" for e in home.events) == 2
+            assert home.ws.files.read("cursors.json") != first
+            assert home.scheduled_budget.starts == (now,)
+        finally:
+            await clock.close()
 
     asyncio.run(run())
 
@@ -161,6 +213,8 @@ def test_retry_after_commit(studio, monkeypatch):
             assert await poll(clock, due)
             await settled(home)
             assert len(set(attempts)) == 2
+            assert home.scheduled_budget.status()["remaining"] == 30
+            assert home.wakes_left == 32
             assert "source" in json.loads(home.ws.files.read("cursors.json"))
             assert not home.schedule_failures
         finally:

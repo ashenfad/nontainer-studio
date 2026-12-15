@@ -818,8 +818,8 @@ class DelegationMixin:
         running (``Session.reports``).
 
         Yes when one of those waits in its inbox, the session's last
-        turn was not stopped or errored, the wake budget the human last
-        refilled is not spent, and the session is one a human started. A
+        turn was not stopped or errored, and the applicable allowance
+        has credit. Enrolled schedules have their own rolling limit. A
         delegate is excluded: its runner already drives its turns to a
         reply, and a turn woken under it would run outside that budget.
         Cheap checks first: this is asked of every live session about
@@ -827,11 +827,21 @@ class DelegationMixin:
         """
         if self.is_memory(session.name) and not self.curator:
             return False
-        if not session.wake_ok or session.wakes_left <= 0:
+        if not session.wake_ok:
             return False
-        if not session.reports():
+        budget = session.scheduled_budget
+        if budget is None and session.wakes_left <= 0:
             return False
-        return not self.is_delegate(session.name)
+        reports = session.reports()
+        if not reports or self.is_delegate(session.name):
+            return False
+        if budget is None:
+            return True
+        if any(n.hold and n.origin for n in reports) and budget.retry_at() is None:
+            return True
+        return session.wakes_left > 0 and any(
+            not (n.hold and n.origin) for n in reports
+        )
 
     def is_delegate(self, name: str, manifest: dict | None = None) -> bool:
         """Whether ``name`` is a session somebody forked as a delegate.

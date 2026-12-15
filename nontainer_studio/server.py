@@ -562,7 +562,10 @@ def build_app(registry: Registry) -> Starlette:
     async def schedules(request: Any, session: Any) -> JSONResponse:
         host = request.app.state.schedules
         rows = await anyio.to_thread.run_sync(host.list, session)
-        return JSONResponse({"schedules": rows})
+        result = {"schedules": rows}
+        if session.scheduled_budget is not None:
+            result["scheduled_wake_budget"] = session.scheduled_budget.status()
+        return JSONResponse(result)
 
     @human_driven
     async def control_schedule(request: Any, session: Any) -> JSONResponse:
