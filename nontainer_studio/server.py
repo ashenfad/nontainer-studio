@@ -565,6 +565,8 @@ def build_app(registry: Registry) -> Starlette:
         result = {"schedules": rows}
         if session.scheduled_budget is not None:
             result["scheduled_wake_budget"] = session.scheduled_budget.status()
+            if session.scheduled_budget.shared:
+                result["scheduled_wake_budget"]["shared_remaining"] = session.wakes_left
         return JSONResponse(result)
 
     @human_driven

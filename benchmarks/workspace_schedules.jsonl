@@ -1,0 +1,5 @@
+{"case": "read", "median_ms": 3.766, "p95_ms": 4.58, "python": "3.12.3", "reservations": 0, "rounds": 10, "system": "macOS-26.5-arm64-arm-64bit", "turns": 0}
+{"case": "write", "median_ms": 5.919, "p95_ms": 7.488, "python": "3.12.3", "reservations": 0, "rounds": 10, "system": "macOS-26.5-arm64-arm-64bit", "turns": 0}
+{"case": "failure", "median_ms": 4.049, "p95_ms": 171.63, "python": "3.12.3", "reservations": 1, "rounds": 10, "system": "macOS-26.5-arm64-arm-64bit", "turns": 1}
+{"case": "wake", "median_ms": 10.627, "p95_ms": 25.683, "python": "3.12.3", "reservations": 10, "rounds": 10, "system": "macOS-26.5-arm64-arm-64bit", "turns": 10}
+{"case": "delegate", "median_ms": 620.118, "p95_ms": 655.977, "python": "3.12.3", "reservations": 0, "rounds": 10, "system": "macOS-26.5-arm64-arm-64bit", "turns": 0}

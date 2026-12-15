@@ -270,7 +270,8 @@ There is no need to poll.
   reports are about work it left running, and it spends the same budget.
 - **The budget defaults to 32.** `NONTAINER_STUDIO_DELEGATE_WAKES` sets
   how many turns answers and reports may start before the human speaks again.
-  Hosts can give scheduled work a [separate rolling allowance](configuration.md#scheduled-wake-budgets). A
+  Scheduled turns also have a rolling daily ceiling. Hosts can give them
+  a [separate allowance](configuration.md#scheduled-wake-budgets). A
   woken turn can delegate again, and that answer wakes it again with
   nobody in the loop, so this bounds it. Every message the human sends
   refills it. When it runs out, the transcript says so once, and the

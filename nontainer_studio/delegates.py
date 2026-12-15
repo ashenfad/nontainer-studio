@@ -830,7 +830,7 @@ class DelegationMixin:
         if not session.wake_ok:
             return False
         budget = session.scheduled_budget
-        if budget is None and session.wakes_left <= 0:
+        if session.shares_wake_allowance and session.wakes_left <= 0:
             return False
         reports = session.reports()
         if not reports or self.is_delegate(session.name):
