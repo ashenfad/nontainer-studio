@@ -523,14 +523,18 @@ def test_dense_one_shots_share_rate_limit_and_report_unclaimed_wait(tmp_path):
         assert [r["deferred"] for r in rows] == [
             None,
             None,
-            {"due": now, "reason": "rate_limit"},
-            {"due": now, "reason": "rate_limit"},
+            {"due": now, "reason": "rate_limit", "since": now},
+            {"due": now, "reason": "rate_limit", "since": now},
         ]
         held = reg.app_schedule_status(token, "pause", "2")
         assert held["schedules"][2]["deferred"] is None
         assert [r.id for r in host.tick(now + 1)] == ["3"]
         host.clock.drain()
         reg.app_schedule_status(token, "resume", "2")
+        status = reg.app_schedule_status(token)
+        assert status["schedules"][3]["stats"]["last_wait"] == 1
+        assert status["discovery"]["reads"] >= 3
+        assert status["claim_bytes"] > 0
         assert [r.id for r in host.tick(now + 2)] == ["2"]
         host.clock.drain()
         assert all(

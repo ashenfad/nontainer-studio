@@ -2022,9 +2022,26 @@ def test_headless_runs_and_dashboard_rollback(page, server):
     runs.get_by_text("Enable schedules").click()
     expect(runs).to_contain_text("Reading schedules")
     expect(runs).not_to_contain_text("Discovery failed")
-    job.update(cron=None, every="1h30m")
+    job.update(
+        cron=None,
+        every="1h30m",
+        stats=dict(
+            runs=3,
+            failures=2,
+            consecutive_failures=2,
+            missed=0,
+            overruns=0,
+            overlaps=0,
+            coalesced=1,
+            last_lag=1.5,
+            last_duration=0.4,
+            last_wait=0.2,
+        ),
+    )
     snapshot["discovering"] = False
     expect(runs).to_contain_text("Every 1h30m", timeout=10000)
+    expect(runs).to_contain_text("2 consecutive failed runs")
+    expect(runs).to_contain_text("ran for 400 ms")
     expect(runs).to_contain_text("Next due", timeout=10000)
     job.update(deferred={"due": 1760086400, "reason": "rate_limit"})
     expect(runs).to_contain_text("Shared start limit reached", timeout=10000)

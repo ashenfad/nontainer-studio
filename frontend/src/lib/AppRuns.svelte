@@ -65,6 +65,7 @@
         second: '2-digit', timeZoneName: 'short',
     })
     const when = (seconds) => clock.format(seconds * 1000)
+    const elapsed = (seconds) => seconds < 1 ? Math.round(seconds * 1000) + ' ms' : seconds.toFixed(1) + ' s'
     const waiting = {
         rate_limit: 'Shared start limit reached',
         reserved_worker: 'Worker reserved for regular schedules',
@@ -110,7 +111,14 @@
             {#if snapshot.discovering}
                 <p role="status">Reading schedules…</p>
             {:else if snapshot.discovery_error}
-                <p class="issue">Discovery failed · {snapshot.discovery_error}</p>
+                <p class="issue">Discovery failed · {snapshot.discovery_error}
+                    {#if snapshot.discovery?.retry_at != null}
+                        · {snapshot.discovery.consecutive_failures} consecutive failures · retry after {when(snapshot.discovery.retry_at)}
+                    {/if}
+                </p>
+            {/if}
+            {#if snapshot.discovery?.last_duration != null}
+                <p>Last discovery {elapsed(snapshot.discovery.last_duration)} · {snapshot.discovery.retries} retries this watch</p>
             {/if}
             {#each Object.entries(snapshot.ignored ?? {}) as [index, reason]}
                 <p class="issue">Ignored entry {index} · {reason}</p>
@@ -136,9 +144,18 @@
                         <p class="on">Running {job.running.version} · started {when(job.running.started)}</p>
                     {/if}
                     {#if job.deferred && !job.hold && !job.running && snapshot.enabled}
-                        <p role="status">Waiting · {waiting[job.deferred.reason] ?? 'Waiting for capacity'} · due {when(job.deferred.due)}</p>
+                        <p role="status">Waiting · {waiting[job.deferred.reason] ?? 'Waiting for capacity'} · due {when(job.deferred.due)}{job.deferred.since != null ? ` · waiting since ${when(job.deferred.since)}` : ''}</p>
                     {:else if job.next_due != null}
                         <p>Next due {when(job.next_due)}</p>
+                    {/if}
+                    {#if job.stats?.consecutive_failures >= 2}
+                        <p class="issue">{job.stats.consecutive_failures} consecutive failed runs</p>
+                    {/if}
+                    {#if job.stats}
+                        <p>{job.stats.runs} runs · {job.stats.failures} failed · {job.stats.missed} missed · {job.stats.overlaps} overlaps · {job.stats.overruns} overruns · {job.stats.coalesced} skipped</p>
+                        {#if job.stats.last_duration != null}
+                            <p>Last start lag {elapsed(job.stats.last_lag)} · ran for {elapsed(job.stats.last_duration)} · waited {elapsed(job.stats.last_wait)}</p>
+                        {/if}
                     {/if}
                     {#if job.last}
                         <p class:issue={job.last.state !== 'ok'}>

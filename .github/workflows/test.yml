@@ -4,7 +4,7 @@ on:
   push:
     branches: [ main ]
   pull_request:
-    branches: [ main, 'feat/scheduling-phase1', 'feat/scheduling-phase2a', 'feat/scheduling-phase2b', 'feat/scheduling-phase3a', 'feat/scheduling-phase3a-results', 'feat/scheduling-phase3a.1', 'feat/scheduling-phase3b', 'feat/scheduling-phase3c' ]
+    branches: [ main, 'feat/scheduling-phase1', 'feat/scheduling-phase2a', 'feat/scheduling-phase2b', 'feat/scheduling-phase3a', 'feat/scheduling-phase3a-results', 'feat/scheduling-phase3a.1', 'feat/scheduling-phase3b', 'feat/scheduling-phase3c', 'feat/scheduling-phase3d' ]
 
 jobs:
   # The python matrix: no browser, no node — every test that needs one

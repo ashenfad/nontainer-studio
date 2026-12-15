@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- Show repeated failures, discovery retries and per-job lag, duration and wait time in View runs.
+
 - Share one-shot starts across published apps, reserve capacity for regular schedules and show unclaimed waits in View runs. The live interval minimum remains one minute.
 
 - Check up to two scheduled apps in parallel per poll and rotate deployment and job turns. Keep the two POST workers and one-minute live interval minimum.
