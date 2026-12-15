@@ -350,6 +350,45 @@ the conversation at `<dir>/.trace`, as markdown, whichever loop wrote
 it. Every session in the store is readable from every other; the store
 is the boundary.
 
+## Shared skills
+
+Both loops can browse committed procedures on the local executor. This is
+off by default and works independently of Commons, delegation and the
+curator. Start Studio with a comma-separated list of author session IDs.
+
+```sh
+NONTAINER_STUDIO_SKILL_AUTHORS=inventory,planning uv run nontainer-studio
+```
+
+Only named top-level sessions can contribute. This includes a hidden
+session if named explicitly. Forks need their own entry. Restart with a
+changed list to withdraw an author or unset it to disable sharing.
+Check each author's existing `shared-skills/` tree first. **The entire
+directory under each valid skill name, including hidden files, becomes
+readable by other sessions.** Keep drafts under `skills/`.
+
+For example, in `inventory` commit `shared-skills/count/stock.csv` and
+`shared-skills/count/SKILL.md` with the following text.
+
+```markdown
+---
+name: count
+description: Count units on hand by item.
+---
+Sum the quantity column in stock.csv for each item.
+```
+
+Other agents get a static hint to run `ls /shared-skills`. Use the listed
+name to read `/shared-skills/count/SKILL.md` and the adjacent CSV. The mount
+is read-only and refreshes on the next turn. Inspect files before using
+them. Nothing is installed or executed automatically.
+
+Optionally set `NONTAINER_STUDIO_SHARED_SKILL_CATALOG=on` to send the model
+a short index with each turn. Studio labels it as untrusted peer content
+in the user context. It includes source IDs and paths, up to eight entries,
+160 characters per description and 2,048 characters overall. Descriptions
+can remain in conversation history after sharing is disabled.
+
 ## Commons
 
 Start Studio with `NONTAINER_STUDIO_COMMONS=on uv run nontainer-studio`.

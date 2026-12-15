@@ -306,6 +306,16 @@ def commons_enabled() -> bool:
     return _flag("NONTAINER_STUDIO_COMMONS") and executor_runs_commands()
 
 
+def skill_authors() -> set[str]:
+    """Explicit top-level session IDs, including hidden authors if named."""
+    names = os.getenv("NONTAINER_STUDIO_SKILL_AUTHORS", "")
+    return {name.strip() for name in names.split(",") if name.strip()}
+
+
+def shared_skill_catalog() -> bool:
+    return _flag("NONTAINER_STUDIO_SHARED_SKILL_CATALOG")
+
+
 def wsgit_enabled() -> bool:
     """Whether the agent's terminal carries the ``ws-git`` verb:
     ``NONTAINER_STUDIO_WSGIT`` asks for it, and

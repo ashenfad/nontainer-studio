@@ -61,6 +61,7 @@ from nontainer.commons import Commons
 from nontainer.errors import SessionIdError
 from nontainer.inbox import Inbox
 from nontainer.sessions import Sessions, run_action
+from nontainer.shared_skills import SharedSkills
 from nontainer.wsgit import register_wsgit
 
 from . import curator, memory
@@ -93,6 +94,7 @@ from .config import (
     loop_choice,
     scheduled_delegate_limit,
     sessions_tool_enabled,
+    skill_authors,
     tasks_enabled,
     terminal_delegation,
     trace_sources,
@@ -141,6 +143,16 @@ log = logging.getLogger(__name__)
 UNSAY_WAIT = 5.0
 """Seconds an edit or a restore waits for the calls and delegates it
 stops to end before it checks out the files they would have changed."""
+
+
+def _add_mounts(mounts: dict[str, Any], extra: dict[str, Any]) -> None:
+    """Studio's live views must never hide a starter mount or one another."""
+    for point, mount in extra.items():
+        path = Path(point)
+        for existing in mounts:
+            if path.is_relative_to(existing) or Path(existing).is_relative_to(path):
+                raise ValueError(f"Overlapping mounts: {existing} and {point}")
+        mounts[point] = mount
 
 
 def _open_store(path: Path) -> Store:
@@ -693,7 +705,7 @@ class Registry(
             db = self._db_handle(rel)
             ws = None
             try:
-                ws, view = self._open_workspace(
+                ws, view, skills = self._open_workspace(
                     name,
                     self._python_config(db, agent=True),
                     model,
@@ -723,6 +735,7 @@ class Registry(
                         name, ws, db, model, scheduled_child=scheduled_child
                     )
                     session.commons = view
+                    session.shared_skills = skills
                     if parent is None and name in self._scheduled_wake_limits:
                         row = manifest["sessions"].get(name, {})
                         session.scheduled_budget = ScheduledWakeBudget(
@@ -747,7 +760,7 @@ class Registry(
                 # one failed open would leak a store nothing can reach.
                 if ws is not None:
                     try:
-                        self._close_workspace(ws, view)
+                        self._close_workspace(ws, view, skills)
                     except Exception:
                         # The reason the open failed is the one worth
                         # reading; a cleanup that throws on top of it
@@ -1015,7 +1028,7 @@ class Registry(
             for name in sorted(names)
         ]
 
-    def _commons_sessions(self) -> set[str]:
+    def _top_level_sessions(self) -> set[str]:
         """Read a single manifest snapshot lazily, without opening peers.
 
         User forks have their own listings. Delegates contribute through
@@ -1032,7 +1045,7 @@ class Registry(
         *,
         create: bool = True,
         scheduled_child: bool = False,
-    ) -> tuple[Workspace, Commons | None]:
+    ) -> tuple[Workspace, Commons | None, SharedSkills | None]:
         """Open ``name``'s workspace with its starter skills mounted and
         the studio's ignore patterns, and, where the studio runs with
         agex, with agex's agent-defined tasks (see ``_task_objects``) on
@@ -1053,7 +1066,9 @@ class Registry(
         # either the terminal or agex tasks.
         tasks = tasks_enabled() and not scheduled_child and not self.is_memory(name)
 
-        def opened(commands: bool, wsgit: bool) -> tuple[Workspace, Commons | None]:
+        def opened(
+            commands: bool, wsgit: bool
+        ) -> tuple[Workspace, Commons | None, SharedSkills | None]:
             mounts = self._skill_mounts(
                 commands=commands,
                 wsgit=wsgit and not scheduled_child,
@@ -1063,10 +1078,19 @@ class Registry(
             view = None
             if commands and commons_enabled():
                 view = Commons(
-                    self._store, sessions=self._commons_sessions, viewer=name
+                    self._store, sessions=self._top_level_sessions, viewer=name
                 )
                 cleanup.callback(view.close)
-                mounts.update(view.mounts)
+                _add_mounts(mounts, view.mounts)
+            skills = None
+            if commands and (authors := skill_authors()):
+                skills = SharedSkills(
+                    self._store,
+                    sessions=lambda: self._top_level_sessions() & authors,
+                    viewer=name,
+                )
+                cleanup.callback(skills.close)
+                _add_mounts(mounts, skills.mounts)
             profile = self._with_tasks(python, model) if tasks else python
             if commands:
                 profile = authoring_profile(self, profile, view)
@@ -1079,29 +1103,32 @@ class Registry(
                 **_ws_kwargs(),
             )
             cleanup.callback(ws.close)
-            return ws, view
+            return ws, view, skills
 
         with contextlib.ExitStack() as cleanup:
             guess = (executor_runs_commands(), wsgit_enabled())
-            ws, view = opened(*guess)
+            ws, view, skills = opened(*guess)
             got = (bool(ws.runtime.supports_commands), self._wsgit(ws))
             if got != guess:
                 cleanup.close()
-                ws, view = opened(*got)
+                ws, view, skills = opened(*got)
                 self._wsgit(ws)
             if view is not None:
                 view.register(ws)
-            cleanup.pop_all()  # caller now owns both, even if assembly fails
-            return ws, view
+            cleanup.pop_all()  # caller now owns all, even if assembly fails
+            return ws, view, skills
 
     @staticmethod
-    def _close_workspace(ws: Workspace, view: Commons | None) -> None:
+    def _close_workspace(
+        ws: Workspace, view: Commons | None, skills: SharedSkills | None
+    ) -> None:
         # Workspace.close waits for borrowed workspaces and background calls.
-        try:
-            ws.close()
-        finally:
+        with contextlib.ExitStack() as cleanup:
             if view is not None:
-                view.close()
+                cleanup.callback(view.close)
+            if skills is not None:
+                cleanup.callback(skills.close)
+            ws.close()
 
     def _task_objects(self, model: str) -> dict[str, Any]:
         """agex's agent-defined tasks (``@agex.task``), as host objects:
@@ -1407,6 +1434,11 @@ class Registry(
                 + (
                     "\n\n" + Commons.primer
                     if "ws-commons" in ws.runtime.commands
+                    else ""
+                )
+                + (
+                    "\n\n" + SharedSkills.browse_hint
+                    if "/shared-skills" in ws.mount_points
                     else ""
                 )
                 + _versioning_primer(wsgit)
@@ -1731,7 +1763,7 @@ class Registry(
         if callable(close_runtime):  # reap dispatch workers
             close_runtime()
         _unbind_host_objects(session.ws)
-        Registry._close_workspace(session.ws, session.commons)
+        Registry._close_workspace(session.ws, session.commons, session.shared_skills)
         # NOT the db: the handle belongs to the registry, because the
         # file behind it is named by other rows — a fork's, a
         # delegate's, a published app's — that may still be running.
@@ -1820,7 +1852,7 @@ class Registry(
             child_ws.close()
             with self._lock:
                 db = self._db_handle(rel)
-            ws, view = self._open_workspace(
+            ws, view, skills = self._open_workspace(
                 name, self._python_config(db, agent=True), session.model
             )
             _bind_host_objects(ws)
@@ -1829,6 +1861,7 @@ class Registry(
                 try:
                     child = self._assemble(name, ws, db, session.model)
                     child.commons = view
+                    child.shared_skills = skills
                     # The visible transcript must match the memory the
                     # child inherited, or the human reads a blank page
                     # over an agent that remembers everything.
@@ -1850,7 +1883,7 @@ class Registry(
         except BaseException:
             if ws is not None:
                 with contextlib.suppress(Exception):
-                    self._close_workspace(ws, view)
+                    self._close_workspace(ws, view, skills)
             # A reserved name whose fork failed would sit in the rail
             # forever, 500ing on every click — same rollback as create.
             with self._lock:

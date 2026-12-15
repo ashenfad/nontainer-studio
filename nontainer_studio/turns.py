@@ -40,7 +40,7 @@ from nontainer.turns import (
 from nontainer.wswatch import watch_opening
 
 from . import curator, delegates, memory
-from .config import _delegate_wakes, tasks_enabled
+from .config import _delegate_wakes, shared_skill_catalog, tasks_enabled
 from .drivers import STOPPED_BY_USER
 from .titles import TitleSource
 
@@ -1002,6 +1002,11 @@ async def _one_turn(
         )
         if review:
             prompt = review.prompt
+        # Peer text belongs in the current user context. Resumes reuse it.
+        if shared_skill_catalog() and session.shared_skills is not None:
+            catalog = await asyncio.to_thread(session.shared_skills.catalog)
+            if catalog:
+                prompt = f"{catalog}\n\n{prompt}"
         await _follow_run(
             session, session.driver.run(prompt, others if see else []), state
         )
