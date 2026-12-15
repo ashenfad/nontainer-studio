@@ -88,3 +88,38 @@ def test_retention_fixture_checks_every_slot_without_replay(workload):
     # Equal history caps and compact runs. Six times as many occurrences
     # should not materially increase the deployment payload.
     assert fast["state_bytes"] < 1.1 * minute["state_bytes"]
+
+
+@pytest.mark.parametrize("case", ["aligned", "split"])
+def test_minute_and_every_fast_job_progress_under_continuous_load(
+    tmp_path, workload, case
+):
+    # Every poll lands on a fresh set of due times. An implementation
+    # that restarts at the first two entries would starve the rest forever.
+    with closing(Registry(store=tmp_path, model_factory=lambda *a: None)) as reg:
+        reg._build_agent = lambda *a, **kw: None
+        host = reg.app_schedules
+        databases, _ = workload["setup"](reg, case, 4)
+        start = int(time()) + 1.125
+        assert not host.tick(start)
+        views = [host.registry.snapshot(dep) for dep in host.desired]
+        assert sum(not v.discovery_error for v in views) == min(2, len(views))
+        for _ in range(len(views) - 1):
+            assert not host.tick(start)
+        runs = []
+        for step in range(1, 6):
+            batch = host.tick(start + step * 60)
+            host.clock.drain()
+            assert len(batch) == 2
+            assert all(run.due == start + step * 60 for run in batch)
+            runs.extend(batch)
+        result = workload["report"](databases, runs)
+        assert result["commits"] == dict.fromkeys(
+            ["minute", *(f"fast-{i:02}" for i in range(4))], 2
+        )
+        assert (
+            result["uncommitted"]
+            == result["duplicate_slots"]
+            == result["unexpected"]
+            == 0
+        )
