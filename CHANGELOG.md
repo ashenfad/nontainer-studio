@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- Test a sequence of scheduled calls against Studio’s shared test data with `ws-app-cron simulate`.
+
 - View runs shows elapsed intervals. Live schedules require at least one minute between interval runs. Draft tests allow ten seconds with a test-only warning.
 
 - The local app guide explains the one-minute recurrence limit and how

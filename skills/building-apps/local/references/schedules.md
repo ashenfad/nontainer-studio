@@ -44,3 +44,12 @@ the data source, schedule, side effects and test results.
    Failed requests may have written earlier rows. Each simulation starts
    with fresh scheduling state, so a repeat can expose duplicate writes.
    No live timers, holds or history change.
+
+## Check a sequence
+
+Use `ws-app-cron simulate ID --from 2030-01-02T00:00Z --for 2d`.
+Omitting ID runs all jobs. Check the resulting test rows before loading
+the page. A read handler could hide a broken schedule by writing data.
+The schedule clock advances without waiting. Use `req.cron.due` for time
+inside the job. Each invocation gets fresh scheduling history and keeps
+test data. Reset deliberately if you want a clean replay.
