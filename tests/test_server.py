@@ -9054,3 +9054,21 @@ def test_model_catalog_only_browses_the_requested_provider(studio, monkeypatch):
     assert response.json() == {"models": ["gpt-6-luna"], "source": "provider"}
     assert "private-key" not in response.text
     assert calls == ["openai"]
+
+
+def test_counter_simulation_in_a_terminal_call(scripted):
+    client, registry = scripted
+    client.post("/api/sessions", json={"name": "s1"})
+    session = registry.get("s1")
+    output = _terminal(
+        client,
+        "s1",
+        "cp -r skills/building-apps/starters/counter/app . && "
+        "ws-app-cron simulate tick --from 2030-01-02T00:00Z --for 3m",
+    )
+    assert "3 succeeded" in output, output
+    testdb = session.ws.runtime.python_config.host_objects["testdb"]
+    assert testdb.query("SELECT value, last_due FROM tick_counter") == [
+        (3, "2030-01-02T00:03:00+00:00")
+    ]
+    assert not session.db.query("SELECT * FROM sqlite_master")

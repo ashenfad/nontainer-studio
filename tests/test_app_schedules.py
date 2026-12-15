@@ -367,3 +367,25 @@ def test_interval_policy_and_display(tmp_path):
         fast, poll = reg.app_schedule_status(token)["schedules"]
         assert "minimum interval is 1m" in fast["error"] and fast["next_due"] is None
         assert poll["every"] == "7m" and poll["next_due"] == now + 420
+
+
+def test_published_counter_without_visitors(tmp_path):
+    now = int(time.time()) + 1
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        result = session.ws.terminal(
+            "cp -r skills/building-apps/starters/counter/app ."
+        )
+        assert result.exit_code == 0, result
+        token = reg.publish("author")["token"]
+        host = reg.app_schedules
+        reg.app_schedule_status(token, "enable")
+        assert not host.tick(now)
+        for delta in (60, 240):
+            assert len(host.tick(now + delta)) == 1
+            host.clock.drain()
+        assert not host.tick(now + 120)
+        assert session.db.query("SELECT value FROM tick_counter") == [(2,)]
+        status = reg.app_schedule_status(token)
+        assert [r["coalesced"] for r in status["history"]] == [2, 0]
+        assert status["schedules"][0]["next_due"] == now + 300

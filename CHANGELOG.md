@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- Add a scheduled counter starter with a read-only page and replayable tests. Report skipped interval slots as `coalesced` in run status.
+
 - Test a sequence of scheduled calls against Studio’s shared test data with `ws-app-cron simulate`.
 
 - View runs shows elapsed intervals. Live schedules require at least one minute between interval runs. Draft tests allow ten seconds with a test-only warning.

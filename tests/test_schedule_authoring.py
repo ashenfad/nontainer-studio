@@ -28,7 +28,7 @@ def author(tmp_path):
 
 def terminal(ws, command):
     result = ws.terminal(command)
-    assert result.exit_code == 0, result
+    assert result.exit_code == 0, result.stdout + result.stderr
     return result.stdout
 
 
@@ -207,6 +207,7 @@ def test_schedule_simulation_taught_only_with_local_commands():
             "references/schedules.md",
             "host/references/schedules.md",
             "starters/catalog/app/api/_cron.py",
+            "starters/counter/app/api/_tick.py",
             "starters/reminders/app/index.html",
         ):
             assert ("building-apps/" + name in files) is local
@@ -284,3 +285,36 @@ def test_catalog_simulation_advances_the_nominal_day(author):
             ("2030-01-01", 2),
             ("2030-01-02", 1),
         ]
+
+
+@pytest.mark.parametrize(
+    ("every", "duration", "last"), [("1m", "3m", "03:00"), ("10s", "35s", "00:30")]
+)
+def test_counter_writes_before_page_load(author, every, duration, last):
+    ws = author.ws
+    copy_example(ws, "counter")
+    db = ws.runtime.python_config.host_objects["testdb"]
+    if every == "10s":
+        path = "app/api/_cron.py"
+        ws.files.write(path, ws.files.read(path).replace(b'"1m"', b'"10s"'))
+    (entry,) = json.loads(terminal(ws, "ws-app-cron list"))
+    assert entry["every"] == every
+    expected = [(3, f"2030-01-02T00:{last}+00:00")]
+    for _ in range(2):
+        result = terminal(
+            ws, f"ws-app-cron simulate tick --from 2030-01-02T00:00Z --for {duration}"
+        )
+        assert "3 succeeded" in result
+        assert ("test only" in result) == (every == "10s")
+        assert db.query("SELECT value, last_due FROM tick_counter") == expected
+    pytest.importorskip("playwright")
+    check = {
+        "assert": "document.querySelector('#count')?.textContent === '3' && !document.querySelector('#refresh').disabled"
+    }
+    report = author.runtime.test_app(
+        [check, {"click": "#refresh"}, check], environment="test"
+    )
+    if report.load_error and "unavailable" in report.load_error:
+        pytest.skip(report.load_error)
+    assert report.ok, render_test_app(report)
+    assert db.query("SELECT value, last_due FROM tick_counter") == expected

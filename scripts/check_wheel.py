@@ -17,6 +17,7 @@ assert "building-apps/host/references/vendor.md" in files
 assert "building-apps/starters/dashboard/app/api/summary.py" in files
 assert "building-apps/starters/dashboard/tests/test_summary.py" in files
 assert "building-apps/starters/catalog/app/api/_cron.py" in files
+assert "building-apps/starters/counter/app/api/_tick.py" in files
 assert b"testdb" in files["building-apps/SKILL.md"]
 assert b"ws-env reset test" in files["building-apps/SKILL.md"]
 assert b"agent-tasks" not in files["building-apps/SKILL.md"]
