@@ -9,7 +9,13 @@ limit before offering an approximation.
 
 A published app can run on a schedule with or without a page. Preview
 has no clock. The human publishes the app, opens **View runs** and
-chooses **Enable schedules**. Check the status before saying it is on.
+chooses **Enable schedules**. Run `ws-app-cron status ID` before saying
+a job is active. It reads this session's publication without changing it.
+Check `version` and `draft_differs` first, especially after a rollback.
+`enabled` is app-wide. Check the job's `state`, `hold`, `error`,
+`deferred.reason`, `last` and `next_due` in the JSON response. Times are
+UTC. If discovery is pending, check again after a clock poll. For
+`unpublished` or `disabled`, tell the user which step is still needed.
 Workspace `cron/` commands stay in the session and do not publish.
 
 One-shots share a server-wide allowance of one start per second with a

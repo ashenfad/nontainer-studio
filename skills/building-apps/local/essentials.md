@@ -11,5 +11,7 @@
   and simulate with `ws-app-cron test ID --next`. For a fixed time use
   `ws-app-cron test ID DUE`. For multiple runs, use `ws-app-cron simulate ID --for 1h`.
   Inspect the resulting rows in `testdb` before loading the page.
+  Read `ws-app-cron status ID` for this session's published job. Check
+  its version and whether the draft differs before reporting success.
   See `starters/counter/ABOUT.md` for a complete interval example.
   If the app also has a page, run both checks. Use `scheduling` for chat reminders.

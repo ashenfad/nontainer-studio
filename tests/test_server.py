@@ -9191,3 +9191,18 @@ def test_counter_simulation_in_a_terminal_call(scripted):
         (3, "2030-01-02T00:03:00+00:00")
     ]
     assert not session.db.query("SELECT * FROM sqlite_master")
+
+
+def test_live_schedule_status_in_a_terminal_call(scripted):
+    client, registry = scripted
+    client.post("/api/sessions", json={"name": "s1"})
+    _terminal(client, "s1", "cp -r skills/building-apps/starters/counter/app .")
+    token = registry.publish("s1")["token"]
+    output = _terminal(client, "s1", "ws-app-cron status tick")
+    assert '"state": "disabled"' in output and token not in output, output
+    assert '"draft_differs": false' in output, output
+    edited = _terminal(
+        client, "s1", "echo changed > app/index.html && ws-app-cron status tick"
+    )
+    assert '"draft_differs": true' in edited, edited
+    assert not registry.app_schedule_status(token)["enabled"]

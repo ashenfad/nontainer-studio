@@ -25,6 +25,7 @@ from nontainer.errors import WorkspaceError
 from .app_schedules import (
     VisitorHint,
     app_flags,
+    author_status,
     check_executor,
     schedule_names,
     status,
@@ -187,6 +188,65 @@ class PublishingMixin:
             for entry in manifest["apps"].values():
                 if "enabled" in entry:
                     self.app_schedules.bind(entry)
+
+    def _live_schedule_status(
+        self, name: str, home: Workspace, ws: Workspace, job: str
+    ) -> dict:
+        # The terminal already holds ws.lock. Never wait behind a registry
+        # operation that might need that lock in the opposite order.
+        with contextlib.ExitStack() as stack:
+            if not self._lock.acquire(blocking=False):
+                raise RuntimeError("registry busy")
+            try:
+                session = self._sessions.get(name)
+                if session is None or session.ws is not home:
+                    raise RuntimeError("workspace no longer active")
+                entry = self._author_app(name, self._manifest()["apps"])
+                if not entry:
+                    return dict(
+                        id=job,
+                        state="unpublished",
+                        enabled=False,
+                        version=None,
+                        draft_differs=None,
+                    )
+                token, version = entry["token"], entry["current"]
+                report = self.app_schedule_status(token)
+                tree = None
+                if ws.uncommitted or ws.head != entry["versions"][version].get(
+                    "commit"
+                ):
+                    tree = stack.enter_context(self._version_tree(token, version))
+                    if tree is None:
+                        raise RuntimeError("missing published version")
+            finally:
+                self._lock.release()
+            return author_status(
+                report,
+                job,
+                scheduled=_flags(entry)["scheduled"],
+                draft_differs=tree is not None and self._draft_differs(ws, tree),
+            )
+
+    def _draft_differs(self, ws, tree):
+        # Compare with the served version, including edits in this terminal
+        # call. changed_since() only sees committed bytes.
+        def files(workspace):
+            root = f"{workspace.root}/app"
+            paths = self._browser_files(workspace)
+            if workspace.files.fs.isdir(root):
+                excluded = tuple(f"{workspace.root}/{p}" for p in PUBLISH_EXCLUDE)
+                paths.update(
+                    path
+                    for path in workspace.files.list(root, recursive=True)
+                    if not path.startswith(excluded) and workspace.files.fs.isfile(path)
+                )
+            return paths
+
+        paths = files(ws)
+        return paths != files(tree) or any(
+            ws.files.read(path) != tree.files.read(path) for path in paths
+        )
 
     def app_schedule_status(self, token, action=None, name=None):
         with self._lock:
@@ -561,11 +621,12 @@ class PublishingMixin:
         version in the app its parent keeps extending. Where an install
         holds several apps for one session the newest by publish is the
         one extended; nothing new creates that case."""
-        mine = [e for e in apps.values() if e.get("session") == name]
-        if mine:
-            newest = max(mine, key=self._last_published)
-            return newest["token"], newest
-        return mint_token(), {}
+        newest = self._author_app(name, apps)
+        return (newest["token"], newest) if newest else (mint_token(), {})
+
+    def _author_app(self, name, apps):
+        mine = (e for e in apps.values() if e.get("session") == name)
+        return max(mine, key=self._last_published, default=None)
 
     def publish(self, name: str, *, version: str | None = None) -> dict:
         """Publish the session's current state as a new version of an app.
