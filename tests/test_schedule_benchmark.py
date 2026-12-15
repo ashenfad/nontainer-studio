@@ -1,0 +1,81 @@
+"""Check the load fixture with fixed scheduler time, without latency thresholds."""
+
+from contextlib import closing
+from pathlib import Path
+from runpy import run_path
+from time import time
+
+import pytest
+
+from nontainer_studio.app_schedules import LIVE_MIN_INTERVAL
+from nontainer_studio.sessions import Registry
+
+
+@pytest.fixture(scope="module")
+def workload():
+    return run_path(str(Path(__file__).parents[1] / "benchmarks/app_schedules.py"))
+
+
+@pytest.mark.parametrize("case", ["baseline", "default", "aligned", "split"])
+def test_workload_uses_the_real_published_clock(tmp_path, workload, case):
+    with closing(Registry(store=tmp_path, model_factory=lambda *a: None)) as reg:
+        reg._build_agent = lambda *a, **kw: None
+        host = reg.app_schedules
+        assert host.registry.min_interval == LIVE_MIN_INTERVAL == 60
+        databases, _ = workload["setup"](reg, case, 1)
+        assert len(databases) == (2 if case == "split" else 1)
+        now = time()
+        assert not host.tick(now)
+        views = [host.registry.snapshot(dep) for dep in host.desired]
+        assert set().union(*(v.errors for v in views)) == (
+            {"fast-00"} if case == "default" else set()
+        )
+        runs = host.tick(now + 10)
+        host.clock.drain()
+        runs += host.tick(now + 60)
+        host.clock.drain()
+        result = workload["report"](databases, runs)
+        fast = case in ("aligned", "split")
+        assert result["commits"] == (
+            {"minute": 1, "fast-00": 2} if fast else {"minute": 1}
+        )
+        assert result["coalesced"] == (4 if fast else 0)
+        assert result["minute_start_lag"] == {
+            "n": 1,
+            "p50_ms": 0,
+            "p95_ms": 0,
+            "max_ms": 0,
+        }
+        assert (
+            result["duplicate_slots"]
+            == result["uncommitted"]
+            == result["unexpected"]
+            == 0
+        )
+
+
+def test_visitor_quantiles_use_nearest_rank(workload):
+    assert workload["distribution"]([]) == {"n": 0}
+    assert workload["distribution"]([i / 1000 for i in range(20, 0, -1)]) == {
+        "n": 20,
+        "p50_ms": 10,
+        "p95_ms": 19,
+        "max_ms": 20,
+    }
+
+
+def test_report_distinguishes_duplicate_and_missing_writes(workload):
+    from types import SimpleNamespace
+
+    class Audit:
+        def query(self, _):
+            return [("minute", "2030-01-01T00:00:00+00:00", "other", 1893456000)] * 2
+
+    run = SimpleNamespace(id="minute", due=0, started=1, fire="lost", coalesced=3)
+    stats = workload["report"]([Audit()], [run])
+    assert stats["duplicate_slots"] == stats["unexpected"] == stats["uncommitted"] == 1
+    assert stats["coalesced"] == 3
+    assert stats["minute_write_lag"]["max_ms"] == 0
+    outside = workload["report"]([Audit()], [run], end=-1)
+    assert outside["after_window"] == 1
+    assert outside["commits"] == {} and outside["minute_start_lag"] == {"n": 0}
