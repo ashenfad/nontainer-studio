@@ -767,6 +767,7 @@ def test_a_message_sent_while_busy_is_queued_not_refused(studio):
             {
                 "name": "s1",
                 "title": "New session",
+                "description": None,
                 "busy": True,
                 "model": None,
                 "delegates": 0,
@@ -2873,6 +2874,7 @@ def test_session_manifest_survives_restart(studio, tmp_path):
         {
             "name": "s1",
             "title": "New session",
+            "description": None,
             "busy": False,
             "model": None,
             "delegates": 0,
@@ -4365,6 +4367,7 @@ def test_delete_leaves_other_sessions_alone(studio):
         {
             "name": "s2",
             "title": "New session",
+            "description": None,
             "busy": False,
             "model": None,
             "delegates": 0,
@@ -4431,6 +4434,7 @@ def test_model_switch_persists_and_notices(studio, tmp_path):
         {
             "name": "s1",
             "title": "New session",
+            "description": None,
             "busy": False,
             "model": "dummy",
             "delegates": 0,
@@ -4619,7 +4623,14 @@ def titling(tmp_path, monkeypatch):
     test in this file sees the transcripts it always saw.
     """
     titler = Scripted()
-    monkeypatch.setattr(summaries_mod, "generate_title", titler)
+    titler.previous = []
+
+    def summarize(spec, transcript, *, previous):
+        titler.previous.append(previous)
+        name = titler(spec, transcript)
+        return summaries_mod.SessionSummary(name, f"About {name}") if name else None
+
+    monkeypatch.setattr(summaries_mod, "generate_session_summary", summarize)
     registry = sessions_mod.Registry(
         model_factory=lambda *a: None, store=tmp_path, default_model="dummy"
     )
@@ -4670,6 +4681,15 @@ def test_the_first_real_exchange_names_the_session(titling):
     assert registry.title_of("s1") == "Name 1"
     # the shell relabels off the transcript, not the next rail poll
     assert _titles(client, "s1") == ["Name 1"]
+    assert _titles(client, "s1", "description") == ["About Name 1"]
+    assert titler.previous == [None]
+    assert client.get("/api/sessions/s1").json()["description"] == "About Name 1"
+    assert (
+        client.get("/api/sessions").json()["sessions"][0]["description"]
+        == "About Name 1"
+    )
+
+    assert len(titler.calls) == 1  # directory and detail reads use the cache
 
     # and what it read was this turn: both halves of the exchange, with
     # the tool call named
@@ -4739,6 +4759,11 @@ def test_a_human_title_hides_the_generated_name_but_does_not_stop_it(titling):
     # exchange, once five turns later
     assert len(titler.calls) == 2
     assert registry._manifest()["titles"]["s1"]["agent"] == "Name 2"
+    assert titler.previous == [
+        None,
+        summaries_mod.SessionSummary("Name 1", "About Name 1"),
+    ]
+    assert registry.description_of("s1") == "About Name 2"
     # and nothing the human is looking at moved, the title event
     # included — it carries the label in force, which is theirs
     assert registry.title_of("s1") == "Mine"
@@ -4768,14 +4793,14 @@ def test_an_older_naming_run_never_overwrites_a_newer_one(titling, monkeypatch):
     monkeypatch.setattr(titles, "TITLE_TURNS", 0)
     asked, release, answered = [], threading.Event(), []
 
-    def racing(spec, transcript):
+    def racing(spec, transcript, *, previous):
         asked.append(transcript)
         if len(asked) == 1:
             release.wait(10)  # the older run, held open past the newer
-            return "Stale name"
-        return "Newer name"
+            return summaries_mod.SessionSummary("Stale name", "Stale description")
+        return summaries_mod.SessionSummary("Newer name", "Newer description")
 
-    monkeypatch.setattr(summaries_mod, "generate_title", racing)
+    monkeypatch.setattr(summaries_mod, "generate_session_summary", racing)
     older = threading.Thread(
         target=lambda: answered.append(registry.retitle(registry.get("s1")))
     )
@@ -4792,8 +4817,57 @@ def test_an_older_naming_run_never_overwrites_a_newer_one(titling, monkeypatch):
     release.set()
     older.join(10)
     assert answered == [None]  # it stored nothing and says so
+    assert registry.description_of("s1") == "Newer description"
     assert registry.title_of("s1") == "Newer name"
     assert _titles(client, "s1", "agent") == ["Name 1", "Newer name"]
+
+
+def test_refresh_uses_the_completed_turn_even_if_the_next_has_started(titling):
+    client, registry, titler = titling
+    client.post("/api/sessions", json={"name": "s1"})
+    session = registry.get("s1")
+    session.publish({"type": "user", "text": "one"})
+    session.publish({"type": "text", "delta": "answer"})
+    source = titles.TitleSource.capture(session)
+    session.publish({"type": "user", "text": "next prompt"})
+    registry.retitle(session, source)
+    assert titler.calls == [("dummy", "user: one\nassistant: answer")]
+    assert registry._manifest()["titles"]["s1"]["at_seq"] == source.at_seq
+    assert _titles(client, "s1", "description") == ["About Name 1"]
+
+
+def test_deleted_session_cannot_name_a_reused_slug(titling, monkeypatch):
+    client, registry, _ = titling
+    client.post("/api/sessions", json={"name": "s1"})
+    session = registry.get("s1")
+    session.publish({"type": "user", "text": "one"})
+    session.publish({"type": "text", "delta": "answer"})
+
+    def late(spec, transcript, *, previous):
+        registry.delete(session)
+        registry.open("s1")
+        return summaries_mod.SessionSummary("Old", "Old description")
+
+    monkeypatch.setattr(summaries_mod, "generate_session_summary", late)
+    assert registry.retitle(session) is None
+    assert registry.get("s1") is not None and registry.get("s1") is not session
+    assert registry.description_of("s1") is None
+    assert registry.title_of("s1") == "New session"
+    assert _titles(client, "s1") == []
+
+
+def test_refresh_counts_from_cursor_when_old_events_roll_off(titling, monkeypatch):
+    client, registry, titler = titling
+    client.post("/api/sessions", json={"name": "s1"})
+    session = registry.get("s1")
+    _named_turn(client, registry, "s1", "first topic")
+    monkeypatch.setattr("nontainer_studio.session.MAX_EVENTS", 10)
+    for i in range(5):
+        session.publish({"type": "user", "text": str(i)})
+        session.publish({"type": "text", "delta": "ok"})
+        registry.retitle(session)
+    assert len(titler.calls) == 2
+    assert "first topic" not in titler.calls[-1][1]
 
 
 def test_a_delegate_is_never_named(titling):
@@ -4827,6 +4901,13 @@ def test_a_generator_that_fails_leaves_the_name_alone(titling):
 
     assert len(titler.calls) == 2  # it tried again, and the try failed
     assert registry.title_of("s1") == "First name"
+    assert registry.description_of("s1") == "About First name"
+    assert registry._manifest()["titles"]["s1"]["turns"] == 1
+    _named_turn(client, registry, "s1", "retry")
+    assert titler.previous[-1] == summaries_mod.SessionSummary(
+        "First name", "About First name"
+    )
+    assert registry.description_of("s1") == "About Name 3"
 
 
 def test_a_generator_that_answers_nothing_names_nothing(titling):
@@ -4841,14 +4922,12 @@ def test_a_generator_that_answers_nothing_names_nothing(titling):
     assert _titles(client, "s1") == []
 
 
-def test_the_generator_runs_on_the_sessions_own_model(titling):
-    """A session that switched models is named by the model it is now
-    running on — and the knob overrides both."""
+def test_openai_sessions_use_luna_for_summaries(titling):
     client, registry, titler = titling
     client.post("/api/sessions", json={"name": "s1"})
     registry.set_model(registry.get("s1"), "openai:gpt-5.6")
     _named_turn(client, registry, "s1", "one")
-    assert titler.calls[0][0] == "openai:gpt-5.6"
+    assert titler.calls[0][0] == "openai:gpt-6-luna"
 
 
 def test_the_summary_model_knob_wins(titling, monkeypatch):
@@ -5239,6 +5318,24 @@ def test_edit_rewinds_the_generated_title(titling, monkeypatch):
     seq = _user_seqs(session)[1]
     registry.rewind_to_event(session, seq)
     assert registry.title_of("s1") == "First topic"
+    assert registry.description_of("s1") == "About First topic"
+
+
+def test_rewind_discards_an_inflight_summary(titling, monkeypatch):
+    client, registry, _ = titling
+    client.post("/api/sessions", json={"name": "s1"})
+    session = registry.get("s1")
+    _named_turn(client, registry, "s1", "first topic")
+    _named_turn(client, registry, "s1", "discard this")
+    monkeypatch.setattr(titles, "TITLE_TURNS", 1)
+
+    def late(spec, transcript, *, previous):
+        registry.rewind_to_event(session, _user_seqs(session)[1])
+        return summaries_mod.SessionSummary("Stale", "Discard this")
+
+    monkeypatch.setattr(summaries_mod, "generate_session_summary", late)
+    assert registry.retitle(session) is None
+    assert registry.description_of("s1") == "About Name 1"
 
 
 def test_a_rewind_puts_the_cadence_cursor_back_with_the_name(titling):
@@ -5279,6 +5376,7 @@ def test_the_turn_that_replaces_an_edited_one_is_named(titling):
     _collect_until_done(client, "s1", since=r.json()["since"] - 1)
     _wait_for_turn(registry, "s1")
     assert registry.title_of("s1") == "Name 3"
+    assert titler.previous[-1] == summaries_mod.SessionSummary("Name 1", "About Name 1")
 
 
 def test_a_restored_name_nothing_can_date_is_read_again(titling, monkeypatch):
@@ -5309,6 +5407,7 @@ def test_a_restored_name_nothing_can_date_is_read_again(titling, monkeypatch):
     monkeypatch.setattr(titles, "TITLE_TURNS", 5)
     _named_turn(client, registry, "s1", "redo")
     assert registry.title_of("s1") == "Name 3"
+    assert titler.previous[-1] == summaries_mod.SessionSummary("Name 1", "About Name 1")
 
 
 def test_edit_keeps_a_title_it_cannot_prove_was_undone(studio):
@@ -5344,6 +5443,7 @@ def test_edit_never_rewinds_the_humans_title(titling, monkeypatch):
     # and what the rewind put back is the GENERATED tier: a title event
     # carries their label too, and that half is not a tier
     assert registry._manifest()["titles"]["s1"]["agent"] != "Mine"
+    assert titler.previous == [None, None]
 
 
 def test_delete_forgets_the_title_and_birthday(studio):
@@ -5369,6 +5469,7 @@ def test_v1_manifest_format_tolerated(tmp_path):
     assert {
         "name": "old-style",
         "title": "New session",
+        "description": None,
         "busy": False,
         "model": None,
         "delegates": 0,
@@ -8756,7 +8857,7 @@ def test_a_stop_leaves_the_next_turn_alone(scripted, monkeypatch):
     _no_tick_limit(monkeypatch)
     naming = threading.Event()
 
-    async def slow_naming(session, registry):
+    async def slow_naming(session, registry, source):
         await asyncio.to_thread(naming.wait, 30)
 
     monkeypatch.setattr(turns, "_name_the_session", slow_naming)

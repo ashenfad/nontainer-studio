@@ -89,6 +89,9 @@ def _studio(tmp_path_factory, store=None, **extra_env):
     env = {
         **os.environ,
         "NONTAINER_STUDIO_MODEL": "dummy",
+        # Child servers also load the developer's .env, including any live
+        # summary provider. Keep every side generation scripted.
+        "NONTAINER_STUDIO_SUMMARY_MODEL": "dummy",
         "NONTAINER_STUDIO_PORT": str(port),
         "NONTAINER_STUDIO_STORE": str(store),
         # The delegation tests below drive the agent's `sessions` tool

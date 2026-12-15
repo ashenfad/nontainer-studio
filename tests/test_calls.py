@@ -418,7 +418,11 @@ def test_the_recap_reads_the_transcript_and_the_end_of_the_last_call(
 ):
     client, _ = scripted
     monkeypatch.setenv("NONTAINER_STUDIO_SUMMARY_MODEL", "openai:gpt-test")
-    monkeypatch.setattr(summaries_mod, "generate_title", lambda spec, text: "Charts")
+    monkeypatch.setattr(
+        summaries_mod,
+        "generate_session_summary",
+        lambda spec, text, *, previous: summaries_mod.SessionSummary("Charts", None),
+    )
     seen = []
 
     def generate(spec, text):
@@ -468,7 +472,11 @@ def test_the_fallback_hears_a_hand_off_made_mid_turn(scripted):
 def test_a_slow_or_failing_model_leaves_the_fallback(scripted, monkeypatch):
     client, _ = scripted
     monkeypatch.setenv("NONTAINER_STUDIO_SUMMARY_MODEL", "openai:gpt-test")
-    monkeypatch.setattr(summaries_mod, "generate_title", lambda spec, text: "Charts")
+    monkeypatch.setattr(
+        summaries_mod,
+        "generate_session_summary",
+        lambda spec, text, *, previous: summaries_mod.SessionSummary("Charts", None),
+    )
 
     def fail(spec, text):
         raise RuntimeError("overloaded")

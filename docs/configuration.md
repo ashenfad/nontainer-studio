@@ -15,7 +15,7 @@ defaults rather than overrides — see `.env.example`.
 | `GOOGLE_API_KEY` | unset | offers `google` (default `gemini-2.5-pro`); needs `google-genai` installed |
 | `OLLAMA_HOST` | unset | offers `ollama` (default `llama3.3`); needs `ollama` installed. Point it at your daemon, usually `:11434` |
 | `NONTAINER_STUDIO_MODEL` | first available provider | the default model spec for new sessions |
-| `NONTAINER_STUDIO_SUMMARY_MODEL` | the session's own model | the model that names sessions and describes published apps |
+| `NONTAINER_STUDIO_SUMMARY_MODEL` | Luna for OpenAI, otherwise the session model | generates titles, session and publication descriptions, and voice recaps |
 | `NONTAINER_STUDIO_EFFORT` | `medium` | reasoning effort for Claude models that take it, direct or via OpenRouter |
 
 Availability is **detected, not configured**: a provider is offered when
@@ -52,10 +52,20 @@ provider; the `/quant` half pins the quantization. The tag is routing,
 not identity — it is stripped before the model id is looked up — and it
 works anywhere a spec does, including the picker's `custom…` field.
 
-`NONTAINER_STUDIO_SUMMARY_MODEL` picks the model behind a second, tiny
-run over the transcript: the session's generated title, and the
-description an app carries when you publish one. Naming a conversation is
-a job a small, cheap model does as well as the one doing the building.
+Set `NONTAINER_STUDIO_SUMMARY_MODEL=openai:gpt-6-luna` to use Luna even
+when another provider runs the session. This sends the summary input to
+OpenAI. Without an override Studio keeps summaries with the session's provider.
+
+Studio generates a title and an optional description together after the first
+exchange with an answer, then every five user turns. It skips delegates.
+One call receives the previous generated pair and up to 6,000 characters
+from the end of the visible transcript. This includes user messages, queued
+interjections, assistant text and tool names with up to 80 characters of
+arguments each. Tool results stay out. A manual title continues to control
+what you see. Rewinding restores the earlier generated pair.
+
+The session list and detail APIs return the cached `description` or `null`.
+Generating a description does not list the session in Commons or expose routes.
 
 `NONTAINER_STUDIO_EFFORT` takes `low`, `medium`, `high`, `xhigh` or
 `max`. On the `anthropic` provider it reaches only models whose capability

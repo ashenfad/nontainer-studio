@@ -133,6 +133,21 @@ class DummyModel(Model):
             else False
         )
 
+        if not offered:
+            from .summaries import SESSION_PROMPT
+
+            if any(
+                m.role == "system" and SESSION_PROMPT in str(m.content)
+                for m in messages
+            ):
+                tail = json.loads(text)["recent_conversation"]
+                return ModelResponse(
+                    role="assistant",
+                    content=json.dumps(
+                        {"title": f"dummy: {tail[:50]}", "description": None}
+                    ),
+                )
+
         script = read_script(text)
         tool_calls = [
             {

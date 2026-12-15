@@ -129,10 +129,7 @@ from .terminal_delegation import (
     TerminalSessions,
     register_catalog,
 )
-from .titles import (
-    TitlesMixin,
-    _title_cursor,
-)
+from .titles import TitlesMixin
 
 log = logging.getLogger(__name__)
 
@@ -378,6 +375,7 @@ class Registry(
                 {
                     "name": name,
                     "title": self.title_of(name, manifest),
+                    "description": self.description_of(name, manifest),
                     "busy": live is not None and live.busy,
                     "model": (
                         live.model if live is not None else manifest["models"].get(name)
@@ -1917,17 +1915,7 @@ class Registry(
             if s >= seq and e.get("type") == "delegate" and e.get("name")
         )
         session.ws.checkout(head)
-        # Best-effort within the event window: revert to the last name
-        # generated BEFORE the cut. None surviving is ambiguous — never
-        # named, or named so long ago the event front-trimmed out
-        # (MAX_EVENTS) — so keep what the manifest says rather than wipe
-        # a name we can't prove was undone.
-        if surviving is not None:
-            self._restore_generated_title(
-                session.name,
-                surviving.get("agent") or surviving.get("title"),
-                _title_cursor(surviving),
-            )
+        self._restore_generated_title(session, surviving, seq)
 
     _visible = staticmethod(_visible)
 

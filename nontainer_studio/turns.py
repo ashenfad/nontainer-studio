@@ -39,6 +39,7 @@ from nontainer.turns import (
 from . import delegates
 from .config import _delegate_wakes, tasks_enabled
 from .drivers import STOPPED_BY_USER
+from .titles import TitleSource
 
 log = logging.getLogger(__name__)
 
@@ -641,6 +642,7 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
                 break
             message, from_queue, reports = None, [], []
     finally:
+        source = TitleSource.capture(session) if registry is not None else None
         session.in_turn = False
         session.turn_lock.release()
         try:
@@ -659,7 +661,7 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
             # the lock is released, and the next turn may start on top of
             # it — a failure logs and leaves the name the session had.
             if registry is not None:
-                await _name_the_session(session, registry)
+                await _name_the_session(session, registry, source)
         finally:
             session.turns_in_flight -= 1
 
@@ -1075,7 +1077,7 @@ async def _resume(session: Any, state: _RunState, attempt: int = 1) -> None:
     await _follow_run(session, session.driver.resume(state.run_id), state)
 
 
-async def _name_the_session(session: Any, registry: Any) -> None:
+async def _name_the_session(session: Any, registry: Any, source: TitleSource) -> None:
     """Generate the session's title when the cadence says one is due,
     and mark the moment in the transcript.
 
@@ -1092,10 +1094,6 @@ async def _name_the_session(session: Any, registry: Any) -> None:
     a transcript that no longer exists.
     """
     try:
-        stored = await asyncio.to_thread(registry.retitle, session)
+        await asyncio.to_thread(registry.retitle, session, source)
     except Exception as e:  # noqa: BLE001 - a name is never worth a turn
         log.info("titles: %s went unnamed (%s)", session.name, e)
-        return
-    if stored:
-        shown = await asyncio.to_thread(registry.title_of, session.name)
-        await session.emit({"type": "title", "title": shown, **stored})

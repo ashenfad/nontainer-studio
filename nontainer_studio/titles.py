@@ -1,12 +1,12 @@
-"""What a session is called: the title the human set, or one a model
-wrote from the transcript, and when that one is due again.
-"""
+"""Session titles, generated descriptions and when to refresh them."""
 
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 
 from .session import Session
+from .summaries import SessionSummary, _clean_description
 
 log = logging.getLogger(__name__)
 
@@ -39,15 +39,27 @@ def _title_cursor(event: dict) -> tuple[int, int] | None:
 def _clean_title(title: object) -> str | None:
     """Free text -> a rail label, or None for "no title".
 
-    The agent writes this via a tool, so it is untrusted shape: collapse
-    every run of whitespace (a newline would break the row), bound the
-    length, and treat blank as absent so a cleared user title reveals the
-    agent's instead of shadowing it with "".
+    Collapse whitespace, bound the length and treat blank as absent
+    so clearing a user title reveals the generated one.
     """
     if not isinstance(title, str):
         return None
     text = " ".join(title.split())
     return text[:TITLE_MAX] or None
+
+
+@dataclass(frozen=True)
+class TitleSource:
+    """Capture the transcript and model before the next turn can start."""
+
+    epoch: int
+    model: str | None
+    events: list[dict]
+    at_seq: int
+
+    @classmethod
+    def capture(cls, session: Session) -> TitleSource:
+        return cls(session.summary_epoch, session.model, *session.snapshot_with_next())
 
 
 class TitlesMixin:
@@ -64,6 +76,11 @@ class TitlesMixin:
         (and to stay lock-free while a caller holds ``_lock``)."""
         entry = (manifest or self._manifest())["titles"].get(name) or {}
         return entry.get("user") or entry.get("agent") or DEFAULT_TITLE
+
+    def description_of(self, name: str, manifest: dict | None = None) -> str | None:
+        """The session description, independent of any published app."""
+        entry = (manifest or self._manifest())["titles"].get(name) or {}
+        return _clean_description(entry.get("description"))
 
     def set_user_title(self, name: str, title: str | None) -> str:
         """The human's override — outranks the agent forever. ``None``/
@@ -91,12 +108,17 @@ class TitlesMixin:
             return self.title_of(name, manifest)  # manifest passed: no re-lock
 
     def _store_generated_title(
-        self, name: str, title: str, at_seq: int, turns: int
-    ) -> bool:
+        self,
+        session: Session,
+        summary: SessionSummary,
+        at_seq: int,
+        turns: int,
+        epoch: int,
+    ) -> dict | None:
         """Write a generated name and the transcript cursor it was read
         from — the seq the transcript stood at, and the user turns it
         held — which is what the cadence measures the next generation
-        against. Returns whether it wrote.
+        against. Returns the fields it published.
 
         Naming runs OVERLAP. A turn releases the turn lock before the
         session is named, so a second turn's run can start while the
@@ -109,33 +131,50 @@ class TitlesMixin:
         both decide they are the newer.
         """
         with self._lock:
+            name = session.name
+            if (
+                self._sessions.get(name) is not session
+                or session.summary_epoch != epoch
+            ):
+                return None
             manifest = self._manifest()
             entry = dict(manifest["titles"].get(name) or {})
-            if int(entry.get("at_seq") or 0) > at_seq:
-                return False
-            entry["agent"] = _clean_title(title)
-            entry["at_seq"], entry["turns"] = at_seq, turns
-            manifest["titles"][name] = entry
+            if int(entry.get("at_seq") or 0) >= at_seq:
+                return None
+            stored = {
+                "agent": summary.title,
+                "description": summary.description,
+                "at_seq": at_seq,
+                "turns": turns,
+            }
+            manifest["titles"][name] = entry | stored
             self._save_manifest(manifest)
-            return True
+            # A rewind or newer result must not slip between the write and
+            # its event. Otherwise a future edit could restore a stale pair.
+            shown = self.title_of(name, manifest)
+            session.publish({"type": "title", "title": shown, **stored})
+            return stored
 
     def _restore_generated_title(
-        self, name: str, title: str | None, cursor: tuple[int, int] | None
+        self, session: Session, surviving: dict | None, cut: int
     ) -> None:
-        """Put the generated name back as a rewind found it, cursor and
-        all: the cadence counts from where that name was READ, so a name
-        restored without its cursor would leave the session waiting out
-        an interval measured against a transcript that no longer exists.
-
-        A ``None`` cursor CLEARS it, which reads as "named, nobody wrote
-        down from where" — and that is the honest answer for a title
-        event recorded before the cursor rode along. The next real
-        exchange names the session again rather than guessing.
-        """
+        """Restore both generated fields and date them from the same event."""
         with self._lock:
+            session.summary_epoch += 1
+            name = session.name
             manifest = self._manifest()
             entry = dict(manifest["titles"].get(name) or {})
-            entry["agent"] = _clean_title(title)
+            if surviving is None:
+                # A title may predate the event window. Clear only metadata
+                # whose cursor proves it saw the removed prompt.
+                if int(entry.get("at_seq") or 0) <= cut:
+                    return
+                surviving = {}
+            cursor = _title_cursor(surviving)
+            entry["agent"] = _clean_title(
+                surviving.get("agent") or surviving.get("title")
+            )
+            entry["description"] = _clean_description(surviving.get("description"))
             if cursor is None:
                 entry.pop("at_seq", None)
                 entry.pop("turns", None)
@@ -144,7 +183,9 @@ class TitlesMixin:
             manifest["titles"][name] = entry
             self._save_manifest(manifest)
 
-    def retitle(self, session: Session) -> dict | None:
+    def retitle(
+        self, session: Session, source: TitleSource | None = None
+    ) -> dict | None:
         """Name the session from its own transcript, when the cadence
         says a name is due. Returns what was stored — the generated name
         under ``agent``, with the transcript cursor it was read from —
@@ -162,40 +203,42 @@ class TitlesMixin:
         """
         from . import summaries
 
-        spec = self._summary_spec(session)
-        manifest = self._manifest()
-        turns = self._turn_count(session)
-        if spec is None or not self._title_due(session, manifest, turns):
+        source = source or TitleSource.capture(session)
+        if source.epoch != session.summary_epoch:
             return None
-        # Read BEFORE the run and stamped after it: the cursor says
-        # which transcript the stored name was read from, so a turn
-        # that lands while the model is answering is one this title
-        # does not claim to have seen.
-        at = session.next_seq
-        transcript = summaries.transcript_text(session)
+        spec = summaries.summary_spec(source.model or self._default_model)
+        if spec is None:
+            return None
+        manifest = self._manifest()
+        visible = self._visible(source.events)
+        turns = sum(1 for _, e in visible if e.get("type") == "user")
+        if not self._title_due(session, manifest, visible):
+            return None
+        transcript = summaries.visible_text(visible)
+        # A manual title is a display override. Refresh the generated pair
+        # underneath it, including older sessions which only have a title.
+        entry = manifest["titles"].get(session.name) or {}
+        prior_title = _clean_title(entry.get("agent"))
+        previous = (
+            SessionSummary(prior_title, self.description_of(session.name, manifest))
+            if prior_title
+            else None
+        )
         try:
-            title = summaries.generate_title(spec, transcript)
+            summary = summaries.generate_session_summary(
+                spec, transcript, previous=previous
+            )
         except Exception as e:  # noqa: BLE001 - a name is never worth a turn
             log.info("titles: %s went unnamed (%s)", session.name, e)
             return None
-        if title is None:
+        if summary is None:
             return None
-        if not self._store_generated_title(session.name, title, at, turns):
-            # A naming run that started later has already landed: this
-            # answer describes a transcript that has been superseded,
-            # so it is dropped rather than stored or announced.
-            log.info(
-                "titles: %s was named again while this ran; dropping %r",
-                session.name,
-                title,
-            )
-            return None
-        return {"agent": title, "at_seq": at, "turns": turns}
+        return self._store_generated_title(
+            session, summary, source.at_seq, turns, source.epoch
+        )
 
     def _summary_spec(self, session: Session) -> str | None:
-        """The model a generated title or description is read by:
-        ``NONTAINER_STUDIO_SUMMARY_MODEL``, else this session's own
-        model, else the registry's default.
+        """Resolve the configured summary model using the session or registry default.
 
         ``None`` means there is no model configured at all, and then
         nothing is generated — a registry built without a default model
@@ -209,7 +252,12 @@ class TitlesMixin:
 
         return summaries.summary_spec(session.model or self._default_model)
 
-    def _title_due(self, session: Session, manifest: dict, turns: int) -> bool:
+    def _title_due(
+        self,
+        session: Session,
+        manifest: dict,
+        visible: list[tuple[int, dict]],
+    ) -> bool:
         """Whether to generate a title for ``session`` right now.
 
         The first one lands after the first turn that was a real
@@ -229,25 +277,23 @@ class TitlesMixin:
         if self.is_delegate(session.name, manifest):
             return False
         entry = manifest["titles"].get(session.name) or {}
-        if not entry.get("agent") or entry.get("turns") is None:
+        cursor = _title_cursor(entry)
+        if not entry.get("agent") or cursor is None:
             # Never named, or named at a point in the transcript nobody
             # wrote down — a rewind past the cursor, or a manifest from
             # before names carried one. Read the name again at the next
             # real exchange rather than date it by guesswork.
-            return self._real_exchange(session)
-        return turns - int(entry["turns"]) >= TITLE_TURNS
-
-    @classmethod
-    def _turn_count(cls, session: Session) -> int:
-        """How many messages the human has sent, as the transcript
-        stands — through the projection, so an edit's rewind lowers it
-        the way it lowers everything else."""
-        return sum(
-            1 for _, e in cls._visible(session.snapshot()) if e.get("type") == "user"
+            return self._real_exchange(visible)
+        # The front of the event window can roll off between reads.
+        # Count from the cursor, even when old user turns have disappeared.
+        at_seq, _ = cursor
+        return (
+            sum(1 for seq, e in visible if seq >= at_seq and e.get("type") == "user")
+            >= TITLE_TURNS
         )
 
-    @classmethod
-    def _real_exchange(cls, session: Session) -> bool:
+    @staticmethod
+    def _real_exchange(visible: list[tuple[int, dict]]) -> bool:
         """Whether the transcript holds a message and an answer to it.
 
         A turn that errored, was stopped, or spent itself on tool calls
@@ -256,7 +302,7 @@ class TitlesMixin:
         next five turns.
         """
         asked = False
-        for _, event in cls._visible(session.snapshot()):
+        for _, event in visible:
             kind = event.get("type")
             if kind == "user":
                 asked = True
