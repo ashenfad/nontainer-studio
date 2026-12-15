@@ -12,6 +12,7 @@ from nontainer.adapters.wssessions import scheduled_directory
 from nontainer.schedule_fires import kill_fires, run_fire
 from nontainer.scheduler import Scheduler
 
+from . import curator
 from .config import directory_enabled
 from .terminal_delegation import TerminalSessions
 from .turns import RESERVED_RETRY, watch_reports
@@ -75,6 +76,17 @@ class StudioSchedules:
             self._active.add(active)
         try:
             with self.registry.schedule_session(name) as session:
+                if self.registry.is_memory(name):
+                    if (
+                        not self.registry.curator
+                        or fire.name != "review"
+                        or fire.command != curator.COMMAND
+                    ):
+                        raise ValueError("Unexpected or disabled curator schedule")
+                    yield scheduled_directory(
+                        session.ws, self.registry.curator_directory
+                    )
+                    return
                 helper = session.delegates
                 directory = (
                     self.registry.session_directory if directory_enabled() else None

@@ -63,6 +63,7 @@ from nontainer.inbox import Inbox
 from nontainer.sessions import Sessions, run_action
 from nontainer.wsgit import register_wsgit
 
+from . import curator, memory
 from .app_schedules import (
     LIVE_MIN_INTERVAL,
     TEST_MIN_INTERVAL,
@@ -205,6 +206,7 @@ class Registry(
         delegate_tool_calls: int | None = None,
         agex_model: Callable[[str], Any] | None = None,
     ) -> None:
+        self.curator = memory.settings()
         self._model_factory = model_factory  # (spec) -> agno Model
         # (spec) -> what agex's Agent takes: a model name, a pydantic-ai
         # Model, or a provider (a scripted one, in tests)
@@ -327,6 +329,23 @@ class Registry(
         # what can make that file an orphan — so this one sweeps the
         # dbs again itself when it takes anything.
         self.sweep()
+        if self.curator:
+            try:
+                memory.provision(self)
+            except BaseException:
+                self.close()
+                raise
+        self.memory_owned = bool(
+            self._manifest()["sessions"].get(curator.HOME, {}).get("curator")
+        )
+
+    def curator_directory(self):
+        return [
+            peer for peer in self.session_directory() if peer.session != curator.HOME
+        ]
+
+    def is_memory(self, name):
+        return name == curator.HOME and self.memory_owned
 
     def workspace_for(self, name: str) -> Workspace:
         """The LIVE workspace for a session — the store db's ``open``.
@@ -567,7 +586,10 @@ class Registry(
         """Human sessions from the manifest, including sessions opened on demand."""
         with self._lock:
             manifest = self._manifest()
-            return tuple(manifest["sessions"].keys() - manifest["delegates"].keys())
+            names = manifest["sessions"].keys() - manifest["delegates"].keys()
+            if self.memory_owned and not self.curator:
+                names.discard(curator.HOME)
+            return tuple(names)
 
     def open(self, name: str, *, minting: bool = False, create: bool = True) -> Session:
         """Create-or-return. Raises ``SessionIdError`` for a name that
@@ -640,6 +662,14 @@ class Registry(
                     getattr(table.children().get(name), "fire", None)
                 )
             model = manifest["models"].get(name) or self._default_model
+            if self.curator and self.is_memory(name):
+                model = self.curator.model or model
+            enroll = (
+                self.curator
+                and name != curator.HOME
+                and parent is None
+                and not self._store.exists(name)
+            )
             if scheduled_child:
                 model = manifest["models"].get(parent) or self._default_model
             # A name that is already a session opens the file its row
@@ -668,8 +698,12 @@ class Registry(
                     # objects to `ui`), and VFS open honors real-fs
                     # semantics — no parent, no write. Forgive the
                     # near-miss.
-                    if not ws.files.fs.isdir(f"{ws.root}/ui"):
+                    initialize = not ws.files.fs.isdir(f"{ws.root}/ui")
+                    if initialize:
                         ws.files.fs.makedirs(f"{ws.root}/ui", exist_ok=True)
+                    if enroll:
+                        memory.seed_watch(ws)
+                    if initialize or enroll:
                         ws.commit(info={"tool": "init"})
                     session = self._assemble(
                         name, ws, db, model, scheduled_child=scheduled_child
@@ -975,7 +1009,7 @@ class Registry(
         modules = getattr(python, "modules", None) or ()
         # A schedule's delegates cannot start more model workers through
         # either the terminal or agex tasks.
-        tasks = tasks_enabled() and not scheduled_child
+        tasks = tasks_enabled() and not scheduled_child and not self.is_memory(name)
 
         def opened(commands: bool, wsgit: bool) -> tuple[Workspace, Commons | None]:
             mounts = self._skill_mounts(
@@ -1126,7 +1160,7 @@ class Registry(
         )
         if scheduled_child:
             delegates = ScheduledChildSessions(ws, runner, **options)
-        elif terminal_delegation():
+        elif terminal_delegation() and not self.is_memory(name):
             register_catalog(ws, self, name)
             delegates = TerminalSessions(ws, runner, registry=self, **options)
         else:
@@ -1292,6 +1326,7 @@ class Registry(
         delegation = (
             delegates is not None
             and not scheduled_child
+            and not self.is_memory(name)
             and (terminal or sessions_tool_enabled())
         )
         # A turn's tool loop has no bound of its own. A human's session
@@ -1303,6 +1338,8 @@ class Registry(
         delegate = self.is_delegate(name)
         directory = directory_enabled() and not delegate and not scheduled_child
         tool_calls = self.delegate_tool_calls if delegate else 0
+        if self.curator and self.is_memory(name):
+            tool_calls = self.curator.tool_calls
         if scheduled_child and not tool_calls:
             # Keep unattended turns bounded even with the interactive cap off.
             tool_calls = DEFAULT_DELEGATE_TOOL_CALLS
@@ -1369,7 +1406,7 @@ class Registry(
             # the turn that ends as its answer, so a call still running
             # then would report to a delegate nobody wakes, and the
             # parent would read an answer written before the work ended.
-            detach=False if delegate else detach_setting(),
+            detach=False if delegate or self.is_memory(name) else detach_setting(),
             schedule_registry=self.schedule_registry,
         )
 
@@ -1816,6 +1853,9 @@ class Registry(
                 manifest = self._manifest()
                 rel = self._db_of(victim, manifest)
                 manifest["sessions"].pop(victim, None)
+                if self.is_memory(victim):
+                    self.memory_owned = False
+                    self.curator = None
                 manifest["models"].pop(victim, None)
                 # titles/created go too, or a later mint that happens to
                 # draw this slug (it's free again once `sessions` forgets

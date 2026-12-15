@@ -825,6 +825,8 @@ class DelegationMixin:
         Cheap checks first: this is asked of every live session about
         once a second.
         """
+        if self.is_memory(session.name) and not self.curator:
+            return False
         if not session.wake_ok or session.wakes_left <= 0:
             return False
         if not session.reports():
