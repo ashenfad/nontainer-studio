@@ -220,14 +220,13 @@ class Review:
     def _verified(self, name):
         if not isinstance(name, str) or name not in self.plan:
             return False
-        # The public attachments() mapping exposes only refs. A peer can
-        # supply its own .trace/index.md, so require the SDK's trace mount.
-        point = f"{self.ws.root}/review/{name}"
-        held = self.ws._attached.get(point)
+        # A peer can supply its own .trace/index.md. Verify the mount too.
+        point = f"review/{name}"
+        held = self.ws.files.attachment_info(point)
         return (
             held is not None
             and held.ref == f"{name}@{self.plan[name]['head']}"
-            and held.trace is not None
+            and held.trace
             and self.ws.files.exists(f"{point}/.trace/index.md")
         )
 
