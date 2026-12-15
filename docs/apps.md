@@ -150,6 +150,12 @@ Disable it to require another opt-in. The random deployment ID, holds,
 claims and run history survive version changes and restarts. Unpublishing
 retires the deployment permanently.
 
+When upgrading to compact claims, stop Studio and any other clocks using
+the store, drain workers and take a consistent backup. Upgrade all readers
+and writers together. The next registry change upgrades the document.
+An older SDK cannot read it. App version switches on the upgraded SDK
+keep the same claim history.
+
 Studio uses the SDK clock's built-in workers. Embedders can instead
 [submit jobs to host workers](https://github.com/ashenfad/nontainer/blob/9c84b66bc62155db19d70688bb03008f46dc0f2e/docs/app-schedule-clock.md#host-workers)
 or drive the same registry with their own clock. The deployment ID,

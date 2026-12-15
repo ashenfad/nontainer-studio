@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- Use compact app schedule claims and measure status and idle clock costs after a day of decisions. Upgrade all processes sharing the store together.
+
 - Allow 32 automatic turns between human messages by default. The opt-in
   memory curator has a separate allowance of 32 review attempts per rolling
   24 hours. Hosts can [enable rolling budgets](docs/configuration.md#scheduled-wake-budgets)

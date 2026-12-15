@@ -104,3 +104,27 @@ and control used the committed harness at `6318f69`.
 The [SDK registry workload](https://github.com/ashenfad/nontainer/pull/505)
 measures retained history independently. Here the stores start empty.
 A 24-hour soak and long-term starvation tests remain separate follow-ups.
+
+## Cost of retained claims
+
+Run `PYTHONPATH=. python benchmarks/app_schedules.py --retention` with the
+chosen SDK installed. The [paired measurements](app_schedules_retention.jsonl)
+use the same Studio harness with the flat SDK at `a95496f` and the compact
+SDK pinned in this branch. Each pair below gives flat then compact.
+
+| Period | Exact retained slots | Registry bytes | Status CPU, ms | Idle tick CPU, ms |
+|---|---:|---:|---:|---:|
+| 60 s | 14,400 | 229,026 / 13,290 | 0.912 / 0.16 | 0.866 / 0.115 |
+| 10 s | 86,400 | 1,309,026 / 13,290 | 4.444 / 0.163 | 4.388 / 0.118 |
+
+The fixture publishes one app with ten intervals in a fresh SQLite store.
+It seeds one day through the real registry recorder, advances scheduler
+time to the last settled slot and checks that every status shows the
+next slot and no tick launches work. Only the ten-second fixture lowers
+the live minimum. Timings are median process CPU over 25 samples after
+one warm-up. Bytes measure the registry payload, excluding SQLite overhead.
+
+The smaller document helps polling and viewing status after a day of
+regular decisions. This test excludes workers, visitor traffic and the
+time to seed history. The launch delays in the visitor workload above
+remain a separate concern. Studio still requires at least one minute.
