@@ -55,9 +55,13 @@ delivery to that session. The curator can still review its work.
 
 ## Scheduled wake budgets
 
-By default, the curator is the only session with a rolling allowance.
-Its clock can poll every five minutes without spending a wake. When
-there is work to review, Studio records one start for the entire batch.
+By default each top-level session can start up to 32 automatic
+scheduled turns per rolling 24 hours. `NONTAINER_STUDIO_DELEGATE_WAKES`
+sets this ceiling and the shared allowance for reports between human
+messages. A scheduled turn needs room under both limits. Set it to
+zero to disable automatic turns. Polls and quiet commands cost no wakes.
+
+Studio records one start for an entire batch of scheduled reports.
 A new scheduled retry spends another wake. Resuming a provider request
 inside the same turn costs no extra wake. The allowance limits turns.
 Each turn can make multiple model requests.
@@ -70,16 +74,22 @@ and repeated fires from the same schedule coalesce. Studio checks again
 when capacity returns. A stopped session stays stopped until the user
 speaks.
 
-Hosts can opt other top-level sessions into this policy by passing
-`scheduled_wake_limits={"briefing": 8}` to `Registry`. This example gives
-all schedules in `briefing` a combined eight starts per rolling day.
-Delegate answers and detached calls keep their separate human-refilled
-allowance. Sessions without a rolling limit continue to use that same
-human-refilled allowance for scheduled turns too.
+The curator has a separate daily allowance. Hosts can give another
+session an independent allowance with `scheduled_wake_limits={"briefing": 8}`
+on `Registry`. This permits eight scheduled starts per rolling day in
+`briefing`. Only delegate answers and detached calls spend that session's
+human-refilled allowance. Scheduled delegation can itself make model
+calls before any wake and has its own opt-in and per-fire limit.
 
-For enrolled sessions, `GET /api/sessions/{name}/schedules` includes a
-`scheduled_wake_budget` object with `limit`, `remaining` and
-`next_eligible_at` (Unix seconds when full, otherwise `null`).
+For sessions with automatic wakes enabled, `GET /api/sessions/{name}/schedules`
+includes `scheduled_wake_budget` with the rolling `limit`, `remaining` and
+`next_eligible_at` (Unix seconds when full, otherwise `null`). When
+`shared_remaining` is present, it must also be positive to wake.
+
+Repeated identical automatic workspace failures send at most one
+notification per 24 hours of nominal time until recovery or a changed
+definition. Use `ws-cron log NAME --failed` to inspect subsequent fires.
+Explicit `ws-wake` notes still enter the inbox.
 
 ## Model and providers
 
@@ -581,7 +591,7 @@ agent's `say` calls.
 | `NONTAINER_STUDIO_DELEGATE_TTL` | `24` | hours a delegate's branch is kept after it was last asked, resumed or pinned or its last run ended, and a held or lost call's scratch session after it ended; `0` turns the sweep off |
 | `NONTAINER_STUDIO_DELEGATE_DEPTH` | `2` | how deep delegation may nest, in hops from the session a human started; `0` turns the cap off |
 | `NONTAINER_STUDIO_DELEGATE_TOOL_CALLS` | `60` | tool calls one delegate turn may spend; `0` turns the cap off |
-| `NONTAINER_STUDIO_DELEGATE_WAKES` | `32` | Automatic turns before the next human message, excluding schedules with rolling limits. Set to `0` to disable waking. |
+| `NONTAINER_STUDIO_DELEGATE_WAKES` | `32` | Automatic turns before the next human message and rolling daily limit for scheduled turns, excluding independently budgeted schedules. Set to `0` to disable waking. |
 
 All four fall back to their defaults on an unparseable value rather than
 raising, and all four are clamped at zero.

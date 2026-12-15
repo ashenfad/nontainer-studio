@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   skills at the start of a turn.
 - Verify curator receipts through Nontainer's public attachment metadata.
 
+- Bound ordinary scheduled wakes across restarts and human messages with a rolling daily limit, while retaining the shared allowance and separate host overrides.
+
 - Read a published job from its authoring session with `ws-app-cron status ID`, including the serving version, draft differences, activation, waits and last result.
 
 - Show repeated failures, discovery retries and per-job lag, duration and wait time in View runs.

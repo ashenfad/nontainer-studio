@@ -21,6 +21,8 @@ class ScheduledWakeBudget:
 
     limit: int
     starts: tuple[float, ...] = ()
+    shared: bool = False
+    """Also debit the ordinary allowance replenished by human messages."""
 
     def __post_init__(self):
         if type(self.limit) is not int or self.limit < 1:

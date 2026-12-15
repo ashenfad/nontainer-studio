@@ -736,12 +736,8 @@ class Registry(
                     )
                     session.commons = view
                     session.shared_skills = skills
-                    if parent is None and name in self._scheduled_wake_limits:
-                        row = manifest["sessions"].get(name, {})
-                        session.scheduled_budget = ScheduledWakeBudget(
-                            self._scheduled_wake_limits[name],
-                            tuple(row.get("scheduled_wakes", [])),
-                        )
+                    if parent is None:
+                        self._restore_schedule_budget(session, manifest)
                     loaded = self._load_events(session.log_path)
                     session.events.extend(loaded)
                     session.next_seq = (loaded[-1]["seq"] + 1) if loaded else 0
@@ -797,6 +793,18 @@ class Registry(
             with self._lock:
                 session.schedule_users -= 1
 
+    def _restore_schedule_budget(self, session: Session, manifest: dict) -> None:
+        # Default schedules still share the human-refilled pool. Reopening
+        # or speaking can refill that pool but never the rolling ceiling.
+        limit = self._scheduled_wake_limits.get(session.name)
+        if limit is not None or session.wakes_left > 0:
+            row = manifest["sessions"].get(session.name, {})
+            session.scheduled_budget = ScheduledWakeBudget(
+                limit if limit is not None else session.wakes_left,
+                tuple(row.get("scheduled_wakes", [])),
+                shared=limit is None,
+            )
+
     def charge_scheduled_wake(self, session: Session) -> None:
         """Persist under the host lock before letting a scheduled turn spend."""
         with self._lock:
@@ -806,10 +814,14 @@ class Registry(
             manifest = self._manifest_strict()
             if not manifest or session.name not in manifest["sessions"]:
                 raise RuntimeError("Cannot record scheduled wake")
+            if budget.shared and session.wakes_left <= 0:
+                raise RuntimeError("Shared wake allowance exhausted")
             starts = budget.reserve()
             manifest["sessions"][session.name]["scheduled_wakes"] = starts
             self._save_manifest(manifest)
             budget.starts = starts
+            if budget.shared:
+                session.wakes_left -= 1
 
     def release_schedule(self, session: Session) -> bool:
         """Release a clock-opened session if it has become idle."""
@@ -1876,6 +1888,7 @@ class Registry(
                     child.events.extend(loaded)
                     child.next_seq = (loaded[-1]["seq"] + 1) if loaded else 0
                     child.flush_idx = len(child.events)  # loaded = on disk
+                    self._restore_schedule_budget(child, self._manifest())
                     self._sessions[name] = child
                 finally:
                     self._opening.pop(name, None)

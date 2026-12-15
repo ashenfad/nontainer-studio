@@ -778,7 +778,12 @@ async def _maybe_wake(session: Any, registry: Any) -> bool:
         return False
     if not registry.may_wake(session):
         budget = session.scheduled_budget
-        if budget is not None and session.wake_ok and registry.defer_scheduled_wake:
+        if (
+            budget is not None
+            and session.wake_ok
+            and registry.defer_scheduled_wake
+            and (not budget.shared or session.wakes_left > 0)
+        ):
             ready = budget.retry_at()
             if ready and any(n.hold and n.origin for n in session.reports()):
                 if registry.defer_scheduled_wake(session.name, ready):
@@ -1107,7 +1112,7 @@ async def _finish_scheduled_wake(
     if (
         closing
         or not session.wake_ok
-        or (session.scheduled_budget is None and session.wakes_left <= 0)
+        or (session.shares_wake_allowance and session.wakes_left <= 0)
         or session.schedule_failures > len(SCHEDULE_RETRY_DELAYS)
     ):
         return

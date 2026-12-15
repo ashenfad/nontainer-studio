@@ -287,7 +287,11 @@ class Session:
     the wake budget is spent, so the notice is said once."""
 
     scheduled_budget: ScheduledWakeBudget | None = None
-    """Optional separate budget for automatic turns triggered by a schedule."""
+    """Durable daily ceiling for automatic turns triggered by a schedule."""
+
+    @property
+    def shares_wake_allowance(self) -> bool:
+        return self.scheduled_budget is None or self.scheduled_budget.shared
 
     schedule_only: bool = False
     """The clock opened this session. A request can make it resident."""
