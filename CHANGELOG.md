@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- Read a published job from its authoring session with `ws-app-cron status ID`, including the serving version, draft differences, activation, waits and last result.
+
 - Show repeated failures, discovery retries and per-job lag, duration and wait time in View runs.
 
 - Share one-shot starts across published apps, reserve capacity for regular schedules and show unclaimed waits in View runs. The live interval minimum remains one minute.

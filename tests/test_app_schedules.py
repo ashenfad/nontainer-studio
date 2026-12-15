@@ -11,6 +11,7 @@ from starlette.testclient import TestClient
 
 from nontainer_studio.app_schedules import DiscoveryDb
 from nontainer_studio.server import build_app
+from nontainer_studio.session import ReservedSessionError
 from nontainer_studio.sessions import Registry
 
 
@@ -110,6 +111,7 @@ def test_version_switch_holds_and_db_refresh(tmp_path):
         session.ws.files.fs.remove("/workspace/app/api/_cron.py")
         assert not reg.publish("author")["scheduled"]
         assert reg.app_schedule_status(token)["schedules"] == []
+        assert read_status(session)["state"] == "no_schedule_file"
         reg.set_current(token, "v2")
         assert not host.tick(now + 5)
         assert len(session.db.query("SELECT * FROM writes")) == 1
@@ -367,6 +369,10 @@ def test_interval_policy_and_display(tmp_path):
         fast, poll = reg.app_schedule_status(token)["schedules"]
         assert "minimum interval is 1m" in fast["error"] and fast["next_due"] is None
         assert poll["every"] == "7m" and poll["next_due"] == now + 420
+        assert read_status(session, fast["id"])["state"] == "invalid"
+        live = read_status(session, poll["id"])
+        assert live["state"] == "scheduled" and live["every"] == "7m"
+        assert datetime.fromisoformat(live["next_due"]).timestamp() == now + 420
 
 
 def test_published_counter_without_visitors(tmp_path):
@@ -526,6 +532,10 @@ def test_dense_one_shots_share_rate_limit_and_report_unclaimed_wait(tmp_path):
             {"due": now, "reason": "rate_limit", "since": now},
             {"due": now, "reason": "rate_limit", "since": now},
         ]
+        pending = read_status(session, "2")
+        assert pending["state"] == "deferred"
+        assert pending["deferred"]["reason"] == "rate_limit"
+        assert datetime.fromisoformat(pending["deferred"]["since"]).timestamp() == now
         held = reg.app_schedule_status(token, "pause", "2")
         assert held["schedules"][2]["deferred"] is None
         assert [r.id for r in host.tick(now + 1)] == ["3"]
@@ -541,3 +551,71 @@ def test_dense_one_shots_share_rate_limit_and_report_unclaimed_wait(tmp_path):
             not r["deferred"] for r in reg.app_schedule_status(token)["schedules"]
         )
         assert len(session.db.query("SELECT * FROM writes")) == 4
+
+
+def read_status(session, name="send"):
+    result = session.ws.terminal("ws-app-cron status " + name)
+    assert result, result
+    return json.loads(result.stdout)
+
+
+def test_author_status_is_read_only_and_compares_served_version(tmp_path):
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        assert read_status(session)["state"] == "unpublished"
+        seed(session)
+        now = int(time.time()) + 1
+        remind(session, now)
+        token = reg.publish("author")["token"]
+        assert read_status(session)["state"] == "disabled"
+        reg.app_schedule_status(token, "enable")
+        assert read_status(session)["state"] == "discovering"
+        host = reg.app_schedules
+        assert len(host.tick(now)) == 1
+        host.clock.drain()
+        assert read_status(session, "absent")["state"] == "unknown_id"
+        reg.app_schedule_status(token, "pause", "send")
+        session.ws.files.write("app/index.html", "second")
+        reg.publish("author")
+        assert not host.tick(now + 1)
+        assert read_status(session)["draft_differs"] is False
+        reg.set_current(token, "v1")
+        assert not host.tick(now + 2)
+        before = reg.app_schedule_status(token)
+        status = read_status(session)
+        assert status["version"] == "v1" and status["draft_differs"] is True
+        assert status["state"] == "paused" and status["hold"] == "paused in Studio"
+        assert status["last"]["state"] == "ok" and status["last"]["version"] == "v1"
+        assert status["next_due"] is None
+        assert token not in json.dumps(status)
+        assert before == reg.app_schedule_status(token)
+        reg.set_current(token, "v2")
+        assert not host.tick(now + 3)
+        session.ws.files.write("app/logs/test", "ignored")
+        session.ws.files.write("notes", "ignored")
+        assert not read_status(session)["draft_differs"]
+        session.ws.files.write("app/api/_cron.py", "raise RuntimeError('never run')")
+        assert read_status(session)["draft_differs"]
+        assert len(session.db.query("SELECT * FROM writes")) == 1
+        reg.publish("author")
+        assert not host.tick(now + 4)
+        failed = read_status(session)
+        assert failed["state"] == "discovery_failed" and failed["discovery_error"]
+        assert failed["next_due"] is None and failed["last"]["version"] == "v1"
+        reg.unpublish(token)
+        assert read_status(session)["state"] == "unpublished"
+
+
+def test_status_does_not_follow_db_sharing_or_slug_reuse(tmp_path):
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        token = reg.publish("author")["token"]
+        for other in (reg.open("other"), reg.fork(session)):
+            assert read_status(other)["state"] == "unpublished"
+            assert other.ws.terminal(f"ws-app-cron status send {token}").exit_code == 2
+        reg.delete(session)
+        with pytest.raises(ReservedSessionError):
+            reg.open("author")
+        reg.unpublish(token)
+        assert read_status(reg.open("author"))["state"] == "unpublished"

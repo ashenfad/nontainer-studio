@@ -200,6 +200,7 @@ def test_schedule_simulation_taught_only_with_local_commands():
             assert b"ws-app-cron --help" in guide and b"ws-app-cron simulate" in guide
             ref = files["building-apps/host/references/schedules.md"]
             assert b"once per minute" in ref and b"ws-app-cron test ID --next" in ref
+            assert b"ws-app-cron status ID" in ref and b"ws-app-cron status ID" in guide
         assert b"chat reminders" in guide
         assert (b"require the local executor" in guide) is not local
         assert (b"There is no `node`" in guide) is local

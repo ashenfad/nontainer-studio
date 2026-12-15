@@ -9,6 +9,7 @@ import threading
 import time
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 from nontainer.apps import (
@@ -445,3 +446,73 @@ def status(entry, view, *, deferred=None, discovery=None):
             )
         )
     return result
+
+
+def author_status(report, name, *, scheduled, draft_differs):
+    """One job from View runs, with UTC times suitable for terminal use."""
+    row = next((r for r in report["schedules"] if r["id"] == name), {})
+    enabled = report["enabled"]
+    if not scheduled:
+        state = "no_schedule_file"
+    elif not enabled:
+        state = "disabled"
+    elif report["discovering"]:
+        state = "discovering"
+    elif report["discovery_error"]:
+        state = "discovery_failed"
+    elif row.get("error"):
+        state = "invalid"
+    elif row.get("hold"):
+        state = "paused"
+    elif row.get("running"):
+        state = "running"
+    elif row.get("deferred"):
+        state = "deferred"
+    elif row.get("next_due") is not None:
+        state = "scheduled"
+    elif row.get("at") is not None:
+        state = "finished"
+    else:
+        state = "unknown_id"
+
+    def utc(timestamp):
+        if timestamp is not None:
+            return (
+                datetime.fromtimestamp(timestamp, UTC)
+                .isoformat()
+                .replace("+00:00", "Z")
+            )
+
+    def times(record):
+        if record:
+            return {
+                k: utc(v) if k in ("due", "started", "finished", "since") else v
+                for k, v in record.items()
+            }
+
+    # A failed or pending discovery preserves the previous version's
+    # definitions. Only attribute validated timing and errors to this one.
+    current = (
+        scheduled
+        and enabled
+        and not report["discovering"]
+        and not report["discovery_error"]
+    )
+    return dict(
+        id=name,
+        state=state,
+        version=report["version"],
+        draft_differs=draft_differs,
+        enabled=enabled,
+        discovery_error=report["discovery_error"],
+        every=row.get("every") if current else None,
+        cron=row.get("cron") if current else None,
+        tz=row.get("tz") if current else None,
+        at=utc(row.get("at")) if current else None,
+        error=row.get("error") if current else None,
+        hold=row.get("hold"),
+        next_due=utc(row.get("next_due")) if current else None,
+        deferred=times(row.get("deferred")) if current else None,
+        running=times(row.get("running")),
+        last=times(row.get("last")),
+    )

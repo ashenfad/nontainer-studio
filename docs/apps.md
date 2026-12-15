@@ -323,3 +323,27 @@ The schedules response includes per-ID `stats`, `deferred.since` (Unix
 seconds when first observed waiting), the encoded `claim_bytes` count
 and `discovery` diagnostics for this watch. Durations are in seconds.
 Discovery retry counters reset when the server replaces the watch.
+
+
+### Checking a published job from the authoring session
+
+Run `ws-app-cron status tick` in the local terminal. Replace `tick` with
+one schedule ID. The command reads the same snapshot as **View runs**.
+It never runs discovery, dispatches a POST or changes activation. There
+is no app selector. A fork sharing the same database has its own
+publication scope.
+
+The JSON response includes `id`, `state`, `version`, `enabled` and
+`draft_differs`. An unpublished draft returns `unpublished` with null
+version and comparison. Otherwise the comparison uses the served
+version, even after rollback, and includes staged edits to app files
+and browser exports. Authoring logs and screenshots are excluded.
+
+For a publication, check `state` before interpreting the timing fields.
+A disabled app, pending discovery or discovery error can leave the job
+definition unknown. After discovery, an absent ID returns `unknown_id`.
+Look for `invalid` with `error`, `paused` with `hold`, or `deferred`
+with its reason and waiting slot. A scheduled job can have a failed
+`last` result. Check that record's own version. `next_due` is the next
+nominal time. Times use ISO 8601 UTC. A busy registry can return a
+temporary error, in which case retry the read.

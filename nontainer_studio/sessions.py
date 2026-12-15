@@ -1169,6 +1169,9 @@ class Registry(
             simulation_profile(self._python_config),
             min_interval=LIVE_MIN_INTERVAL,
             test_min_interval=TEST_MIN_INTERVAL,
+            live_status=lambda caller, job: self._live_schedule_status(
+                name, ws, caller, job
+            ),
         )
         wsgit = self._wsgit(ws)
         log_dir = self._store.path / "events"
