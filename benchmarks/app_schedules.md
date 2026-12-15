@@ -164,3 +164,45 @@ time. As before, the measurement window includes startup and visitor
 requests begin after initial discovery. The fixed-time tests separately
 force five jobs to compete for two slots on each of five polls, with
 every ID due again on every poll. Each ID must commit twice in each layout.
+
+## Shared start budget
+
+Studio still requires one minute for live intervals. These disposable
+69-second runs lower the floor to ten seconds and publish ten fast
+definitions alongside one minute job. A visitor requests the counter
+once a second when the previous request has finished. All cases use
+two POST workers and the same shared budget of one start per second
+with a burst of two.
+
+| Case | Rejected IDs | Fast writes | Minute admission lag, s | Fast admission p95, s | Visitor p95, ms | Due reads | Idle reads |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| limited | 9 | 6 | 1.55 | 1.55 | 709.79 | 6 | 6 |
+| split | 0 | 49 | 2.45 | 8.93 | 846.46 | 63 | 5 |
+| aligned | 0 | 54 | 1.56 | 9.89 | 747.96 | 36 | 0 |
+
+- `limited` keeps the one-fast-interval quota on a shared deployment.
+  The accepted interval has six nominal slots. Each excess ID has its
+  own error. The minute job remains eligible.
+- `split` publishes the fast jobs in separate apps. All 60 fast slots
+  compete for the same allowance.
+- `aligned` raises the quota to ten on one deployment to test contention
+  among IDs. Only the benchmark changes the quota.
+
+The [raw samples](app_schedules_budget.jsonl) show no duplicate slots,
+unmatched writes or visitor errors. Each case has just one minute slot.
+The measurement run preceded two final SDK fixes for sub-second polling
+between refills and settlement racing an overlap check. Fixed-time SDK
+tests cover those cases. These samples cannot establish a production
+minimum or a minute-job p95.
+
+Reads count reconciliations after initial discovery. An idle read had
+no due candidate at reconciliation time. These windows are shorter than
+periodic refresh, the handlers write once per POST and visitors only read.
+The limited case observed six idle reads for seven writes. A data-version
+change may represent multiple commits and may coincide with a due read.
+A real handler can change schedule definitions, so Studio continues to
+monitor SQLite commits.
+
+```sh
+PYTHONPATH=. python benchmarks/app_schedules.py --case limited --case split --case aligned
+```

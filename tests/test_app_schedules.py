@@ -501,3 +501,39 @@ def test_claimed_interval_slot_and_hole_after_restart_and_version_switch(tmp_pat
             assert status["schedules"][0]["next_due"] is None
         assert len(session.db.query("SELECT DISTINCT fire FROM writes")) == 7
         assert len(session.db.query("SELECT * FROM writes")) == 7
+
+
+def test_dense_one_shots_share_rate_limit_and_report_unclaimed_wait(tmp_path):
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        now = int(time.time()) + 1
+        for i in range(4):
+            session.db.execute(
+                "INSERT INTO reminders VALUES (?, ?)",
+                (str(i), datetime.fromtimestamp(now, UTC).isoformat()),
+            )
+        token = reg.publish("author")["token"]
+        reg.app_schedule_status(token, "enable")
+        host = reg.app_schedules
+        assert len(host.tick(now)) == 2
+        host.clock.drain()
+        assert not host.tick(now + 0.5)
+        rows = reg.app_schedule_status(token)["schedules"]
+        assert [r["deferred"] for r in rows] == [
+            None,
+            None,
+            {"due": now, "reason": "rate_limit"},
+            {"due": now, "reason": "rate_limit"},
+        ]
+        held = reg.app_schedule_status(token, "pause", "2")
+        assert held["schedules"][2]["deferred"] is None
+        assert [r.id for r in host.tick(now + 1)] == ["3"]
+        host.clock.drain()
+        reg.app_schedule_status(token, "resume", "2")
+        assert [r.id for r in host.tick(now + 2)] == ["2"]
+        host.clock.drain()
+        assert all(
+            not r["deferred"] for r in reg.app_schedule_status(token)["schedules"]
+        )
+        assert len(session.db.query("SELECT * FROM writes")) == 4

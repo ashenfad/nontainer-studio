@@ -8,10 +8,16 @@ import sqlite3
 import threading
 import time
 from contextlib import ExitStack, closing, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from nontainer.apps import AppRuntime, AppScheduleClock, AppScheduleRegistry, AppsConfig
+from nontainer.apps import (
+    AppRuntime,
+    AppScheduleBudget,
+    AppScheduleClock,
+    AppScheduleRegistry,
+    AppsConfig,
+)
 from nontainer.schedule_specs import format_duration
 
 from .session import Db
@@ -205,7 +211,7 @@ class AppSchedules:
     def __init__(self, studio):
         self.studio = studio
         self.registry = AppScheduleRegistry(
-            studio._store, min_interval=LIVE_MIN_INTERVAL
+            studio._store, min_interval=LIVE_MIN_INTERVAL, max_fast_intervals=1
         )
         self.clock = AppScheduleClock(
             self.registry,
@@ -213,6 +219,7 @@ class AppSchedules:
             max_workers=2,
             max_discoveries=2,
             discovery_workers=2,
+            budget=AppScheduleBudget(starts_per_second=1, burst=2),
         )
         # The manifest owner updates desired under Studio's lock. Only the
         # polling thread opens, replaces and retires the dedicated runtimes.
@@ -356,7 +363,7 @@ def schedule_names(view):
     return set().union(view.schedules, view.errors, view.running, view.holds)
 
 
-def status(entry, view):
+def status(entry, view, *, deferred=None):
     now = time.time()
     result = dict(
         enabled=False,
@@ -413,6 +420,9 @@ def status(entry, view):
                 at=spec and spec.at,
                 tz=spec and spec.tz,
                 next_due=due,
+                deferred=asdict(deferred[name])
+                if deferred and name in deferred
+                else None,
                 hold=view.holds.get(name),
                 error=view.errors.get(name),
                 running=_run_row(run) if run else None,

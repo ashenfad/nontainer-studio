@@ -9,7 +9,7 @@ authors = [
 ]
 requires-python = ">=3.11"
 dependencies = [
-    "nontainer[agno,apps] @ git+https://github.com/ashenfad/nontainer.git@44789ffe04a1fbbb686565ea3ef61ea7d36ca3c5",
+    "nontainer[agno,apps] @ git+https://github.com/ashenfad/nontainer.git@a20d604ff96d1c5dc85fd0c940e138a20a050c49",
     # A turn that hits a provider error resumes in place through agno
     # 3's continue of an errored run; agno 2 has no such path, and the
     # nontainer extra alone only guarantees agno 2.1.
