@@ -88,6 +88,81 @@ def test_failed_open_releases_captured_providers(registry, monkeypatch):
     assert not any("@store/commons/" in ref for ref in registry._store._branches())
 
 
+def test_hidden_memory_watch_delivers_once_per_change_without_waking(registry):
+    memory = registry.open(".memory")
+    reader = registry.open("reader")
+
+    def write(text):
+        memory.ws.files.write("shared/memory/ABOUT.md", "Preferences")
+        memory.ws.files.write("shared/memory/MEMORY.md", text)
+        memory.ws.commit()
+
+    def ask():
+        reader.turn_lock.acquire()
+        asyncio.run(turns._run_turn(reader, "!text Ready.", registry))
+        return loops.sent(reader)
+
+    write("Use UTC")
+    terminal(reader, "ws-watch add /commons/memory/MEMORY.md")
+    assert not registry.may_wake(reader)
+    reader.turn_lock.acquire()
+    asyncio.run(turns._run_turn(reader, None, registry))
+    assert not reader.events
+    assert ask().count("Use UTC") == 1
+    assert "ws-watch" not in ask()
+    write("Use local time")
+    write("Use Pacific time")
+    assert not registry.may_wake(reader)
+    prompt = ask()
+    assert "-Use UTC" in prompt and "+Use Pacific time" in prompt
+    assert "Use local time" not in prompt
+    assert "ws-watch" not in ask()
+
+
+def test_watch_receipt_tracks_the_opening_across_resumes(registry, monkeypatch):
+    memory = registry.open(".memory")
+    reader = registry.open("reader")
+    memory.ws.files.write("shared/memory/ABOUT.md", "Preferences")
+
+    def write(text):
+        memory.ws.files.write("shared/memory/MEMORY.md", text)
+        memory.ws.commit()
+
+    def ask(message):
+        reader.turn_lock.acquire()
+        asyncio.run(turns._run_turn(reader, message, registry))
+        return loops.sent(reader)
+
+    write("First baseline")
+    terminal(reader, "ws-watch add /commons/memory/MEMORY.md")
+    resume = reader.driver.resume
+    attempts = []
+
+    def changed_during_retry(run_id):
+        attempts.append(run_id)
+        write("Updated during retry")
+        return resume(run_id)
+
+    monkeypatch.setattr(reader.driver, "resume", changed_during_retry)
+    prompt = ask("!fail overloaded\n!text Recovered.")
+    assert len(attempts) == 1
+    assert loops.stored_runs(reader)[-1].status == "completed"
+    assert prompt.count("First baseline") == 1
+    assert "Updated during retry" not in prompt
+    prompt = ask("!text Ready.")
+    assert "-First baseline" in prompt and "+Updated during retry" in prompt
+    assert "ws-watch" not in ask("!text Ready.")
+
+    # Exhausting the retry budget must leave the previous receipt intact.
+    monkeypatch.setattr(reader.driver, "resume", resume)
+    write("Failed attempt")
+    ask("!fail offline\n" * (len(turns.RESUME_BACKOFFS) + 1) + "!text Unreachable.")
+    assert any(e["type"] == "error" for e in reader.events)
+    prompt = ask("!text Back.")
+    assert "-Updated during retry" in prompt and "+Failed attempt" in prompt
+    assert "ws-watch" not in ask("!text Ready.")
+
+
 def test_installed_library_and_passive_update(registry):
     owner = registry.open("owner")
     reader = registry.open("reader")

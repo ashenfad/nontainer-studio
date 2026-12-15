@@ -18,6 +18,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator
+from contextlib import nullcontext
 from typing import Any
 
 from nontainer.adapters.render import artifact_kind, parse_artifacts_note
@@ -35,6 +36,7 @@ from nontainer.turns import (
     TurnEvent,
     Usage,
 )
+from nontainer.wswatch import watch_opening
 
 from . import delegates
 from .config import _delegate_wakes, tasks_enabled
@@ -611,15 +613,20 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
                     scheduled_attempt = attempt
                 elif scheduled:
                     session.inbox.settle(attempt=attempt)
-            if scheduled_attempt is None:
-                ran = await _one_turn(session, message, registry, from_queue, reports)
-            else:
+            # Watch notes can accompany a turn, never cause one. Bind the
+            # same changes to the prompt and the driver's successful commit.
+            opening = (
+                watch_opening(session.ws)
+                if message is not None or reports
+                else nullcontext([])
+            )
+            with opening as changes:
                 ran = await _one_turn(
                     session,
                     message,
                     registry,
                     from_queue,
-                    reports,
+                    [*reports, *changes],
                     scheduled_attempt=scheduled_attempt,
                 )
             if ran is False:

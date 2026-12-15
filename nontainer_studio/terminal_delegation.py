@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from nontainer import Answer, Job, Workspace
-from nontainer.adapters.wssessions import scheduled_sessions
+from nontainer.adapters.wssessions import SessionDirectory, scheduled_sessions
 from nontainer.errors import SessionsError
 from nontainer.sessions import Sessions
 from nontainer.wsverb import FerrySpec, tag
@@ -42,12 +42,12 @@ class TerminalSessions(Sessions):
         self._fire_lock = threading.Lock()
 
     @contextmanager
-    def scheduled(self, fire_id: str):
+    def scheduled(self, fire_id: str, directory: SessionDirectory | None):
         """Use the resident helper, with a separate budget per live fire."""
         with self._fire_lock:
             self._remaining[fire_id] = self.fire_limit
         try:
-            yield scheduled_sessions(self)
+            yield scheduled_sessions(self, session_directory=directory)
         finally:
             with self._fire_lock:
                 self._remaining.pop(fire_id, None)

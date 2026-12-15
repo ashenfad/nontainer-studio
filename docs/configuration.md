@@ -5,6 +5,15 @@ decides. A `.env` file next to where you launch is loaded at startup and
 the real environment always wins, so `KEY=VALUE` lines there are
 defaults rather than overrides — see `.env.example`.
 
+## Local curator experiment
+
+This branch needs the matching local Nontainer checkout with dot IDs,
+session discovery and watches. After `uv sync --extra dev`, use
+`uv pip install --no-deps -e /path/to/nontainer` and start the editable
+environment directly, for example with
+`NONTAINER_STUDIO_DIRECTORY=on NONTAINER_STUDIO_COMMONS=on .venv/bin/nontainer-studio`.
+Studio does not create a curator or schedule any model work automatically.
+
 ## Model and providers
 
 | name | default | what it does |
@@ -221,11 +230,12 @@ negative value falls back to 0.
 |---|---|---|
 | `NONTAINER_STUDIO_WSGIT` | off | gives the agent the `ws-git` terminal verb |
 | `NONTAINER_STUDIO_SESSIONS` | off | `on` offers `ws-sessions` in the terminal. Set `tool` for the dedicated `sessions` tool. Both enable `ws-git` |
+| `NONTAINER_STUDIO_DIRECTORY` | follows terminal delegation | gives top-level sessions and their schedules read-only access to `ws-sessions directory` |
 | `NONTAINER_STUDIO_COMMONS` | off | [share committed contributions](#commons) on the local executor |
 
 The flags above accept `1`, `true`, `yes` or `on` in any case. Only
-`NONTAINER_STUDIO_SESSIONS` also accepts `terminal` (same as `on`) and `tool`. Other values,
-including unset, leave the flag off.
+`NONTAINER_STUDIO_SESSIONS` also accepts `terminal` (same as `on`) and `tool`. Other values
+leave the flag off. An unset directory flag follows terminal delegation.
 
 `ws-git` is the agent's own git over its session — status, commit, log,
 diff, branch, merge, checkout. It is off for now while the app-building
@@ -241,6 +251,22 @@ Restart Studio to apply the setting. Earlier conversations
 keep their history. With delegation disabled, Studio still builds the
 helper for retention and the delegates listing. `NONTAINER_STUDIO_WSGIT`
 by itself enables versioning without delegation.
+
+Set `NONTAINER_STUDIO_DIRECTORY=on` to enable discovery without granting
+delegation or versioning. Set it to `off` to withhold this command even with
+terminal delegation enabled. `ws-sessions directory --jsonl` lists the
+top-level sessions in this Studio store, including user forks and hidden
+sessions. Each row carries the ID, title, description, commit and an activity
+token for detecting changes in the conversation's run IDs. Workspace
+schedules can read this directory even with scheduled delegation off.
+With terminal delegation, `ws-sessions list` still reports the caller's own delegate jobs.
+
+A leading dot on a session ID, as in `.memory`, hides its row by default.
+Use **Show hidden** in the session rail to inspect it. The browser remembers
+this preference. A direct link can still open the session and its row stays
+visible while selected. Hiding a session has no effect on permissions,
+schedules, Commons or the API. The normal **New** button creates visible
+sessions.
 
 **Unattended delegation is a separate opt-in.** With terminal delegation
 enabled, set `NONTAINER_STUDIO_SCHEDULED_SESSIONS=1` to allow every workspace
@@ -261,6 +287,11 @@ is the boundary.
 
 Start Studio with `NONTAINER_STUDIO_COMMONS=on uv run nontainer-studio`.
 Both Agno and agex use the existing terminal on the local executor.
+Use `ws-watch add /commons/memory/MEMORY.md` to follow a shared note. The first
+preview and later changes arrive with the next turn on either loop. They
+never start a turn. Use `ws-watch ls` for the stable source path and
+`ws-watch rm PATH` to stop following it.
+
 Dud and Dud VM leave Commons off. No delegation or `ws-git` setting is
 required. Before enabling it on an existing store, check for these paths.
 

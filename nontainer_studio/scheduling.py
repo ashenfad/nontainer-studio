@@ -8,9 +8,11 @@ import threading
 from contextlib import contextmanager
 from dataclasses import asdict
 
+from nontainer.adapters.wssessions import scheduled_directory
 from nontainer.schedule_fires import kill_fires, run_fire
 from nontainer.scheduler import Scheduler
 
+from .config import directory_enabled
 from .terminal_delegation import TerminalSessions
 from .turns import RESERVED_RETRY, watch_reports
 
@@ -74,9 +76,14 @@ class StudioSchedules:
         try:
             with self.registry.schedule_session(name) as session:
                 helper = session.delegates
+                directory = (
+                    self.registry.session_directory if directory_enabled() else None
+                )
                 if isinstance(helper, TerminalSessions) and helper.fire_limit:
-                    with helper.scheduled(fire.id) as grant:
+                    with helper.scheduled(fire.id, directory) as grant:
                         yield grant
+                elif directory is not None:
+                    yield scheduled_directory(session.ws, directory)
                 else:
                     yield session.ws
         finally:

@@ -55,6 +55,7 @@ from nontainer import (
 from nontainer.adapters.agno import WorkspaceTools
 from nontainer.adapters.agno_db import KvgitStoreDb
 from nontainer.adapters.tools import Toolset
+from nontainer.adapters.wssessions import SessionPeer
 from nontainer.apps import AppRuntime, AppsConfig, enable_apps, register_schedule_test
 from nontainer.commons import Commons
 from nontainer.errors import SessionIdError
@@ -85,6 +86,7 @@ from .config import (
     apps_config,
     commons_enabled,
     detach_setting,
+    directory_enabled,
     executor_runs_commands,
     loop_choice,
     scheduled_delegate_limit,
@@ -924,6 +926,19 @@ class Registry(
             warm_view_workers=_view_workers(),
         )
 
+    def session_directory(self) -> list[SessionPeer]:
+        """All top-level sessions, including hidden ones, in one manifest read."""
+        manifest = self._manifest()
+        names = manifest["sessions"].keys() - manifest["delegates"].keys()
+        return [
+            SessionPeer(
+                name,
+                title=self.title_of(name, manifest),
+                description=self.description_of(name, manifest),
+            )
+            for name in sorted(names)
+        ]
+
     def _commons_sessions(self) -> set[str]:
         """Read a single manifest snapshot lazily, without opening peers.
 
@@ -1286,6 +1301,7 @@ class Registry(
         # the record the studio wrote when it opened one, which is
         # written before the open that builds this.
         delegate = self.is_delegate(name)
+        directory = directory_enabled() and not delegate and not scheduled_child
         tool_calls = self.delegate_tool_calls if delegate else 0
         if scheduled_child and not tool_calls:
             # Keep unattended turns bounded even with the interactive cap off.
@@ -1314,6 +1330,12 @@ class Registry(
                 + _versioning_primer(wsgit)
                 + _unit_test_primer(ws)
                 + (
+                    "\n\nUse `ws-sessions directory --jsonl` for top-level session "
+                    "descriptions and activity, including in workspace schedules."
+                    if directory
+                    else ""
+                )
+                + (
                     TERMINAL_DELEGATION
                     + _scheduled_delegation_primer(delegates.fire_limit)
                     if terminal
@@ -1336,6 +1358,7 @@ class Registry(
             vision=providers.supports_vision(spec_model),
             python_primer=_python_primer(),
             terminal_delegation=terminal,
+            session_directory=self.session_directory if directory else None,
             sessions_tool=self._sessions_tool(name, delegates)
             if delegation and not terminal
             else None,

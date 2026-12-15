@@ -202,6 +202,24 @@ def test_closed_session_schedule_lands_and_releases(studio, wake):
     assert registry.get("remind") is None
 
 
+def test_closed_reader_includes_watch_on_a_scheduled_turn(studio, monkeypatch):
+    _, registry = studio
+    monkeypatch.setenv("NONTAINER_STUDIO_COMMONS", "on")
+    memory = registry.open(".memory")
+    memory.ws.files.write("shared/memory/ABOUT.md", "User preferences")
+    memory.ws.files.write("shared/memory/MEMORY.md", "Dates in ISO format")
+    memory.ws.commit()
+    reader = registry.open("remind")
+    assert reader.ws.terminal("ws-watch add /commons/memory/MEMORY.md")
+    _seed_closed_schedule(registry, "remind", "ws-wake 'Check the report'")
+
+    events = _scheduled_events(registry, "remind", done=1)
+    assert sum(e["type"] == "wake" for e in events) == 1
+    reports = [e["text"] for e in events if e["type"] == "report"]
+    assert sum("Dates in ISO format" in text for text in reports) == 1
+    assert any("Check the report" in text for text in reports)
+
+
 def test_a_request_makes_a_clock_opened_session_resident(studio):
     client, registry = studio
     registry.open("remind")

@@ -16,6 +16,19 @@
     let { active, activeApp, onSwitch, onCreate, onDelete, onFork, onOpenApp } =
         $props()
 
+    // Only the rail filters names. Deep links, status, and app origins
+    // still resolve through the complete session list.
+    let showHidden = $state(localStorage.getItem('nts.showHidden') === '1')
+    const hasHidden = $derived(rail.sessions.some((s) => s.name.startsWith('.')))
+    const visible = $derived(rail.sessions.filter((s) =>
+        showHidden || s.name === active || !s.name.startsWith('.')
+    ))
+
+    function toggleHidden() {
+        showHidden = !showHidden
+        localStorage.setItem('nts.showHidden', showHidden ? '1' : '0')
+    }
+
     // An app's origin session may be deleted — the app is not. That is
     // why this list is store-wide and why the row says so: those apps
     // are reachable from no session's own panel.
@@ -148,9 +161,19 @@
 
 <nav class="rail">
     <div class="brand">nontainer<span>-studio</span></div>
-    <div class="rail-title">sessions</div>
+    <div class="rail-title">
+        sessions
+        {#if hasHidden}
+            <button
+                class="hidden-toggle"
+                aria-label="Show hidden sessions"
+                aria-pressed={showHidden}
+                onclick={toggleHidden}
+            >{showHidden ? 'Hide' : 'Show hidden'}</button>
+        {/if}
+    </div>
     <div class="items">
-        {#each rail.sessions as s (s.name)}
+        {#each visible as s (s.name)}
             <div
                 class="row"
                 class:active={s.name === active}
@@ -201,7 +224,7 @@
                                   : ''}
                         ></span>
                         <span class="name" title="{s.title} (double-click to rename)"
-                            >{s.title}</span
+                            >{s.name.startsWith('.') && s.title === DEFAULT_TITLE ? s.name : s.title}</span
                         >
                     </button>
                     <!-- The row's actions, over the end of the title
@@ -384,11 +407,26 @@
         color: var(--accent);
     }
     .rail-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
         font-size: 0.65rem;
         text-transform: uppercase;
         letter-spacing: 0.08em;
         color: var(--text-muted);
         padding: 0.8rem 1rem 0.3rem;
+    }
+    .hidden-toggle {
+        background: none;
+        border: none;
+        padding: 0;
+        font-size: 0.72rem;
+        color: var(--text-muted);
+        cursor: pointer;
+    }
+    .hidden-toggle:hover,
+    .hidden-toggle[aria-pressed='true'] {
+        color: var(--accent);
     }
     .apps {
         overflow-y: auto;

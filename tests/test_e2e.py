@@ -1241,6 +1241,45 @@ def test_preview_app_json_post_passes_cors_preflight(page, server):
     expect(frame.locator("#out")).to_have_text("echo:pong", timeout=15000)
 
 
+def test_hidden_sessions_are_opt_in_but_can_be_inspected(page, server):
+    for name in ("e2e-regular", ".memory"):
+        req = urllib.request.Request(
+            f"{server}/api/sessions",
+            data=json.dumps({"name": name}).encode(),
+            headers={"content-type": "application/json"},
+        )
+        # The first Agno workspace can cold-load the full data stack.
+        with urllib.request.urlopen(req, timeout=45) as response:
+            assert response.status == 200
+    _title(server, ".memory", "Memory curator")
+    page.goto(server)
+    expect(page).to_have_url(re.compile(r"[?]session=e2e-regular$"))
+    toggle = page.get_by_role("button", name="Show hidden sessions")
+    row = page.locator(".rail .row", has_text="Memory curator")
+    expect(toggle).to_be_visible()
+    expect(row).to_have_count(0)
+    toggle.click()
+    row.locator(".item").click()
+    expect(page).to_have_url(re.compile(r"[?]session=\.memory$"))
+    _send(page, "!text The calendar was reviewed.")
+    expect(page.locator(".agent-msg .bubble").last).to_contain_text(
+        "The calendar was reviewed.", timeout=15000
+    )
+    page.reload()
+    expect(toggle).to_have_attribute("aria-pressed", "true")
+    toggle.click()
+    page.goto(f"{server}/?session=e2e-regular")
+    expect(toggle).to_have_attribute("aria-pressed", "false")
+    expect(row).to_have_count(0)
+    page.goto(f"{server}/?session=.memory")
+    expect(toggle).to_have_attribute("aria-pressed", "false")
+    expect(row).to_be_visible()
+    expect(page.locator(".agent-msg .bubble").last).to_contain_text(
+        "The calendar was reviewed."
+    )
+    _delete(server, ".memory")
+
+
 def test_delete_session_from_rail(page, server):
     page.goto(f"{server}/?session=e2e-del1")
     _send(page, "!text del1 alive")

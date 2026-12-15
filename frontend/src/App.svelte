@@ -221,7 +221,13 @@
             activeApp = null
     })
 
-    // Bootstrap: no ?session= means adopt the newest session, or mint the
+    // The starting session is always a regular one. A direct link can
+    // still open a hidden session, even when the rail filters it out.
+    async function defaultSession() {
+        return rail.sessions.find((s) => !s.name.startsWith('.'))?.name ?? (await createSession())
+    }
+
+    // Bootstrap: no ?session= means adopt the newest visible session, or mint the
     // very first one on a fresh install. Runs once — setting `active`
     // re-enters and returns early.
     $effect(() => {
@@ -230,7 +236,7 @@
             try {
                 bootstrapError = null
                 await refreshSessions()
-                switchTo(rail.sessions[0]?.name ?? (await createSession()))
+                switchTo(await defaultSession())
             } catch (e) {
                 // Nothing to report INTO yet — no session means no
                 // message list — so the shell itself has to say it.
@@ -302,7 +308,7 @@
             // wearing a deleted delegate's name.
             history.replaceState(null, '', location.pathname)
             try {
-                switchTo(rail.sessions[0]?.name ?? (await createSession()))
+                switchTo(await defaultSession())
             } catch (e) {
                 // The delete succeeded and the fallback didn't, so there
                 // is no active session left to report into — the same
