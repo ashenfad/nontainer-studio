@@ -6,6 +6,7 @@ from contextlib import closing
 
 import pytest
 from nontainer.apps import render_test_app
+from nontainer.apps.schedules import AppSchedule
 from nontainer.skills import frontmatter
 
 from nontainer_studio.sessions import Registry
@@ -60,6 +61,26 @@ def test_headless_catalog(author):
         assert "POST _rollup (test) 200" in report
     assert db.query("SELECT * FROM catalog_daily") == [("2030-01-01", 2)]
     assert ws.head == head
+
+
+def test_inspect_then_simulate_next_catalog_run(author, monkeypatch):
+    ws = author.ws
+    help_text = terminal(ws, "ws-app-cron --help")
+    if not hasattr(AppSchedule, "next_after"):
+        pytest.skip("nontainer 0.29.0 only supports explicit due times")
+    assert "ws-app-cron next" in help_text and "one minute" in help_text
+    assert "test environment: test" in help_text
+    # Freeze only the draft command's reference instant, before the seeded rollup.
+    monkeypatch.setattr("nontainer.apps.simulation.time", lambda: 1893542400)
+    copy_example(ws, "catalog")
+    db = ws.runtime.python_config.host_objects["testdb"]
+    db.execute("DELETE FROM catalog_daily")
+    preview = terminal(ws, "ws-app-cron next catalog -n 2")
+    assert preview.splitlines()[1:] == ["2030-01-02T02:00:00Z", "2030-01-03T02:00:00Z"]
+    assert not db.query("SELECT * FROM catalog_daily")
+    report = terminal(ws, "ws-app-cron test catalog --next")
+    assert "2030-01-02T02:00:00Z" in report and "POST _rollup (test) 200" in report
+    assert db.query("SELECT * FROM catalog_daily") == [("2030-01-01", 2)]
 
 
 def test_reminder_editor(author):
@@ -179,6 +200,9 @@ def test_schedule_simulation_taught_only_with_local_commands():
         if local:
             assert b"Headless jobs skip page checks" in guide
             assert b"run both checks" in guide
+            assert b"ws-app-cron --help" in guide
+            ref = files["building-apps/host/references/schedules.md"]
+            assert b"once per minute" in ref and b"ws-app-cron test ID --next" in ref
         assert b"chat reminders" in guide
         assert (b"require the local executor" in guide) is not local
         assert (b"There is no `node`" in guide) is local

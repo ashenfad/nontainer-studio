@@ -205,12 +205,14 @@ def test_http_controls_and_private_routes(tmp_path):
             time.sleep(0.1)
         assert rows[0]["error"]
         assert rows[1]["next_due"] > time.time()
-        assert client.post(url + "/daily/pause", json={}).json()["schedules"][1]["hold"]
-        assert not client.post(url + "/daily/resume", json={}).json()["schedules"][1][
-            "hold"
-        ]
+        paused = client.post(url + "/daily/pause", json={}).json()["schedules"][1]
+        assert paused["hold"] and paused["next_due"] is None
+        resumed = client.post(url + "/daily/resume", json={}).json()["schedules"][1]
+        assert not resumed["hold"] and resumed["next_due"] > time.time()
         assert client.post(url + "/missing/pause", json={}).status_code == 404
-        assert not client.post(url + "/disable", json={}).json()["enabled"]
+        disabled = client.post(url + "/disable", json={}).json()
+        assert not disabled["enabled"]
+        assert all(row["next_due"] is None for row in disabled["schedules"])
 
 
 def test_cold_dud_host_suspends_instead_of_weakening_deadlines(tmp_path, monkeypatch):

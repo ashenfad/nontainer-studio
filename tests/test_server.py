@@ -6799,8 +6799,17 @@ def post(req):
     assert calendar.db.query("SELECT * FROM bookings") == [("Ada",)]
 
 
-def test_scheduled_app_in_a_terminal_call(scripted):
+@pytest.mark.parametrize("use_next", [False, True])
+def test_scheduled_app_in_a_terminal_call(scripted, monkeypatch, use_next):
     """The simulation sees the active call's staged tree and the session testdb."""
+    command = "ws-app-cron test catalog 2030-01-02T02:00Z"
+    if use_next:
+        from nontainer.apps.schedules import AppSchedule
+
+        if not hasattr(AppSchedule, "next_after"):
+            pytest.skip("nontainer 0.29.0 only supports explicit due times")
+        monkeypatch.setattr("nontainer.apps.simulation.time", lambda: 1893542400)
+        command = "ws-app-cron next catalog -n 1 && ws-app-cron test catalog --next"
     client, registry = scripted
     client.post("/api/sessions", json={"name": "s1"})
     session = registry.get("s1")
@@ -6813,8 +6822,10 @@ def test_scheduled_app_in_a_terminal_call(scripted):
         "s1",
         f"mkdir -p app/api && cp {refs}/_cron.py app/api/_cron.py && "
         f"cp {refs}/_rollup.py app/api/_rollup.py && "
-        "ws-app-cron test catalog 2030-01-02T02:00Z",
+        f"{command}",
     )
+    if use_next:
+        assert "2030-01-02T02:00:00Z" in output and "draft (test)" in output
     assert "POST _rollup (test) 200" in output, output
     assert testdb.query("SELECT * FROM catalog_daily") == [("2030-01-01", 1)]
     assert not session.db.query("SELECT * FROM sqlite_master")
