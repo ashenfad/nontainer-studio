@@ -23,6 +23,7 @@ class Settings:
     cron: str
     max_sources: int
     tool_calls: int
+    wakes: int
 
 
 def settings():
@@ -42,10 +43,11 @@ def settings():
     validate_cron(cron, require_occurrence=True)
     sources = int(os.getenv("NONTAINER_STUDIO_CURATOR_MAX_SOURCES", "4"))
     calls = int(os.getenv("NONTAINER_STUDIO_CURATOR_TOOL_CALLS", "20"))
-    if min(sources, calls) < 1:
+    wakes = int(os.getenv("NONTAINER_STUDIO_CURATOR_WAKES", str(config.DEFAULT_WAKES)))
+    if min(sources, calls, wakes) < 1:
         raise ValueError("Curator limits must be positive")
     return Settings(
-        os.getenv("NONTAINER_STUDIO_CURATOR_MODEL") or None, cron, sources, calls
+        os.getenv("NONTAINER_STUDIO_CURATOR_MODEL") or None, cron, sources, calls, wakes
     )
 
 

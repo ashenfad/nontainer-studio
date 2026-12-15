@@ -26,6 +26,7 @@ from .prompts import (
 
 DEFAULT_STORE = Path.home() / ".nontainer-studio"
 DEFAULT_DELEGATE_TOOL_CALLS = 60
+DEFAULT_WAKES = 32
 
 
 def _executor_factory() -> Callable[[], Any] | None:
@@ -265,15 +266,16 @@ def _delegate_wakes() -> int:
     re-ask what failed without the human nudging it. A woken turn can
     delegate again, and that delegate's answer wakes it again, with
     nobody in the loop; the count bounds that, and every message the
-    human sends refills it. Default 10. ``0`` turns waking off: answers
-    then wait for the human's next message. Unparseable or negative
-    values fall back to the default rather than raising, matching how
-    the other settings handle a bad value.
+    human sends refills it. Default 32. ``0`` turns waking off: answers
+    then wait for the human's next message. Negative values disable
+    waking too. Unparseable values fall back to the default.
     """
     try:
-        return max(0, int(os.getenv("NONTAINER_STUDIO_DELEGATE_WAKES", "10")))
+        return max(
+            0, int(os.getenv("NONTAINER_STUDIO_DELEGATE_WAKES", str(DEFAULT_WAKES)))
+        )
     except ValueError:
-        return 10
+        return DEFAULT_WAKES
 
 
 def _flag(name: str) -> bool:

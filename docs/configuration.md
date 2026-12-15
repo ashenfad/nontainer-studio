@@ -7,11 +7,8 @@ defaults rather than overrides — see `.env.example`.
 
 ## Local curator experiment
 
-This branch needs the matching local Nontainer checkout with dot IDs,
-session discovery and watches. After `uv sync --extra dev`, use
-`uv pip install --no-deps -e /path/to/nontainer` and start the editable
-environment directly. Shared memory is off by default. To enable it on
-the local executor, run
+Shared memory is off by default. To enable it on the local executor
+after installing Studio, run
 
 ```sh
 NONTAINER_STUDIO_COMMONS=on NONTAINER_STUDIO_DIRECTORY=on \
@@ -40,11 +37,12 @@ Leave `cursors.json` and `waiting.json` to Studio.
 | `NONTAINER_STUDIO_CURATOR_CRON` | `*/5 * * * *` | Initial five-field UTC schedule, seeded once |
 | `NONTAINER_STUDIO_CURATOR_MAX_SOURCES` | 4 | Sessions per review |
 | `NONTAINER_STUDIO_CURATOR_TOOL_CALLS` | 20 | Tool calls per curator turn |
+| `NONTAINER_STUDIO_CURATOR_WAKES` | 32 | Maximum review attempts per rolling 24 hours, positive integer |
 
-Automatic reviews can cost money on both Agno and agex. They share
-Studio's normal wake budget (`NONTAINER_STUDIO_DELEGATE_WAKES`, default
-10, must be positive) and scheduled retry limits. A message to the
-curator refills the budget. Restart with `NONTAINER_STUDIO_CURATOR=off`
+Automatic reviews can cost money on both Agno and agex. The curator
+uses a [rolling allowance](#scheduled-wake-budgets) for reviews.
+Automatic wakes must be enabled (`NONTAINER_STUDIO_DELEGATE_WAKES` above
+zero). Restart with `NONTAINER_STUDIO_CURATOR=off`
 to stop automatic reviews and enrollment while keeping the workspace
 and existing watches.
 
@@ -54,6 +52,34 @@ session, run `ws-watch add --mode additions .memory:shared/memory/MEMORY.md`
 in its terminal. Remove the watch with
 `ws-watch rm .memory:shared/memory/MEMORY.md`. Removing a watch stops
 delivery to that session. The curator can still review its work.
+
+## Scheduled wake budgets
+
+By default, the curator is the only session with a rolling allowance.
+Its clock can poll every five minutes without spending a wake. When
+there is work to review, Studio records one start for the entire batch.
+A new scheduled retry spends another wake. Resuming a provider request
+inside the same turn costs no extra wake. The allowance limits turns.
+Each turn can make multiple model requests.
+
+Each start expires exactly 24 hours later. A review started at 09:15 UTC
+returns one credit at 09:15 UTC the next day. Studio keeps the timestamps
+in its session manifest. Human messages, rewinds and restarts leave the
+rolling count intact. When capacity runs out, the pending report waits
+and repeated fires from the same schedule coalesce. Studio checks again
+when capacity returns. A stopped session stays stopped until the user
+speaks.
+
+Hosts can opt other top-level sessions into this policy by passing
+`scheduled_wake_limits={"briefing": 8}` to `Registry`. This example gives
+all schedules in `briefing` a combined eight starts per rolling day.
+Delegate answers and detached calls keep their separate human-refilled
+allowance. Sessions without a rolling limit continue to use that same
+human-refilled allowance for scheduled turns too.
+
+For enrolled sessions, `GET /api/sessions/{name}/schedules` includes a
+`scheduled_wake_budget` object with `limit`, `remaining` and
+`next_eligible_at` (Unix seconds when full, otherwise `null`).
 
 ## Model and providers
 
@@ -516,7 +542,7 @@ agent's `say` calls.
 | `NONTAINER_STUDIO_DELEGATE_TTL` | `24` | hours a delegate's branch is kept after it was last asked, resumed or pinned or its last run ended, and a held or lost call's scratch session after it ended; `0` turns the sweep off |
 | `NONTAINER_STUDIO_DELEGATE_DEPTH` | `2` | how deep delegation may nest, in hops from the session a human started; `0` turns the cap off |
 | `NONTAINER_STUDIO_DELEGATE_TOOL_CALLS` | `60` | tool calls one delegate turn may spend; `0` turns the cap off |
-| `NONTAINER_STUDIO_DELEGATE_WAKES` | `10` | turns delegates' answers and calls' reports may start on an idle session before the human writes again; `0` turns waking off |
+| `NONTAINER_STUDIO_DELEGATE_WAKES` | `32` | Automatic turns before the next human message, excluding schedules with rolling limits. Set to `0` to disable waking. |
 
 All four fall back to their defaults on an unparseable value rather than
 raising, and all four are clamped at zero.
