@@ -150,6 +150,15 @@ Disable it to require another opt-in. The random deployment ID, holds,
 claims and run history survive version changes and restarts. Unpublishing
 retires the deployment permanently.
 
+Studio uses the SDK clock's built-in workers. Embedders can instead
+[submit jobs to host workers](https://github.com/ashenfad/nontainer/blob/9c84b66bc62155db19d70688bb03008f46dc0f2e/docs/app-schedule-clock.md#host-workers)
+or drive the same registry with their own clock. The deployment ID,
+published version and registry store must agree across clocks. The
+[handoff test](../tests/test_app_schedules.py) runs one occurrence on a
+host executor, then checks that Studio starts at the next slot and shows
+both outcomes. Studio's server configuration and execution limits stay
+the same.
+
 On the local executor, discovery and scheduled POSTs run on separate
 frozen workspaces under process or kernel isolation. Even with
 `NONTAINER_STUDIO_ISOLATION=none`, scheduled work uses process isolation.

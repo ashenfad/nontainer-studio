@@ -389,3 +389,78 @@ def test_published_counter_without_visitors(tmp_path):
         status = reg.app_schedule_status(token)
         assert [r["coalesced"] for r in status["history"]] == [2, 0]
         assert status["schedules"][0]["next_due"] == now + 300
+
+
+def test_host_worker_and_studio_clock_share_published_occurrences(tmp_path):
+    """An embedder can run one slot and return control to Studio's local clock."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from nontainer.apps import AppScheduleClock, AppScheduleResult, AppScheduleRun
+
+    from nontainer_studio.app_schedules import scheduled_runtime
+
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        session.ws.files.write(
+            "app/api/_cron.py",
+            'def get(): return [{"id":"send","every":"1m","route":"_send"}]',
+        )
+        token = reg.publish("author")["token"]
+        reg.app_schedule_status(token, "enable")
+        host = reg.app_schedules
+        entry = reg._manifest()["apps"][token]
+        deployment, version = entry["deployment"], entry["current"]
+        publication = reg._store.publication(entry["pub"])
+        path = reg._store.path / entry["db"]
+        now = int(time.time()) + 1
+
+        def execute(run: AppScheduleRun):
+            with scheduled_runtime(
+                publication,
+                run.version,
+                reg._python_config,
+                path,
+                host.registry,
+                hint=remote.hint(run.deployment),
+            ) as jobs:
+                response = jobs.dispatch_scheduled(
+                    run.route,
+                    id=run.id,
+                    due=datetime.fromtimestamp(run.due, UTC),
+                    fire=run.fire,
+                    body=run.body,
+                )
+                return AppScheduleResult(
+                    "ok" if 200 <= response.status < 300 else "failed"
+                )
+
+        with (
+            ThreadPoolExecutor(1) as pool,
+            scheduled_runtime(
+                publication, version, reg._python_config, path, host.registry
+            ) as reader,
+            closing(
+                AppScheduleClock(
+                    host.registry, submit=lambda run: pool.submit(execute, run)
+                )
+            ) as remote,
+        ):
+            remote.watch(deployment, version, discovery=reader)
+            assert not remote.tick(now)
+            (first,) = remote.tick(now + 60)
+            remote.drain()
+            assert reg.app_schedule_status(token)["history"][0]["state"] == "ok"
+        # A fresh Studio watch cannot replay the external worker's slot.
+        assert not host.tick(now + 60)
+        (second,) = host.tick(now + 120)
+        host.clock.drain()
+        assert session.db.query("SELECT fire FROM writes ORDER BY rowid") == [
+            (first.fire,),
+            (second.fire,),
+        ]
+        history = reg.app_schedule_status(token)["history"]
+        assert [(row["due"], row["state"]) for row in history] == [
+            (now + 120, "ok"),
+            (now + 60, "ok"),
+        ]
