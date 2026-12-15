@@ -385,6 +385,12 @@ def terminal_delegation() -> bool:
     return _flag(name) or os.getenv(name, "").strip().lower() == "terminal"
 
 
+def directory_enabled() -> bool:
+    """Read-only access can be granted or withheld regardless of delegation."""
+    name = "NONTAINER_STUDIO_DIRECTORY"
+    return _flag(name) if name in os.environ else terminal_delegation()
+
+
 def scheduled_delegate_limit() -> int:
     """Explicit host permission for terminal asks per workspace occurrence."""
     name = "NONTAINER_STUDIO_SCHEDULED_SESSIONS"

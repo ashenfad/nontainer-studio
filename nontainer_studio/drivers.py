@@ -24,6 +24,7 @@ from typing import Any, Protocol
 
 from agno.run.cancel import ais_cancelled
 from nontainer.adapters.agno import agno_images, cut_off, keep_aborted_run, tool_failed
+from nontainer.adapters.wssessions import SessionDirectory
 from nontainer.inbox import Inbox, Note, note_images, split
 from nontainer.turns import (
     Compacted,
@@ -86,6 +87,7 @@ class DriverSpec:
     ``Toolset(detach=)``, ``True`` for its grace window or a number of
     seconds for another."""
     terminal_delegation: bool = False
+    session_directory: SessionDirectory | None = None
 
 
 def call_options(spec: DriverSpec) -> dict[str, Any]:
@@ -102,6 +104,8 @@ def call_options(spec: DriverSpec) -> dict[str, Any]:
     options = {}
     if spec.terminal_delegation:
         options.update(sessions=spec.delegates, sessions_interface="terminal")
+    if spec.session_directory is not None:
+        options["session_directory"] = spec.session_directory
     return {
         **options,
         "inbox": spec.inbox,

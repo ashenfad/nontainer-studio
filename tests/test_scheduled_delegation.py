@@ -69,6 +69,47 @@ def test_both_grants_required(studio):
     assert home.ws.files.read("status") == b"ready\n"
 
 
+@pytest.mark.parametrize("grants", [("off", ""), ("tool", ""), ("on", ""), ("on", "1")])
+def test_scheduled_directory_is_independent_of_paid_delegation(
+    studio, grants, monkeypatch
+):
+    if grants[0] != "on":
+        monkeypatch.setenv("NONTAINER_STUDIO_DIRECTORY", "on")
+    client, registry = studio
+    home = registry.open("home")
+    peer = registry.open(".memory")
+    peer.ws.files.write("note", "hello")
+    peer.ws.commit()
+    define(home, "ws-sessions directory --json > peers")
+    tools = Toolset(home.ws, session_directory=registry.session_directory)
+    assert tools.terminal("ws-cron run check").is_error
+    result = client.post(URL + "/run").json()
+    assert result["state"] == "ok", result
+    row = next(
+        row
+        for row in json.loads(home.ws.files.read("peers"))
+        if row["session"] == ".memory"
+    )
+    assert row["hidden"] and row["activity"] is None
+    assert row["head"] == peer.ws.head
+    if not grants[1]:
+        for command in ("ws-sessions ask review", "ws-sessions send .memory test"):
+            define(home, command)
+            assert client.post(URL + "/run").json()["state"] == "failed"
+        assert not home.delegates.list()
+
+
+def test_scheduled_directory_can_be_withheld_even_with_paid_delegation(
+    studio, monkeypatch
+):
+    monkeypatch.setenv("NONTAINER_STUDIO_DIRECTORY", "off")
+    client, registry = studio
+    home = registry.open("home")
+    assert home.delegates.fire_limit == 1
+    define(home, "ws-sessions directory")
+    assert client.post(URL + "/run").json()["state"] == "failed"
+
+
 def test_workspace_schedule_gets_fresh_commons_but_publication_does_not(
     studio, monkeypatch
 ):

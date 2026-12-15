@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   to preview and test the next scheduled POST with SDKs that offer
   `ws-app-cron next`. View runs uses the SDK's schedule calendar.
 
+- Use **Show hidden** to inspect dot-prefixed sessions. The terminal session
+  directory supports read-only activity checks on schedules. With Commons
+  enabled, watched notes reach Agno and agex on their next turn.
+
 - Studio refreshes the generated session title and optional description in one
   call using the previous pair and recent conversation. OpenAI sessions use
   Luna for summaries by default.

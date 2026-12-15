@@ -3327,6 +3327,58 @@ def test_terminal_delegation(registry, monkeypatch, setting):
     assert registry.delegate_rows("boss")[0]["pinned"]
 
 
+@pytest.mark.parametrize("mode", ["off", "tool", "terminal"])
+def test_terminal_directory_includes_hidden_cold_peers_and_excludes_delegates(
+    registry, monkeypatch, mode
+):
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", mode)
+    monkeypatch.delenv("NONTAINER_STUDIO_WSGIT")
+    if mode != "terminal":
+        monkeypatch.setenv("NONTAINER_STUDIO_DIRECTORY", "on")
+    reader = registry.open("reader")
+    peer = registry.open(".memory")
+    _turn(peer, "!text Reviewed the calendar.")
+    registry._store_generated_title(
+        peer,
+        summaries_mod.SessionSummary("Memory", "Keeps shared notes."),
+        peer.next_seq,
+        1,
+        peer.summary_epoch,
+    )
+    fork = registry.fork(peer, conversation="fresh")
+    child = registry.open_delegate("reader", "reader.child")
+    assert "ws-sessions directory" not in loops.instructions(child)
+    denied = _turn(child, _terminal("ws-sessions directory"))
+    assert next(e for e in denied if e["type"] == "tool_end")["is_error"]
+    registry.release(".memory")
+    _turn(reader, _terminal("ws-sessions directory --jsonl > peers"))
+    rows = {
+        row["session"]: row
+        for row in map(json.loads, reader.ws.files.read("peers").splitlines())
+    }
+    assert set(rows) == {"reader", ".memory", fork.name}
+    memory = rows[".memory"]
+    assert memory["hidden"] and memory["activity"]
+    assert memory["title"] == "Memory"
+    assert memory["description"] == "Keeps shared notes."
+    assert registry.get(".memory") is None
+    if mode == "off":
+        assert not reader.wsgit and "sessions" not in loops.tool_names(reader)
+        for command in ("ws-sessions ask test", "ws-sessions send .memory test"):
+            events = _turn(reader, _terminal(command))
+            assert next(e for e in events if e["type"] == "tool_end")["is_error"]
+        assert not reader.delegates.list()
+
+
+def test_terminal_directory_can_be_disabled(registry, monkeypatch):
+    monkeypatch.setenv("NONTAINER_STUDIO_SESSIONS", "terminal")
+    monkeypatch.setenv("NONTAINER_STUDIO_DIRECTORY", "off")
+    reader = registry.open("reader")
+    assert "ws-sessions directory" not in loops.instructions(reader)
+    events = _turn(reader, _terminal("ws-sessions directory"))
+    assert next(e for e in events if e["type"] == "tool_end")["is_error"]
+
+
 @pytest.mark.parametrize("interface", ["off", "invalid", "tool"])
 def test_non_terminal_modes_withhold_delegation_commands(
     registry, monkeypatch, interface
