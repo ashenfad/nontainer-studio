@@ -11,7 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   in place of `ws-app-cron run`. The optional [Commons](docs/configuration.md#commons)
   now supports explicit service bindings and consumer lookup.
 
-- Require nontainer 0.27.0. Compose the [building-apps skill](docs/apps.md#the-app-building-skill)
+- Require nontainer 0.29.0 and, for the optional agex harness, agex 0.18.2.
+  Compose the [building-apps skill](docs/apps.md#the-app-building-skill)
   with Studio’s test database, frontend and runnable starter projects.
 
 - Enable [Commons](docs/configuration.md#commons)

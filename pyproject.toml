@@ -9,8 +9,7 @@ authors = [
 ]
 requires-python = ">=3.11"
 dependencies = [
-    # Temporary until scoped environments and services are released.
-    "nontainer[agno,apps] @ git+https://github.com/ashenfad/nontainer.git@ff4ba71f1925d681f997fc10a8b1cbba1f112596",
+    "nontainer[agno,apps]>=0.29.0",
     # A turn that hits a provider error resumes in place through agno
     # 3's continue of an errored run; agno 2 has no such path, and the
     # nontainer extra alone only guarantees agno 2.1.
@@ -38,7 +37,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # The agex loop also supplies AgexTraces for ws-git worktree add --trace.
-agex = ["agex @ git+https://github.com/ashenfad/agex.git@f4780d2a92295e8577c49bb16b16922b1e8a6f9a"]
+agex = ["agex>=0.18.2"]
 dev = [
     "ruff",
     "pytest",
@@ -48,7 +47,7 @@ dev = [
     # the browser tests; run `uv run playwright install chromium` once
     "playwright",
     # the tests drive both loops
-    "agex @ git+https://github.com/ashenfad/agex.git@f4780d2a92295e8577c49bb16b16922b1e8a6f9a",
+    "agex>=0.18.2",
     # writes a store in the disk layout nontainer 0.16 and earlier kept
     "diskcache",
 ]
@@ -68,10 +67,6 @@ nontainer-studio = "nontainer_studio.server:main"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
-
-[tool.hatch.metadata]
-# Remove with the prerelease pins above.
-allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["nontainer_studio"]

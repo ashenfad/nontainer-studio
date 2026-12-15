@@ -238,9 +238,8 @@ work in relative paths from its cwd.
 
 ## Testing the services integration locally
 
-Studio pins Nontainer and agex to exact Git commits until their
-releases. A normal sync installs the required revisions. Git and network
-access are needed the first time.
+A normal sync installs Nontainer 0.29.0 or later. The agex harness
+requires agex 0.18.2 or later.
 
 ```sh
 uv sync --extra dev --extra dud
