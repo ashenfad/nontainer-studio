@@ -128,3 +128,39 @@ The smaller document helps polling and viewing status after a day of
 regular decisions. This test excludes workers, visitor traffic and the
 time to seed history. The launch delays in the visitor workload above
 remain a separate concern. Studio still requires at least one minute.
+
+## Fair dispatch under load
+
+With two concurrent discovery reads and two POST workers, the minute job
+ran in both layouts. Every fast job reached SQLite. The earlier separate-app
+runs missed the minute job entirely and left most fast jobs with no writes.
+
+These are 69-second samples with a visitor making up to one request per
+second on the same local machine as the baseline. Each row contains just
+one minute slot. The [raw results](app_schedules_fairness.jsonl) include
+the number of writes for each ID.
+
+| Layout | Fast writes out of 60 | Minute admission lag, s | Minute write lag, s | Median poll, ms | Visitor p95, ms |
+|---|---:|---:|---:|---:|---:|
+| Shared app | 60 | 1.44 | 2.15 | 668.04 | 759.13 |
+| Separate apps | 43 | 1.81 | 2.90 | 735.86 | 1312.91 |
+
+No visitor errors, duplicate slots or unmatched writes occurred. The
+ten-second jobs still saw p95 admission lags of 8.26 and 8.52 seconds.
+In separate apps, each fast job committed four or five times. Seven slots
+were coalesced. A turn does not guarantee an on-time start. These short
+runs cannot establish a minute-job p95 or a safe production limit.
+The live floor stays at 60 seconds.
+
+Run the following in a Studio development environment with the matching SDK.
+
+```sh
+PYTHONPATH=. python benchmarks/app_schedules.py --case aligned --case split
+python -m pytest tests/test_schedule_benchmark.py
+```
+
+First discovery now spans multiple bounded ticks at a common activation
+time. As before, the measurement window includes startup and visitor
+requests begin after initial discovery. The fixed-time tests separately
+force five jobs to compete for two slots on each of five polls, with
+every ID due again on every poll. Each ID must commit twice in each layout.

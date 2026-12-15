@@ -207,7 +207,13 @@ class AppSchedules:
         self.registry = AppScheduleRegistry(
             studio._store, min_interval=LIVE_MIN_INTERVAL
         )
-        self.clock = AppScheduleClock(self.registry, refresh=300, max_workers=2)
+        self.clock = AppScheduleClock(
+            self.registry,
+            refresh=300,
+            max_workers=2,
+            max_discoveries=2,
+            discovery_workers=2,
+        )
         # The manifest owner updates desired under Studio's lock. Only the
         # polling thread opens, replaces and retires the dedicated runtimes.
         self.desired = {}

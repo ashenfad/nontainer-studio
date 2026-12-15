@@ -167,8 +167,16 @@ def measure(case, seconds, jobs, period):
             until = time.monotonic() + seconds
             # Give every definition the same first discovery time, including
             # the jobs spread across distinct publications.
-            if tick(start):
-                raise RuntimeError("interval fired at activation")
+            for _ in range(len(host.desired)):
+                if tick(start):
+                    raise RuntimeError("interval fired at activation")
+                if all(
+                    host.registry.snapshot(dep).discovery_error is None
+                    for dep in host.desired
+                ):
+                    break
+            else:
+                raise RuntimeError("incomplete first discovery")
             ready.set()
             visitors, errors = visit(client, url, until, period)
             host.stop.set()

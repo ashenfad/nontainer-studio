@@ -187,12 +187,18 @@ discovery until a supported executor is available.
   unpublish request cancellation on the next tick. Already committed
   writes survive cancellation. Use a business key or `req.cron.fire`
   for deduplication. After a crash, an unresolved run keeps its claim.
+- Each poll reads at most two deployments in parallel and makes up to
+  32 admission attempts. Deployments take turns, then IDs within each
+  deployment rotate. When both POST workers are busy, runnable jobs wait
+  without a claim. An interval uses its latest eligible slot when a
+  worker becomes available. Starting many apps can take multiple polls.
 - The clock polls once per second plus processing time. It checks
   SQLite's `data_version` for commits on other connections, including
   changes by a session, visitor or job. A visitor or job can also call
-  `cron.changed()` after a change. The clock refreshes at least every
-  five minutes plus polling and discovery time, and checks again before
-  dispatch. A short late window may expire before a refresh.
+  `cron.changed()` after a change. A refresh is eligible every five minutes
+  and the clock reads again before dispatch. After discovery fails, the
+  retry delay doubles from one second up to one minute. Repeated hints
+  coalesce during the wait. A short late window may expire before a refresh.
 
 Use `GET /api/apps/{token}/schedules` to inspect the current definitions,
 discovery errors, running jobs and latest 50 settled decisions. Timestamps

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- Check up to two scheduled apps in parallel per poll and rotate deployment and job turns. Keep the two POST workers and one-minute live interval minimum.
+
 - Use compact app schedule claims and measure status and idle clock costs after a day of decisions. Upgrade all processes sharing the store together.
 
 - Allow 32 automatic turns between human messages by default. The opt-in
