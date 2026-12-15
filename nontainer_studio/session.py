@@ -286,6 +286,8 @@ class Session:
     """The clock opened this session. A request can make it resident."""
     turns_in_flight: int = 0
     """Turn tasks still unwinding, including post-turn titles."""
+    summary_epoch: int = 0
+    """Rewinds invalidate summary requests still reading the discarded turns."""
     schedule_users: int = 0
     """Schedule workers currently holding this workspace."""
     schedule_failures: int = 0

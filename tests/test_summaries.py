@@ -6,6 +6,7 @@ the real thing — the same agno Agent the studio builds, over the same
 transcript projection the shell renders.
 """
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -149,7 +150,7 @@ def test_a_long_tool_argument_is_a_preview():
 
 def test_an_empty_transcript_asks_no_model(scripted_model):
     model = scripted_model("never asked")
-    assert summaries.generate_title("dummy", "") is None
+    assert summaries.generate_session_summary("dummy", "") is None
     assert summaries.generate_description("dummy", "   ") is None
     assert model.asked == []
 
@@ -157,21 +158,52 @@ def test_an_empty_transcript_asks_no_model(scripted_model):
 # -- what comes back ---------------------------------------------------------
 
 
-def test_generate_title_reads_the_transcript(scripted_model):
-    model = scripted_model("Revenue dashboard")
-    assert summaries.generate_title("dummy", "user: chart it") == "Revenue dashboard"
-    assert "user: chart it" in model.asked[0]
+def test_refresh_includes_the_previous_pair_and_tail_in_one_request(scripted_model):
+    prior = summaries.SessionSummary("Revenue dashboard", "Plots quarterly sales.")
+    model = scripted_model(
+        json.dumps(
+            {"title": "Revenue dashboard", "description": "Plots sales by month."}
+        )
+    )
+    tail = "user: fix chart ticks"
+    assert summaries.generate_session_summary(
+        "dummy", tail, previous=prior
+    ) == summaries.SessionSummary("Revenue dashboard", "Plots sales by month.")
+    (request,) = model.asked
+    assert json.loads(request) == {
+        "previous": {"title": prior.title, "description": prior.description},
+        "recent_conversation": tail,
+    }
 
 
-def test_a_generated_title_is_clamped_like_a_stored_one(scripted_model):
-    """A model wrote it, so it is untrusted shape — the rail row takes
-    one line and 60 characters."""
-    scripted_model("  Revenue\ndashboard  ")
-    assert summaries.generate_title("dummy", "hi") == "Revenue dashboard"
-    scripted_model("z" * 200)
-    assert summaries.generate_title("dummy", "hi") == "z" * 60
-    scripted_model("   ")
-    assert summaries.generate_title("dummy", "hi") is None
+def test_first_summary_clamps_fields_and_allows_no_description(scripted_model):
+    model = scripted_model(
+        json.dumps({"title": "x" * 100, "description": "word " * 200})
+    )
+    result = summaries.generate_session_summary("dummy", "hi")
+    assert result.title == "x" * 60 and len(result.description) == 300
+    assert json.loads(model.asked[0])["previous"] is None
+    scripted_model(json.dumps({"title": "  My\n journal ", "description": None}))
+    assert summaries.generate_session_summary(
+        "dummy", "hi"
+    ) == summaries.SessionSummary("My journal", None)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "invalid",
+        "null",
+        "[]",
+        '{"title":"X"}',
+        '{"title":"", "description":"X"}',
+        '{"title":"X","description":123}',
+        '{"title":"X","description":"  "}',
+    ],
+)
+def test_bad_output_does_not_replace_a_previous_pair(scripted_model, bad):
+    scripted_model(bad)
+    assert summaries.generate_session_summary("dummy", "hi") is None
 
 
 def test_generate_description_is_capped(scripted_model):
@@ -195,10 +227,10 @@ def test_the_generators_share_one_runner(scripted_model):
     """One prompt each, one model, one answer: the difference between a
     title and a description is the prompt it was asked for."""
     model = scripted_model("whatever")
-    summaries.generate_title("dummy", "transcript")
+    summaries.generate_session_summary("dummy", "transcript")
     summaries.generate_description("dummy", "transcript")
     assert len(model.asked) == 2
-    assert summaries.TITLE_PROMPT != summaries.DESCRIPTION_PROMPT
+    assert summaries.SESSION_PROMPT != summaries.DESCRIPTION_PROMPT
     # the runner doesn't stream, so it asks for a model built for that
     assert model.built_streaming == [False, False]
 
@@ -206,10 +238,16 @@ def test_the_generators_share_one_runner(scripted_model):
 # -- which model runs them ---------------------------------------------------
 
 
-def test_the_summary_model_defaults_to_the_sessions_own(monkeypatch):
+def test_luna_default_stays_within_provider_and_respects_overrides(monkeypatch):
     monkeypatch.delenv("NONTAINER_STUDIO_SUMMARY_MODEL", raising=False)
-    assert summaries.summary_spec("openai:gpt-5.6") == "openai:gpt-5.6"
+    assert summaries.summary_spec("openai:gpt-5.6") == "openai:gpt-6-luna"
     assert summaries.summary_spec(None) is None
+    assert summaries.summary_spec("openai") == "openai:gpt-6-luna"
+    routed = "openrouter:openai/gpt-6.2-sol@provider"
+    assert summaries.summary_spec(routed) == routed
+    assert summaries.summary_spec("dummy") == "dummy"
+    assert summaries.summary_spec("ollama:local") == "ollama:local"
+    assert summaries.summary_spec("anthropic:claude") == "anthropic:claude"
 
     monkeypatch.setenv("NONTAINER_STUDIO_SUMMARY_MODEL", "dummy")
     assert summaries.summary_spec("openai:gpt-5.6") == "dummy"
@@ -217,4 +255,4 @@ def test_the_summary_model_defaults_to_the_sessions_own(monkeypatch):
 
     # a knob set to nothing is a knob nobody set
     monkeypatch.setenv("NONTAINER_STUDIO_SUMMARY_MODEL", "  ")
-    assert summaries.summary_spec("openai:gpt-5.6") == "openai:gpt-5.6"
+    assert summaries.summary_spec("openai:gpt-5.6") == "openai:gpt-6-luna"

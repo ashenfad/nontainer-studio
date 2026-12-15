@@ -29,7 +29,7 @@ class ManifestMixin:
     def _manifest(self) -> dict:
         """{"sessions": {name: {db}}, "apps": {token: app}, "published":
         {token: {branch, session, checkpoint}}, "models": {name: spec},
-        "titles": {name: {user, agent, at_seq, turns}},
+        "titles": {name: {user, agent, description, at_seq, turns}},
         "created": {name: epoch},
         "delegates": {child: {parent}}} — tolerant of the older
         formats that wrote ``sessions`` as a bare list and

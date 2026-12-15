@@ -425,6 +425,7 @@ def build_app(registry: Registry) -> Starlette:
             {
                 "name": session.name,
                 "title": registry.title_of(session.name),
+                "description": registry.description_of(session.name),
                 "model": session.model,
                 "busy": session.busy,
                 "delegate": delegate,
