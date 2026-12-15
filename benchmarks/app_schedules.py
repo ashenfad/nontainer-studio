@@ -7,6 +7,7 @@ import argparse
 import json
 import math
 import platform
+import sqlite3
 import tempfile
 import time
 from collections import Counter
@@ -17,6 +18,7 @@ from statistics import median
 from threading import Event
 from unittest.mock import patch
 
+from nontainer.apps import AppRuntime
 from nontainer.apps.schedules import AppScheduleRecord
 from starlette.testclient import TestClient
 
@@ -49,13 +51,16 @@ def distribution(samples):
     }
 
 
-def publish(reg, name, jobs):
+def publish(reg, name, jobs, *, require_ready=False):
     session = reg.open(name)
     session.db.execute(
         "CREATE TABLE ticks(name TEXT, due TEXT, fire TEXT, written REAL)"
     )
     rows = [dict(id=key, every=period, route="_tick") for key, period in jobs.items()]
-    session.ws.files.write("app/api/_cron.py", f"def get(): return {rows!r}")
+    check = 'db.query("SELECT * FROM ready"); ' if require_ready else ""
+    session.ws.files.write(
+        "app/api/_cron.py", f"from host import db\ndef get(): {check}return {rows!r}"
+    )
     session.ws.files.write("app/api/_tick.py", POST)
     session.ws.files.write("app/api/count.py", GET)
     session.ws.files.write("app/index.html", "<title>Counter</title>")
@@ -298,6 +303,87 @@ def retention(jobs, step, repeats=25):
         )
 
 
+def faults(seconds):
+    """Real worker saturation, a busy writer and a broken discovery read."""
+    with (
+        tempfile.TemporaryDirectory() as path,
+        closing(Registry(store=Path(path), model_factory=lambda *a: None)) as reg,
+    ):
+        reg._build_agent = lambda *a, **kw: None
+        host = reg.app_schedules
+        host.registry.min_interval = 10
+        dbs = {}
+        for name in ("slow", "healthy", "busy", "recover", "control"):
+            dbs[name], _ = publish(
+                reg,
+                name,
+                {name: "1m" if name == "control" else "10s"},
+                require_ready=name == "recover",
+            )
+        apps = {e["session"]: e for e in reg._manifest()["apps"].values()}
+        dbs["healthy"].execute("CREATE TABLE changes(value INT)")
+        dbs["healthy"].execute("INSERT INTO changes VALUES (0)")
+        delayed = Event()
+        dispatch = AppRuntime.dispatch_scheduled
+
+        def slow(runtime, route, **kwargs):
+            if kwargs["id"] == "slow" and not delayed.is_set():
+                delayed.set()
+                time.sleep(25)
+            return dispatch(runtime, route, **kwargs)
+
+        def view(name):
+            return host.registry.snapshot(apps[name]["deployment"])
+
+        runs, controls = [], {}
+        changes = 0
+        recovery = False
+        with (
+            closing(sqlite3.connect(dbs["busy"]._path)) as blocker,
+            patch.object(AppRuntime, "dispatch_scheduled", slow),
+        ):
+            blocker.execute("BEGIN IMMEDIATE")
+            start = time.monotonic()
+            while time.monotonic() - start < seconds:
+                dbs["healthy"].execute("UPDATE changes SET value=value+1")
+                changes += 1
+                runs.extend(host.tick())
+                if blocker.in_transaction and view("busy").stats.get("busy"):
+                    blocker.rollback()
+                if not recovery and time.monotonic() - start >= 7:
+                    dbs["recover"].execute("CREATE TABLE ready(value INT)")
+                    recovery = True
+                if delayed.is_set() and not controls and view("control").schedules:
+                    for action in ("pause", "resume", "disable"):
+                        before = time.monotonic()
+                        reg.app_schedule_status(
+                            apps["control"]["token"],
+                            action,
+                            None if action == "disable" else "control",
+                        )
+                        controls[action] = round((time.monotonic() - before) * 1000, 2)
+                time.sleep(1)
+            host.clock.drain()
+        stats = {
+            name: view(name).stats[name]
+            for name in ("slow", "busy", "recover", "healthy")
+        }
+        return dict(
+            case="faults",
+            seconds=seconds,
+            changes=changes,
+            controls_ms=controls,
+            discovery_failures=host.clock.discovery_stats(
+                apps["recover"]["deployment"]
+            ).failures,
+            failures={k: s.failures for k, s in stats.items()},
+            last={k: s.last.state for k, s in stats.items()},
+            overlaps=stats["slow"].overlaps,
+            overruns=stats["slow"].overruns,
+            **report(dbs.values(), runs),
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", choices=CASES, action="append")
@@ -314,7 +400,17 @@ def main():
         default=1,
         help="serial requests per second, 0 for no visitors",
     )
+    parser.add_argument(
+        "--faults",
+        action="store_true",
+        help="exercise fault recovery for at least 45 seconds",
+    )
     args = parser.parse_args()
+    if args.faults:
+        if args.seconds < 45 or args.case or args.retention:
+            parser.error("use --faults alone with --seconds >= 45")
+        print(json.dumps(faults(args.seconds), sort_keys=True))
+        return
     if args.seconds < 1 or not 1 <= args.jobs <= 999 or args.visits_per_second < 0:
         parser.error(
             "use positive seconds, 1 to 999 fast jobs and a nonnegative visitor rate"
