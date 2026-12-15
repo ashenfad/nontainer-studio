@@ -113,7 +113,9 @@
                 <article>
                     <div class="row">
                         <strong>{job.id}</strong>
-                        {#if job.cron}
+                        {#if job.every}
+                            Every {job.every}
+                        {:else if job.cron}
                             <code>{job.cron}</code> {job.tz || 'UTC'}
                         {:else if job.at != null}
                             Once · {when(job.at)}

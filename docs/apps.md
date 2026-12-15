@@ -32,12 +32,14 @@ each database lazily on first access. Older `testdb` snippets still
 work for the local database. A local substitution such as `--bind
 db=testdb` by itself leaves downstream services live.
 
-A draft has no running clock. Published jobs use five-field cron
-(minimum one minute) or a one-shot `at` with an explicit offset.
+A draft has no running clock. Published jobs use elapsed intervals
+(`"every": "7m"`), five-field cron or a one-shot `at` with an explicit offset.
 Use **View runs → Enable schedules** after publishing.
 
+The live interval minimum is 1m. Draft tests allow 10s and flag any
+interval below the live minimum. View runs shows per-job errors.
 Check `ws-app-cron --help` for supported commands. List definitions
-with `ws-app-cron list`. On SDKs offering `next`, preview nominal UTC
+with `ws-app-cron list`. Preview nominal UTC
 times with `ws-app-cron next ID -n 3` and dispatch the next occurrence
 immediately with `ws-app-cron test ID --next`. For an exact time or
 a past one-shot, use `ws-app-cron test ID DUE` with an ISO timestamp

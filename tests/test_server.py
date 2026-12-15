@@ -6804,10 +6804,6 @@ def test_scheduled_app_in_a_terminal_call(scripted, monkeypatch, use_next):
     """The simulation sees the active call's staged tree and the session testdb."""
     command = "ws-app-cron test catalog 2030-01-02T02:00Z"
     if use_next:
-        from nontainer.apps.schedules import AppSchedule
-
-        if not hasattr(AppSchedule, "next_after"):
-            pytest.skip("nontainer 0.29.0 only supports explicit due times")
         monkeypatch.setattr("nontainer.apps.simulation.time", lambda: 1893542400)
         command = "ws-app-cron next catalog -n 1 && ws-app-cron test catalog --next"
     client, registry = scripted

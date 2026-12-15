@@ -12,8 +12,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from nontainer.apps import AppRuntime, AppScheduleClock, AppScheduleRegistry, AppsConfig
+from nontainer.schedule_specs import format_duration
 
 from .session import Db
+
+LIVE_MIN_INTERVAL = 60
+TEST_MIN_INTERVAL = 10
 
 log = logging.getLogger(__name__)
 
@@ -200,7 +204,9 @@ def simulation_profile(python_config):
 class AppSchedules:
     def __init__(self, studio):
         self.studio = studio
-        self.registry = AppScheduleRegistry(studio._store)
+        self.registry = AppScheduleRegistry(
+            studio._store, min_interval=LIVE_MIN_INTERVAL
+        )
         self.clock = AppScheduleClock(self.registry, refresh=300, max_workers=2)
         # The manifest owner updates desired under Studio's lock. Only the
         # polling thread opens, replaces and retires the dedicated runtimes.
@@ -338,18 +344,6 @@ def schedule_names(view):
     return set().union(view.schedules, view.errors, view.running, view.holds)
 
 
-def _next_recurring(spec, now):
-    if hasattr(spec, "next_after"):
-        return spec.next_after(now)
-
-    # Compatibility with 0.29.0 until the minimum SDK includes next_after.
-    from nontainer.schedule_specs import _cron, get_zone
-
-    return _cron(spec.cron).search(
-        max(now, spec.cutoff), get_zone(spec.tz), forward=True
-    )
-
-
 def status(entry, view):
     now = time.time()
     result = dict(
@@ -390,8 +384,8 @@ def status(entry, view):
             and not view.discovery_error
             and name not in view.holds
         ):
-            if spec.cron:
-                due = _next_recurring(spec, now)
+            if spec.at is None:
+                due = spec.next_after(now)
             elif (
                 spec.at not in view.claims.get(name, ())
                 and (not run or run.due != spec.at)
@@ -403,6 +397,7 @@ def status(entry, view):
             dict(
                 id=name,
                 cron=spec and spec.cron,
+                every=format_duration(spec.every) if spec and spec.every else None,
                 at=spec and spec.at,
                 tz=spec and spec.tz,
                 next_due=due,

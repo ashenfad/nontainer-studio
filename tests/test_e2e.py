@@ -1980,7 +1980,9 @@ def test_headless_runs_and_dashboard_rollback(page, server):
     runs.get_by_text("Enable schedules").click()
     expect(runs).to_contain_text("Reading schedules")
     expect(runs).not_to_contain_text("Discovery failed")
+    job.update(cron=None, every="1h30m")
     snapshot["discovering"] = False
+    expect(runs).to_contain_text("Every 1h30m", timeout=10000)
     expect(runs).to_contain_text("Next due", timeout=10000)
     runs.get_by_text("Pause", exact=True).click()
     expect(runs).to_contain_text("operator hold")

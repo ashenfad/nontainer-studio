@@ -6,7 +6,6 @@ from contextlib import closing
 
 import pytest
 from nontainer.apps import render_test_app
-from nontainer.apps.schedules import AppSchedule
 from nontainer.skills import frontmatter
 
 from nontainer_studio.sessions import Registry
@@ -66,8 +65,6 @@ def test_headless_catalog(author):
 def test_inspect_then_simulate_next_catalog_run(author, monkeypatch):
     ws = author.ws
     help_text = terminal(ws, "ws-app-cron --help")
-    if not hasattr(AppSchedule, "next_after"):
-        pytest.skip("nontainer 0.29.0 only supports explicit due times")
     assert "ws-app-cron next" in help_text and "one minute" in help_text
     assert "test environment: test" in help_text
     # Freeze only the draft command's reference instant, before the seeded rollup.

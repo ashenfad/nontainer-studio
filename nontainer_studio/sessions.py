@@ -62,7 +62,12 @@ from nontainer.inbox import Inbox
 from nontainer.sessions import Sessions, run_action
 from nontainer.wsgit import register_wsgit
 
-from .app_schedules import AppSchedules, simulation_profile
+from .app_schedules import (
+    LIVE_MIN_INTERVAL,
+    TEST_MIN_INTERVAL,
+    AppSchedules,
+    simulation_profile,
+)
 from .calls import Call, CallContext, CallsMixin, calls_offered, voice_primer
 from .config import (
     AGENT_PYTHON_TIMEOUT,
@@ -1070,7 +1075,12 @@ class Registry(
         if ws.runtime.supports_commands:
             config = replace(config, test_environment="test")
         runtime = enable_apps(ws, config)
-        register_schedule_test(ws, simulation_profile(self._python_config))
+        register_schedule_test(
+            ws,
+            simulation_profile(self._python_config),
+            min_interval=LIVE_MIN_INTERVAL,
+            test_min_interval=TEST_MIN_INTERVAL,
+        )
         wsgit = self._wsgit(ws)
         log_dir = self._store.path / "events"
         log_dir.mkdir(parents=True, exist_ok=True)
