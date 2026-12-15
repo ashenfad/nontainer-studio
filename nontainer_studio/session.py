@@ -24,6 +24,7 @@ from nontainer.calltable import Call, note_parts
 from nontainer.commons import Commons
 from nontainer.errors import SessionIdError
 from nontainer.inbox import Inbox, Note
+from nontainer.shared_skills import SharedSkills
 
 from .calls import CallContext
 from .config import _delegate_wakes
@@ -237,6 +238,8 @@ class Session:
 
     commons: Commons | None = None
     """Owns the snapshots borrowed by this workspace and its forks."""
+
+    shared_skills: SharedSkills | None = None
 
     wsgit: bool = False
     """Whether the agent can type ``ws-git`` in this session's terminal:
