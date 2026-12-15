@@ -310,3 +310,16 @@ To try local changes, run
 `uv pip install --no-deps -e /path/to/nontainer -e /path/to/agex`
 after syncing. Use the virtual environment’s Python directly to keep those
 editable installs.
+
+## Schedule health in View runs
+
+The per-ID summary survives the 50-entry history limit. It shows runs,
+failed runs, late misses, overlaps, interval overruns and skipped slots.
+Two failed runs without a success trigger a warning. Start lag runs from
+nominal due time to admission. Waiting time is the observed portion of
+that lag spent deferred. Removing an ID clears its summary.
+
+The schedules response includes per-ID `stats`, `deferred.since` (Unix
+seconds when first observed waiting), the encoded `claim_bytes` count
+and `discovery` diagnostics for this watch. Durations are in seconds.
+Discovery retry counters reset when the server replaces the watch.

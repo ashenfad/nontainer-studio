@@ -363,13 +363,15 @@ def schedule_names(view):
     return set().union(view.schedules, view.errors, view.running, view.holds)
 
 
-def status(entry, view, *, deferred=None):
+def status(entry, view, *, deferred=None, discovery=None):
     now = time.time()
     result = dict(
         enabled=False,
         version=entry["current"],
         discovering=False,
         discovery_error=None,
+        discovery=asdict(discovery) if discovery else None,
+        claim_bytes=view.claim_bytes if view else 0,
         schedules=[],
         history=[],
         ignored={},
@@ -394,6 +396,18 @@ def status(entry, view, *, deferred=None):
         result["history"].append(row)
         last.setdefault(record.id, row)
     for name in sorted(schedule_names(view)):
+        stats = view.stats.get(name)
+        metrics = asdict(stats) if stats else None
+        if metrics:
+            # Use the same public projection for records outside history.
+            metrics.pop("last")
+            record = stats.last
+            last[name] = dict(
+                **_run_row(record),
+                finished=record.finished,
+                state=record.state,
+                error=record.error,
+            )
         spec = view.schedules.get(name)
         run = view.running.get(name)
         due = None
@@ -427,6 +441,7 @@ def status(entry, view, *, deferred=None):
                 error=view.errors.get(name),
                 running=_run_row(run) if run else None,
                 last=last.get(name),
+                stats=metrics,
             )
         )
     return result

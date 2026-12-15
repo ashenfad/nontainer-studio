@@ -215,7 +215,12 @@ class PublishingMixin:
                 raise KeyError(action)
             view = registry.snapshot(deployment)
         deferred = self.app_schedules.clock.deferred(view) if view else {}
-        return status(entry, view, deferred=deferred)
+        discovery = (
+            self.app_schedules.clock.discovery_stats(deployment)
+            if view and view.enabled
+            else None
+        )
+        return status(entry, view, deferred=deferred, discovery=discovery)
 
     def _migrate_published(self) -> None:
         """Bring pre-app publications forward, once, at startup.
