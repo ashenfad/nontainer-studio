@@ -10,5 +10,6 @@
   `ws-app-cron list`. Preview with `ws-app-cron next ID`
   and simulate with `ws-app-cron test ID --next`. For a fixed time use
   `ws-app-cron test ID DUE`. For multiple runs, use `ws-app-cron simulate ID --for 1h`.
-  Inspect the resulting rows in `testdb`.
+  Inspect the resulting rows in `testdb` before loading the page.
+  See `starters/counter/ABOUT.md` for a complete interval example.
   If the app also has a page, run both checks. Use `scheduling` for chat reminders.

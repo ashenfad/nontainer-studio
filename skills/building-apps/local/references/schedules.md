@@ -23,7 +23,9 @@ discovery can only use `db.query`. Scheduled handlers can write through
 
 ## Test a draft
 
-Use `starters/catalog/ABOUT.md` or `starters/reminders/ABOUT.md` in a fresh workspace. Keep tests outside
+In a fresh workspace, start with `starters/counter/ABOUT.md` for intervals,
+`starters/catalog/ABOUT.md` for calendar jobs or `starters/reminders/ABOUT.md`
+for one-shot events. Keep tests outside
 `app/`. Copy `starters/dashboard/README.md` to `/workspace/README.md` and document
 the data source, schedule, side effects and test results.
 
@@ -34,7 +36,7 @@ the data source, schedule, side effects and test results.
    test data. Check the JSON for the expected IDs, routes and times.
    A discovery failure blocks every job. An invalid entry is reported
    by ID or index. Other valid entries can still run.
-3. Inspect future UTC times with `ws-app-cron next ID`
+3. Check for test-only intervals and inspect future UTC times with `ws-app-cron next ID`
    and use `ws-app-cron test ID --next` to send one POST immediately.
    For a specific occurrence, including a past reminder, supply an offset
    as in `ws-app-cron test reminder-1 2030-01-02T10:00Z`. Simulated jobs

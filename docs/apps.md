@@ -53,6 +53,12 @@ Omit the ID to run all jobs. The simulator uses the same test database
 as Studio's other checks. Inspect the rows after simulation. Jobs see
 the simulated due time in `req.cron.due` even when time passes instantly.
 
+For a complete example, copy the counter from
+`skills/building-apps/starters/counter/ABOUT.md` in a fresh local workspace.
+It increments one database row on each new scheduled POST. Verify the row
+before visiting the read-only page. The guide includes a three-minute
+sequence and a ten-second draft exercise.
+
 ## The app-building skill
 
 Studio uses Nontainer’s `apps.skill_files` to build one read-only guide at
@@ -172,7 +178,9 @@ discovery until a supported executor is available.
 
 Use `GET /api/apps/{token}/schedules` to inspect the current definitions,
 discovery errors, running jobs and latest 50 settled decisions. Timestamps
-are Unix seconds. POST to `/enable` or `/disable` under that endpoint
+are Unix seconds. The `coalesced` count on a run tells you how many
+earlier interval slots were skipped in favor of that due time, for example
+after an outage. POST to `/enable` or `/disable` under that endpoint
 for the deployment, or to `/{id}/pause` or `/{id}/resume` for one
 schedule. Send an empty JSON object with `Content-Type: application/json`.
 Browser controls require Studio's own origin. Like other Studio controls,

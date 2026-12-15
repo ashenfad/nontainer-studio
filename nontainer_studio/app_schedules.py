@@ -337,7 +337,13 @@ class AppSchedules:
 
 
 def _run_row(run):
-    return dict(id=run.id, version=run.version, due=run.due, started=run.started)
+    return dict(
+        id=run.id,
+        version=run.version,
+        due=run.due,
+        started=run.started,
+        coalesced=run.coalesced,
+    )
 
 
 def schedule_names(view):
@@ -385,7 +391,7 @@ def status(entry, view):
             and name not in view.holds
         ):
             if spec.at is None:
-                due = spec.next_after(now)
+                due = spec.next_after(max(now, view.through.get(name, now)))
             elif (
                 spec.at not in view.claims.get(name, ())
                 and (not run or run.due != spec.at)
