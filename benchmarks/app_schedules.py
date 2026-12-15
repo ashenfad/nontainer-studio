@@ -10,11 +10,14 @@ import platform
 import tempfile
 import time
 from collections import Counter
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 from threading import Event
 from unittest.mock import patch
 
+from nontainer.apps.schedules import AppScheduleRecord
 from starlette.testclient import TestClient
 
 from nontainer_studio.server import build_app
@@ -198,9 +201,88 @@ def measure(case, seconds, jobs, period):
             }
 
 
+def retention(jobs, step, repeats=25):
+    """Measure status and idle ticks after one synthetic day of decisions."""
+    with (
+        tempfile.TemporaryDirectory() as path,
+        closing(Registry(store=Path(path), model_factory=lambda *a: None)) as reg,
+    ):
+        reg._build_agent = lambda *a, **kw: None
+        host = reg.app_schedules
+        registry = host.registry
+        if step == 10:
+            registry.min_interval = step
+        rows = {f"job-{i:02}": f"{step}s" for i in range(jobs)}
+        publish(reg, "ordinary", rows)
+        (token,) = reg._manifest()["apps"]
+        (deployment,) = host.desired
+        start = int(time.time()) + 1.125
+        if host.tick(start):
+            raise RuntimeError("interval fired at activation")
+        doc = registry._doc(deployment)
+        day = 86400
+        now = start + day
+
+        def seed(state, read):
+            for offset in range(step, day + 1, step):
+                due = start + offset
+                for index, name in enumerate(rows):
+                    state["through"][name] = due
+                    registry._record(
+                        state,
+                        AppScheduleRecord(
+                            state["version"],
+                            name,
+                            due,
+                            f"{offset:056x}{index:08x}",
+                            "ok",
+                            due,
+                            due,
+                            None,
+                        ),
+                    )
+            return None, {}, set()
+
+        doc.change(seed)
+        samples = []
+        for _ in range(repeats + 1):
+            before = time.process_time()
+            status = reg.app_schedule_status(token)
+            middle = time.process_time()
+            runs = host.tick(now)
+            after = time.process_time()
+            if (
+                runs
+                or status["discovery_error"]
+                or {row["id"]: row["next_due"] for row in status["schedules"]}
+                != dict.fromkeys(rows, now + step)
+            ):
+                raise RuntimeError("incorrect schedule progress")
+            samples.append((middle - before, after - middle))
+        view = registry.snapshot(deployment)
+        if any(len(view.claims[name]) != day // step for name in rows):
+            raise RuntimeError("incorrect retention")
+        return dict(
+            jobs=jobs,
+            period_s=step,
+            repeats=repeats,
+            retained_slots=jobs * (day // step),
+            state_bytes=len(registry.store.repo.store.get(doc._state_key)),
+            status_cpu_ms=round(median(s[0] for s in samples[1:]) * 1000, 3),
+            idle_cpu_ms=round(median(s[1] for s in samples[1:]) * 1000, 3),
+            system=platform.platform(),
+            python=platform.python_version(),
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", choices=CASES, action="append")
+    parser.add_argument(
+        "--retention",
+        action="store_true",
+        help="measure idle ticks and status after one synthetic day instead of running visitors",
+    )
     parser.add_argument("--seconds", type=int, default=69)
     parser.add_argument("--jobs", type=int, default=10)
     parser.add_argument(
@@ -214,6 +296,10 @@ def main():
         parser.error(
             "use positive seconds, 1 to 999 fast jobs and a nonnegative visitor rate"
         )
+    if args.retention:
+        for step in (60, 10):
+            print(json.dumps(retention(args.jobs, step), sort_keys=True), flush=True)
+        return
     period = 1 / args.visits_per_second if args.visits_per_second else None
     for case in args.case or CASES:
         print(

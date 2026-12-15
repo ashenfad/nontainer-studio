@@ -79,3 +79,12 @@ def test_report_distinguishes_duplicate_and_missing_writes(workload):
     outside = workload["report"]([Audit()], [run], end=-1)
     assert outside["after_window"] == 1
     assert outside["commits"] == {} and outside["minute_start_lag"] == {"n": 0}
+
+
+def test_retention_fixture_checks_every_slot_without_replay(workload):
+    minute, fast = (workload["retention"](1, step, repeats=1) for step in (60, 10))
+    assert minute["retained_slots"] == 1440
+    assert fast["retained_slots"] == 8640
+    # Equal history caps and compact runs. Six times as many occurrences
+    # should not materially increase the deployment payload.
+    assert fast["state_bytes"] < 1.1 * minute["state_bytes"]

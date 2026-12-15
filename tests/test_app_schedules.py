@@ -464,3 +464,40 @@ def test_host_worker_and_studio_clock_share_published_occurrences(tmp_path):
             (now + 120, "ok"),
             (now + 60, "ok"),
         ]
+
+
+def test_claimed_interval_slot_and_hole_after_restart_and_version_switch(tmp_path):
+    now = int(time.time()) + 1.125
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        session.ws.files.write(
+            "app/api/_cron.py",
+            'def get(): return [{"id":"send","every":"1m","route":"_send"}]',
+        )
+        token = reg.publish("author")["token"]
+        reg.app_schedule_status(token, "enable")
+        host = reg.app_schedules
+        assert not host.tick(now)
+        for i in (1, 2, 3, 5, 6, 7):
+            assert len(host.tick(now + i * 60)) == 1
+            host.clock.drain()
+        assert len(session.db.query("SELECT * FROM writes")) == 6
+
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        host = reg.app_schedules
+        assert not host.tick(now + 420)
+        for minute in (2, 4, 6):
+            at = datetime.fromtimestamp(now + 60 * minute, UTC).isoformat()
+            row = dict(id="send", at=at, route="_send")
+            session.ws.files.write("app/api/_cron.py", f"def get(): return {[row]!r}")
+            reg.publish("author")
+            runs = host.tick(now + 421)
+            host.clock.drain()
+            assert len(runs) == int(minute == 4)
+            status = reg.app_schedule_status(token)
+            assert status["schedules"][0]["at"] == now + 60 * minute
+            assert status["schedules"][0]["next_due"] is None
+        assert len(session.db.query("SELECT DISTINCT fire FROM writes")) == 7
+        assert len(session.db.query("SELECT * FROM writes")) == 7

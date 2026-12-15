@@ -1,0 +1,4 @@
+{"claims": "flat", "idle_cpu_ms": 0.866, "jobs": 10, "period_s": 60, "python": "3.12.3", "repeats": 25, "retained_slots": 14400, "state_bytes": 229026, "status_cpu_ms": 0.912, "system": "macOS-26.5-arm64-arm-64bit"}
+{"claims": "flat", "idle_cpu_ms": 4.388, "jobs": 10, "period_s": 10, "python": "3.12.3", "repeats": 25, "retained_slots": 86400, "state_bytes": 1309026, "status_cpu_ms": 4.444, "system": "macOS-26.5-arm64-arm-64bit"}
+{"claims": "compact", "idle_cpu_ms": 0.115, "jobs": 10, "period_s": 60, "python": "3.12.3", "repeats": 25, "retained_slots": 14400, "state_bytes": 13290, "status_cpu_ms": 0.16, "system": "macOS-26.5-arm64-arm-64bit"}
+{"claims": "compact", "idle_cpu_ms": 0.118, "jobs": 10, "period_s": 10, "python": "3.12.3", "repeats": 25, "retained_slots": 86400, "state_bytes": 13290, "status_cpu_ms": 0.163, "system": "macOS-26.5-arm64-arm-64bit"}
