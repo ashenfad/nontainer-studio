@@ -2,8 +2,7 @@
 
 ## Working with a local nontainer checkout
 
-Studio temporarily pins Nontainer and agex to Git revisions for service
-support. Sync first, then override the SDK with your local checkout.
+Sync first, then override the SDK with your local checkout.
 
 ```sh
 uv sync --extra dev --extra dud
