@@ -1,5 +1,6 @@
 """Check the load fixture with fixed scheduler time, without latency thresholds."""
 
+import sqlite3
 from contextlib import closing
 from pathlib import Path
 from runpy import run_path
@@ -151,3 +152,34 @@ def test_one_fast_interval_limit_leaves_minute_and_controls_available(
         assert [r.id for r in host.tick(start + 120)] == ["minute"]
         host.clock.drain()
         assert not reg.app_schedule_status(token, "disable")["enabled"]
+
+
+def test_busy_writer_and_failed_discovery_recover_without_replay(tmp_path, workload):
+    with closing(Registry(store=tmp_path, model_factory=lambda *a: None)) as reg:
+        reg._build_agent = lambda *a, **kw: None
+        host = reg.app_schedules
+        host.registry.min_interval = 10
+        publish = workload["publish"]
+        busy, _ = publish(reg, "busy", {"busy": "10s"})
+        recovering, _ = publish(reg, "recover", {"recover": "10s"}, require_ready=True)
+        now = time()
+        assert not host.tick(now)
+        deps = {e["session"]: e["deployment"] for e in reg._manifest()["apps"].values()}
+        assert host.registry.snapshot(deps["recover"]).discovery_error
+        with closing(sqlite3.connect(busy._path)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            runs = host.tick(now + 10)
+            host.clock.drain()
+            assert [r.id for r in runs] == ["busy"]
+            assert host.registry.snapshot(deps["busy"]).stats["busy"].failures == 1
+        recovering.execute("CREATE TABLE ready(value INT)")
+        assert not host.tick(now + 15)
+        assert not host.registry.snapshot(deps["recover"]).discovery_error
+        for offset in (20, 25):
+            runs.extend(host.tick(now + offset))
+            host.clock.drain()
+        result = workload["report"]([busy, recovering], runs)
+        assert result["commits"] == {"busy": 1, "recover": 1}
+        assert result["uncommitted"] == 1
+        assert result["duplicate_slots"] == result["unexpected"] == 0
+        assert not host.tick(now + 10)

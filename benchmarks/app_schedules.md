@@ -206,3 +206,56 @@ monitor SQLite commits.
 ```sh
 PYTHONPATH=. python benchmarks/app_schedules.py --case limited --case split --case aligned
 ```
+
+
+## Recovery and the live soak
+
+Keep the one-minute minimum. In the [short recovery runs](app_schedules_recovery.jsonl)
+with a ten-second override, the single allowed fast counter committed
+6/6 slots and Studio rejected the other nine definitions individually.
+Across ten separate publications all ten progressed, committing 47/60
+slots with 10 coalesced and three outstanding at shutdown. The minute
+job started 1.69 s and 1.43 s late respectively. Fast start lag p95 was
+1.69 s and 9.59 s. The two 69-second samples had zero duplicate writes,
+uncommitted admissions or visitor errors. Visitor p95 was 753 and 892 ms.
+One minute occurrence per run cannot establish a percentile.
+
+The 49-second fault run held a SQLite write lock through one failed
+POST, made discovery read a missing table twice, and wrote to a healthy
+peer before each poll. It delayed the first slow dispatch for 25 s inside
+the worker before entering application code, keeping sandbox deadlines
+unchanged. Two overlapping occurrences were skipped. The healthy peer
+committed four times, all four jobs ended with a success and the locked
+POST was the sole uncommitted admission. Pause, resume and disable on a
+separate publication each returned within 1.3 ms. These are observations
+on macOS arm64 with Python 3.12.3, not CI latency assertions.
+
+From the Studio checkout with test dependencies and the pinned SDK,
+use the local executor and a fresh disposable disk store per run.
+
+```sh
+PYTHONPATH=. python benchmarks/app_schedules.py --case limited --case split --seconds 69
+PYTHONPATH=. python benchmarks/app_schedules.py --faults --seconds 49
+```
+
+For the **24-hour soak**, keep the machine awake. Each invocation below
+is independent and includes nine extra seconds to observe the last due
+minute. The harness keeps samples in memory and emits JSON after drain.
+Run the split workload and compare with a matched baseline on the same
+machine. Also check an isolated fast counter without visitors and a
+single app with the definition limit overridden.
+
+```sh
+export PYTHONPATH=.
+python benchmarks/app_schedules.py --case split --seconds 86409 --jobs 10 --visits-per-second 1 > split.jsonl
+python benchmarks/app_schedules.py --case baseline --seconds 86409 > baseline.jsonl
+python benchmarks/app_schedules.py --case limited --seconds 86409 --jobs 1 --visits-per-second 0 > counter.jsonl
+python benchmarks/app_schedules.py --case aligned --seconds 86409 > aligned.jsonl
+```
+
+Compare committed counts with expected slots, including the minute job.
+Require zero duplicates, unexpected writes, uncommitted admissions and
+visitor errors. Check coalescing and lag separately. Look for every
+isolated counter slot with p95 admission lag below two seconds, less
+than two seconds added minute p95 and less than 20% added visitor p95
+under load. The short runs above do not clear this gate.
