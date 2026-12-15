@@ -81,8 +81,12 @@ async def settled(home):
             await asyncio.sleep(0.01)
 
 
-def test_review(studio, monkeypatch):
+@pytest.mark.parametrize("catalog", [False, True], ids=["curator", "with-skills"])
+def test_review(studio, monkeypatch, catalog):
     script(monkeypatch)
+    if catalog:
+        monkeypatch.setenv("NONTAINER_STUDIO_SKILL_AUTHORS", "source")
+        monkeypatch.setenv("NONTAINER_STUDIO_SHARED_SKILL_CATALOG", "on")
     reg = studio()
     home = reg.open(".memory")
     assert loops.tool_call_cap(home) == 12
@@ -91,6 +95,12 @@ def test_review(studio, monkeypatch):
     home.ws.files.write("instructions.md", "Curate confirmed decisions.")
     home.ws.commit()
     source = reg.open("source")
+    if catalog:
+        source.ws.files.write(
+            "shared-skills/stock/SKILL.md",
+            "---\nname: stock\ndescription: Stock procedure\n---\nCount items.",
+        )
+        source.ws.commit()
     assert memory.WATCH + "\tadditions" in source.ws.terminal("ws-watch ls").stdout
 
     async def run():
@@ -110,6 +120,7 @@ def test_review(studio, monkeypatch):
                 home.turn_lock.release()
             await settled(home)
             assert "Curate confirmed decisions." in loops.sent(home)
+            assert loops.sent(home).count("Stock procedure") == int(catalog)
             assert "source" in json.loads(home.ws.files.read("cursors.json"))
             assert home.ws.files.read(curator.MEMORY) == b"durable\n"
             assert not await poll(clock, due + 600)
@@ -133,6 +144,7 @@ def test_review(studio, monkeypatch):
             reader = reg.create()
             await ask(reg, reader, "!text hello")
             assert "durable" in loops.sent(reader)
+            assert loops.sent(reader).count("Stock procedure") == int(catalog)
         finally:
             clock.clock.close()
 
