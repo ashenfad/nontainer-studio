@@ -9,5 +9,6 @@
   `host/references/schedules.md`. Preview has no clock. Validate with
   `ws-app-cron list`. Preview with `ws-app-cron next ID`
   and simulate with `ws-app-cron test ID --next`. For a fixed time use
-  `ws-app-cron test ID DUE`. Inspect the resulting rows in `testdb`.
+  `ws-app-cron test ID DUE`. For multiple runs, use `ws-app-cron simulate ID --for 1h`.
+  Inspect the resulting rows in `testdb`.
   If the app also has a page, run both checks. Use `scheduling` for chat reminders.

@@ -197,7 +197,7 @@ def test_schedule_simulation_taught_only_with_local_commands():
         if local:
             assert b"Headless jobs skip page checks" in guide
             assert b"run both checks" in guide
-            assert b"ws-app-cron --help" in guide
+            assert b"ws-app-cron --help" in guide and b"ws-app-cron simulate" in guide
             ref = files["building-apps/host/references/schedules.md"]
             assert b"once per minute" in ref and b"ws-app-cron test ID --next" in ref
         assert b"chat reminders" in guide
@@ -240,3 +240,47 @@ def test_busy_live_copy_can_retry_in_the_same_scope(tmp_path):
             assert _test_db(scope, path).query("SELECT * FROM bookings") == [("Ada",)]
         finally:
             scope._close()
+
+
+def test_simulation_rediscovery_observes_test_writes(author):
+    ws = author.ws
+    db = ws.runtime.python_config.host_objects["testdb"]
+    db.execute("CREATE TABLE audit(due TEXT, fire TEXT UNIQUE)")
+    ws.files.write(
+        "app/api/_cron.py",
+        """from host import db
+def get():
+    if db.query("SELECT count(*) FROM audit")[0][0] >= 3:
+        return []
+    return [{"id":"pulse","every":"10s","route":"_pulse"}]
+""",
+    )
+    ws.files.write(
+        "app/api/_pulse.py",
+        """from host import db
+def post(req):
+    db.execute("INSERT INTO audit VALUES (?,?)", (req.cron.due, req.cron.fire))
+    return {"ok":True}
+""",
+    )
+    head = ws.head
+    report = terminal(ws, "ws-app-cron simulate --from 2030-01-02T00:00Z --for 1h")
+    assert "test only" in report and "3 succeeded, 0 missed" in report
+    assert db.query("SELECT due FROM audit ORDER BY due") == [
+        (f"2030-01-02T00:00:{n}+00:00",) for n in (10, 20, 30)
+    ]
+    assert ws.head == head and json.loads(terminal(ws, "ws-app-cron list")) == []
+
+
+def test_catalog_simulation_advances_the_nominal_day(author):
+    ws = author.ws
+    copy_example(ws, "catalog")
+    db = ws.runtime.python_config.host_objects["testdb"]
+    db.execute("DELETE FROM catalog_daily")
+    command = "ws-app-cron simulate catalog --for 2d --from 2030-01-02T00:00:00Z"
+    for _ in range(2):
+        assert "2 succeeded" in terminal(ws, command)
+        assert db.query("SELECT * FROM catalog_daily ORDER BY day") == [
+            ("2030-01-01", 2),
+            ("2030-01-02", 1),
+        ]

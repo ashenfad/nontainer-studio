@@ -48,6 +48,11 @@ Every command starts with fresh scheduling history and uses the shared
 test environment. Inspect test data to verify the effect. Check live
 activation and holds separately in **View runs**.
 
+Run a sequence with `ws-app-cron simulate catalog --from 2030-01-02T00:00Z --for 2d`.
+Omit the ID to run all jobs. The simulator uses the same test database
+as Studio's other checks. Inspect the rows after simulation. Jobs see
+the simulated due time in `req.cron.due` even when time passes instantly.
+
 ## The app-building skill
 
 Studio uses Nontainer’s `apps.skill_files` to build one read-only guide at
