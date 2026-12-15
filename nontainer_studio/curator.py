@@ -164,7 +164,11 @@ def prepare(
     waiting = {k: v for k, v in state["waiting"].items() if k in rows}
     plan = {}
     commands = []
-    for name, row in rows.items():
+    # Start after the last attempted batch, even if its receipt was empty.
+    # The position orders retries. Only verified receipts mark work reviewed.
+    after = state.get("after", "")
+    for name in sorted(rows, key=lambda name: (name <= after, name)):
+        row = rows[name]
         head = row["head"]
         previous = cursors.get(name)
         if head == waiting.get(name) or (previous and head == previous["head"]):
@@ -195,11 +199,12 @@ def prepare(
         if len(plan) == max_sources:
             break
 
-    state = {"cursors": cursors, "waiting": waiting}
+    state = {**state, "cursors": cursors, "waiting": waiting}
     if not plan:
         _save(ws, state)
         return None
     prompt = "\n".join([ws.files.read("instructions.md").decode(), *commands])
+    state["after"] = next(reversed(plan))
     state["pending"] = ws.files.read(MEMORY).decode()
     _save(ws, state)
     return Review(ws, plan, state, prompt)
@@ -260,7 +265,9 @@ class Review:
                 raise ValueError("Missing shared memory")
             self._detach()
             cursors = {**self.state["cursors"], **{n: self.plan[n] for n in reviewed}}
-            _save(self.ws, {"cursors": cursors, "waiting": self.state["waiting"]})
+            state = {**self.state, "cursors": cursors}
+            del state["pending"]
+            _save(self.ws, state)
             return reviewed
         except BaseException:
             self.abort()

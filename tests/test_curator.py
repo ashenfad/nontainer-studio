@@ -194,6 +194,28 @@ def test_receipt_commit_failure(home, monkeypatch):
     assert home.files.read(MEMORY) == b"# Shared memory\none\n"
 
 
+def test_empty_receipt_rotates_past_skipped_source_across_restart(home):
+    work(home)
+    work(home, "two")
+    first = prepare(home, directory, 1)
+    assert list(first.plan) == ["one"]
+    first.finish("[]")
+    assert not cursors(home)
+
+    store = home.store
+    home.close()
+    with store.open(HOME) as reopened:
+        register_wsgit(reopened)
+        second = prepare(reopened, directory, 1)
+        assert list(second.plan) == ["two"]
+        mount(second)
+        second.finish('["two"]')
+        assert set(cursors(reopened)) == {"two"}
+        retry = prepare(reopened, directory, 1)
+        assert list(retry.plan) == ["one"]
+        retry.abort()
+
+
 def test_partial_receipt_only_advances_reviewed_sources(home):
     work(home)
     work(home, "two")
