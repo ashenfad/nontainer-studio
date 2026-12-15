@@ -2,12 +2,12 @@
 
 ## Working with a local nontainer checkout
 
-Studio uses nontainer 0.28.0 or later from PyPI. To work on both
-projects together, install the two checkouts in the same environment.
+Studio temporarily pins Nontainer and agex to Git revisions for service
+support. Sync first, then override the SDK with your local checkout.
 
 ```sh
-uv venv
-uv pip install -e ../nontainer -e '.[dev,dud]'
+uv sync --extra dev --extra dud
+uv pip install --no-deps -e ../nontainer
 uv run --no-sync pytest
 ```
 

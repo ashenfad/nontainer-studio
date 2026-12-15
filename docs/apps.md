@@ -238,7 +238,7 @@ work in relative paths from its cwd.
 
 ## Testing the services integration locally
 
-The draft pins Nontainer and agex to exact Git commits until their
+Studio pins Nontainer and agex to exact Git commits until their
 releases. A normal sync installs the required revisions. Git and network
 access are needed the first time.
 

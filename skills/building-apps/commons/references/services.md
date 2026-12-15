@@ -1,14 +1,14 @@
 # Use another session's service
 
 For a user's question about their real schedule, query the live service
-from ordinary Python. Search first, read the description and verify the
-provider and its routes. Use the actual names and paths you find.
+from ordinary Python. Run `ws-service ls` first and reuse a matching local
+alias. If the service is missing, find its description and verify the
+provider and routes before binding. For example,
 
 ```sh
 ws-commons search calendar
 ws-commons info agenda
 ws-service use agenda --as calendar
-ws-service ls
 ```
 
 ```python
