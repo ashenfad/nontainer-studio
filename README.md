@@ -19,7 +19,9 @@ branch as the files, so the two never disagree about what happened.
   keeps running after its authoring session is deleted.
 - **[Commons](docs/configuration.md#commons).** Opt in to sharing notes,
   skills, pinned libraries and live app services across your sessions.
-  Library changes reach consumers on their next turn.
+  Library changes reach consumers on their next turn. An optional
+  [memory curator](docs/configuration.md#local-curator-experiment) can
+  review new conversations for shared notes.
 - **Queue a message while it works.** The composer stays open, and a
   message sent mid-turn reaches the agent appended to its next tool
   result rather than interrupting it.

@@ -38,7 +38,7 @@ from nontainer.turns import (
 )
 from nontainer.wswatch import watch_opening
 
-from . import delegates
+from . import curator, delegates, memory
 from .config import _delegate_wakes, tasks_enabled
 from .drivers import STOPPED_BY_USER
 from .titles import TitleSource
@@ -667,7 +667,9 @@ async def _run_turn(session: Any, message: str | None, registry: Any = None) -> 
             # so it happens where it can cost nothing: the turn is over,
             # the lock is released, and the next turn may start on top of
             # it — a failure logs and leaves the name the session had.
-            if registry is not None:
+            if registry is not None and not (
+                session.name == curator.HOME and registry.is_memory(session.name)
+            ):
                 await _name_the_session(session, registry, source)
         finally:
             session.turns_in_flight -= 1
@@ -883,12 +885,44 @@ async def _one_turn(
             # Withdrawn or taken since the wake was decided: no turn,
             # and nothing spent.
             return None
-        session.wakes_left -= 1
     answers = [note for note in reports if note.answer is not None]
     others = [note for note in reports if note.answer is None]
     state = _RunState()
     closing = False
+    review = None
+    skipped = False
     try:
+        if (
+            woken
+            and session.name == curator.HOME
+            and registry
+            and registry.is_memory(session.name)
+        ):
+            # The turn lock serializes planning through receipt. Coalesced
+            # notes are hints only, never authority to spend a model call.
+            if registry.curator and any(
+                n.origin == "review" and n.command == curator.COMMAND for n in reports
+            ):
+                planning = asyncio.create_task(
+                    asyncio.to_thread(
+                        curator.prepare,
+                        session.ws,
+                        registry.curator_directory,
+                        registry.curator.max_sources,
+                    )
+                )
+                # The worker may be writing the recovery record. Keep the
+                # turn lock until it returns even during shutdown.
+                try:
+                    review = await asyncio.shield(planning)
+                except asyncio.CancelledError:
+                    review = await planning
+                    raise
+            if review is None:
+                skipped = True
+                return None
+        if woken:
+            session.wakes_left -= 1
         # head here = the workspace BEFORE this turn: the user event's
         # stamp is the undo anchor (check it out = unwind this turn)
         if woken:
@@ -929,6 +963,8 @@ async def _one_turn(
             + ([render(others, vision=see, marked=False)] if others else [])
             + [wake_message if woken else message]
         )
+        if review:
+            prompt = review.prompt
         await _follow_run(
             session, session.driver.run(prompt, others if see else []), state
         )
@@ -956,6 +992,10 @@ async def _one_turn(
             await session.emit({"type": "error", "message": _short_middle(said)})
             await asyncio.to_thread(_keep_aborted_run, session, state.run_id, said)
             _settle_inbox(session)
+        elif review:
+            reply = memory.committed_reply(session.ws, state.run_id)
+            finished, review = review, None
+            finished.finish(reply)
     except asyncio.CancelledError:
         cut, session.cut_reason = session.cut_reason, None
         if cut is not None:
@@ -990,6 +1030,11 @@ async def _one_turn(
         _settle_inbox(session)
         state.errored = state.errored or str(e)
     finally:
+        if review:
+            try:
+                review.abort()
+            except Exception:
+                log.exception("Could not roll back memory review")
         if scheduled_attempt is not None:
             await _finish_scheduled_wake(session, scheduled_attempt, state, closing)
         # done BEFORE the lock releases: the buffer is the permanent
@@ -1000,9 +1045,10 @@ async def _one_turn(
         # rewind put the agent's memory back in sync with the files.
         session.run_id = None
         session.running_call = None
-        await session.emit(
-            {"type": "done", "run_id": state.run_id, "head": session.ws.head}
-        )
+        if not skipped:
+            await session.emit(
+                {"type": "done", "run_id": state.run_id, "head": session.ws.head}
+            )
     return not state.cancelled and state.errored is None
 
 

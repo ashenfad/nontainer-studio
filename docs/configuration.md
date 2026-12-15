@@ -10,9 +10,50 @@ defaults rather than overrides — see `.env.example`.
 This branch needs the matching local Nontainer checkout with dot IDs,
 session discovery and watches. After `uv sync --extra dev`, use
 `uv pip install --no-deps -e /path/to/nontainer` and start the editable
-environment directly, for example with
-`NONTAINER_STUDIO_DIRECTORY=on NONTAINER_STUDIO_COMMONS=on .venv/bin/nontainer-studio`.
-Studio does not create a curator or schedule any model work automatically.
+environment directly. Shared memory is off by default. To enable it on
+the local executor, run
+
+```sh
+NONTAINER_STUDIO_COMMONS=on NONTAINER_STUDIO_DIRECTORY=on \
+NONTAINER_STUDIO_WSGIT=on NONTAINER_STUDIO_CURATOR=on \
+.venv/bin/nontainer-studio
+```
+
+Enable this only for a store whose top-level conversations may be sent
+to the review model and summarized for other sessions. That includes
+existing and hidden conversations. Delegates and the curator itself are
+excluded. The recipe requires no paid delegation grant and publishes no skills.
+
+Studio creates one hidden `.memory` session. A pre-existing session of
+that name blocks startup with the recipe enabled. Open `/?session=.memory`
+to inspect it. Edit `instructions.md`, `shared/memory/MEMORY.md` and the
+timing in `cron/review.cron` there. Keep the command intact. The poll
+runs `ws-sessions directory --jsonl | python check.py | ws-wake -` without
+a model. Studio combines queued wakes, pins new work and only starts a
+review turn for eligible changes. It verifies the committed response
+against trace mounts before updating the host's review records.
+Leave `cursors.json` and `waiting.json` to Studio.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `NONTAINER_STUDIO_CURATOR_MODEL` | session model | Model spec used when opening the curator |
+| `NONTAINER_STUDIO_CURATOR_CRON` | `*/5 * * * *` | Initial five-field UTC schedule, seeded once |
+| `NONTAINER_STUDIO_CURATOR_MAX_SOURCES` | 4 | Sessions per review |
+| `NONTAINER_STUDIO_CURATOR_TOOL_CALLS` | 20 | Tool calls per curator turn |
+
+Automatic reviews can cost money on both Agno and agex. They share
+Studio's normal wake budget (`NONTAINER_STUDIO_DELEGATE_WAKES`, default
+10, must be positive) and scheduled retry limits. A message to the
+curator refills the budget. Restart with `NONTAINER_STUDIO_CURATOR=off`
+to stop automatic reviews and enrollment while keeping the workspace
+and existing watches.
+
+Each new top-level session starts with a passive additions watch. Forks
+and delegates keep their inherited declarations. To enroll an existing
+session, run `ws-watch add --mode additions .memory:shared/memory/MEMORY.md`
+in its terminal. Remove the watch with
+`ws-watch rm .memory:shared/memory/MEMORY.md`. Removing a watch stops
+delivery to that session. The curator can still review its work.
 
 ## Model and providers
 
