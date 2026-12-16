@@ -145,7 +145,9 @@ def _flags(entry):
     row = entry["versions"].get(entry["current"], {})
     return {
         "scheduled": row.get("scheduled", False),
-        "has_schedules": any(v.get("scheduled") for v in entry["versions"].values()),
+        # The deployment may have run privately before its first publication.
+        "has_schedules": entry.get("had_schedules", False)
+        or any(v.get("scheduled") for v in entry["versions"].values()),
         "headless": row.get("headless", False),
     }
 
@@ -165,6 +167,7 @@ class PublishingMixin:
             for entry in manifest["apps"].values():
                 if "enabled" in entry:
                     del entry["enabled"]
+                    entry["had_schedules"] = True
                     changed = True
                 if "deployment" not in entry:
                     entry["deployment"] = secrets.token_hex(16)
@@ -765,12 +768,13 @@ class PublishingMixin:
             )
             try:
                 if not entry:
+                    working = manifest["sessions"][name].pop("app_schedule", None)
                     entry = {
                         "token": token,
-                        **(
-                            manifest["sessions"][name].pop("app_schedule", None)
-                            or {"deployment": secrets.token_hex(16)}
-                        ),
+                        "deployment": working["deployment"]
+                        if working
+                        else secrets.token_hex(16),
+                        "had_schedules": bool(working),
                         "pub": pub,
                         "session": name,
                         "created": time.time(),
@@ -1404,9 +1408,7 @@ class PublishingMixin:
             ):
                 row = manifest["sessions"][author]
                 deployment = entry["deployment"]
-                if _flags(entry)[
-                    "has_schedules"
-                ] or self.app_schedules.registry.snapshot(deployment):
+                if _flags(entry)["has_schedules"]:
                     row["app_schedule"] = {"deployment": deployment}
                     working = self.app_schedules.working_entry(author, row)
             self._drop_snapshots(token)
