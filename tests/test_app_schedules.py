@@ -310,7 +310,8 @@ def post(req):
         assert session.db.query("SELECT * FROM writes") == [("replacement",)]
 
 
-def test_interval_policy_and_display(tmp_path):
+def test_interval_policy_and_display(tmp_path, monkeypatch):
+    monkeypatch.setenv("NONTAINER_STUDIO_APP_MIN_INTERVAL", "1m")
     with closing(studio(tmp_path)) as reg:
         session = reg.open("author")
         seed(session)
@@ -322,7 +323,7 @@ def test_interval_policy_and_display(tmp_path):
 """,
         )
         help_text = session.ws.terminal("ws-app-cron --help").stdout
-        assert "1m live, 10s in tests" in help_text
+        assert "1m live, 5s in tests" in help_text
         entries = json.loads(session.ws.terminal("ws-app-cron list").stdout)
         assert entries[0]["every"] == "10s"
         preview = session.ws.terminal("ws-app-cron next fast")
@@ -339,6 +340,53 @@ def test_interval_policy_and_display(tmp_path):
         live = read_status(session, poll["id"])
         assert live["state"] == "scheduled" and live["every"] == "7m"
         assert datetime.fromisoformat(live["next_due"]).timestamp() == now + 420
+
+
+@pytest.mark.parametrize("value", ["", "0s", "-2s", "1.5s", "bogus"])
+def test_invalid_app_minimum_fails_at_startup(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("NONTAINER_STUDIO_APP_MIN_INTERVAL", value)
+    with pytest.raises(ValueError, match="NONTAINER_STUDIO_APP_MIN_INTERVAL"):
+        studio(tmp_path)
+
+
+@pytest.mark.parametrize("seconds", [2, 5, 30])
+def test_app_minimum_shared_by_clock_and_author(tmp_path, monkeypatch, seconds):
+    key = "NONTAINER_STUDIO_APP_MIN_INTERVAL"
+    if seconds == 5:
+        monkeypatch.delenv(key, raising=False)
+    else:
+        monkeypatch.setenv(key, f"{seconds}s")
+    with closing(studio(tmp_path)) as reg:
+        monkeypatch.setenv(key, "1m")  # The host already chose its policy.
+        session = reg.open("author")
+        seed(session)
+        ws = session.ws
+        help_text = ws.terminal("ws-app-cron --help").stdout
+        assert f"{seconds}s live, {min(5, seconds)}s in tests" in help_text
+        ws.files.write(
+            "app/api/_cron.py",
+            "def get(): return "
+            + repr(
+                [
+                    dict(id="tick", every=f"{seconds}s", route="_send"),
+                    dict(id="early", every=f"{seconds - 1}s", route="_send"),
+                ]
+            ),
+        )
+        ws.commit()
+        preview = ws.terminal("ws-app-cron next tick")
+        assert preview and "test only" not in preview.stdout
+        host = reg.app_schedules
+        now = int(time.time()) + 1
+        assert not host.tick(now)
+        assert (
+            f"minimum interval is {seconds}s" in read_status(session, "early")["error"]
+        )
+        assert not host.tick(now + seconds - 1)
+        (run,) = host.tick(now + seconds)
+        host.clock.drain()
+        assert run.id == "tick" and run.due == now + seconds
+        assert len(session.db.query("SELECT * FROM writes")) == 1
 
 
 def test_published_counter_without_visitors(tmp_path):

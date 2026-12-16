@@ -65,15 +65,11 @@ from nontainer.shared_skills import SharedSkills
 from nontainer.wsgit import register_wsgit
 
 from . import curator, memory
-from .app_schedules import (
-    LIVE_MIN_INTERVAL,
-    TEST_MIN_INTERVAL,
-    AppSchedules,
-    simulation_profile,
-)
+from .app_schedules import AppSchedules, simulation_profile
 from .calls import Call, CallContext, CallsMixin, calls_offered, voice_primer
 from .config import (
     AGENT_PYTHON_TIMEOUT,
+    DEFAULT_APP_MIN_INTERVAL,
     DEFAULT_DELEGATE_TOOL_CALLS,
     DEFAULT_STORE,
     WORKSPACE_IGNORE,
@@ -86,6 +82,7 @@ from .config import (
     _unbind_host_objects,
     _view_workers,
     _ws_kwargs,
+    app_min_interval,
     apps_config,
     commons_enabled,
     detach_setting,
@@ -221,6 +218,7 @@ class Registry(
         agex_model: Callable[[str], Any] | None = None,
         scheduled_wake_limits: dict[str, int] | None = None,
     ) -> None:
+        live_min_interval = app_min_interval()
         self.curator = memory.settings()
         self._scheduled_wake_limits = dict(scheduled_wake_limits or {})
         if self.curator:
@@ -346,7 +344,7 @@ class Registry(
         self._migrate_published()
         self._migrate_publications()
         self._reconcile_pointers()
-        self.app_schedules = AppSchedules(self)
+        self.app_schedules = AppSchedules(self, min_interval=live_min_interval)
         self._restore_deployments()
         # Last: the migrations above write rows that name db files, and
         # a file named by nothing is only an orphan once they have.
@@ -1210,11 +1208,13 @@ class Registry(
         if ws.runtime.supports_commands:
             config = replace(config, test_environment="test")
         runtime = enable_apps(ws, config)
+        # Keep short rehearsals available even on a stricter live host.
+        minimum = self.app_schedules.registry.min_interval
         register_schedule_test(
             ws,
             simulation_profile(self._python_config),
-            min_interval=LIVE_MIN_INTERVAL,
-            test_min_interval=TEST_MIN_INTERVAL,
+            min_interval=minimum,
+            test_min_interval=min(minimum, DEFAULT_APP_MIN_INTERVAL),
             live_status=lambda caller, job: self._live_schedule_status(
                 name, ws, caller, job
             ),

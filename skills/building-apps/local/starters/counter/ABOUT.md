@@ -20,11 +20,13 @@ Before opening the page, use `run_python` to check
 expect the same row. Open the page with `test_app` in the test environment
 and check that `#count` reads 3 before and after clicking `#refresh`.
 
-For a test-only ten-second cadence, reset with `ws-env reset test`,
-change `"every": "1m"` to `"every": "10s"` in `app/api/_cron.py` and run
-`ws-app-cron simulate tick --from 2030-01-02T00:00Z --for 35s`.
-Expect three ticks ending at `00:00:30`. Restore `"1m"` and check
-`ws-app-cron next tick`. A ten-second interval is invalid live. Verify the
-restored schedule with `ws-app-cron status tick` and inspect **View runs**.
+For a faster demo, check `ws-app-cron --help` for the live minimum.
+Studio defaults to five seconds. Reset with `ws-env reset test`, change
+`"every": "1m"` to `"every": "5s"` in `app/api/_cron.py` and run
+`ws-app-cron simulate tick --from 2030-01-02T00:00Z --for 16s`.
+Expect three ticks ending at `00:00:15`. Committing this change also
+updates a private app's live cadence. Check `ws-app-cron next tick`
+for test-only warnings and verify with `ws-app-cron status tick`
+and **View runs**.
 The first live tick is one interval after discovery. Refresh the page to
 see the current value. Once published, the served version owns the job.

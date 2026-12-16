@@ -27,9 +27,6 @@ from nontainer.schedule_specs import format_duration
 
 from .session import Db
 
-LIVE_MIN_INTERVAL = 60
-TEST_MIN_INTERVAL = 10
-
 log = logging.getLogger(__name__)
 
 
@@ -243,10 +240,10 @@ def simulation_profile(python_config):
 
 
 class AppSchedules:
-    def __init__(self, studio):
+    def __init__(self, studio, *, min_interval: int):
         self.studio = studio
         self.registry = AppScheduleRegistry(
-            studio._store, min_interval=LIVE_MIN_INTERVAL, max_fast_intervals=1
+            studio._store, min_interval=min_interval, max_fast_intervals=1
         )
         self.clock = AppScheduleClock(
             self.registry,

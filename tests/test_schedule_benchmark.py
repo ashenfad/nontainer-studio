@@ -8,7 +8,6 @@ from time import time
 
 import pytest
 
-from nontainer_studio.app_schedules import LIVE_MIN_INTERVAL
 from nontainer_studio.sessions import Registry
 
 
@@ -22,25 +21,23 @@ def test_workload_uses_the_real_published_clock(tmp_path, workload, case):
     with closing(Registry(store=tmp_path, model_factory=lambda *a: None)) as reg:
         reg._build_agent = lambda *a, **kw: None
         host = reg.app_schedules
-        assert host.registry.min_interval == LIVE_MIN_INTERVAL == 60
+        assert host.registry.min_interval == 5
         databases, _ = workload["setup"](reg, case, 1)
         assert len(databases) == (2 if case == "split" else 1)
         now = time()
         assert not host.tick(now)
         views = [host.registry.snapshot(dep) for dep in host.desired]
-        assert set().union(*(v.errors for v in views)) == (
-            {"fast-00"} if case == "default" else set()
-        )
-        runs = host.tick(now + 10)
+        assert not any(v.errors for v in views)
+        runs = host.tick(now + (5 if case == "default" else 10))
         host.clock.drain()
         runs += host.tick(now + 60)
         host.clock.drain()
         result = workload["report"](databases, runs)
-        fast = case in ("aligned", "split")
+        fast = case != "baseline"
         assert result["commits"] == (
             {"minute": 1, "fast-00": 2} if fast else {"minute": 1}
         )
-        assert result["coalesced"] == (4 if fast else 0)
+        assert result["coalesced"] == {"baseline": 0, "default": 10}.get(case, 4)
         assert result["minute_start_lag"] == {
             "n": 1,
             "p50_ms": 0,
@@ -132,7 +129,7 @@ def test_one_fast_interval_limit_leaves_minute_available(tmp_path, workload):
     with closing(Registry(store=tmp_path, model_factory=lambda *a: None)) as reg:
         reg._build_agent = lambda *a, **kw: None
         host = reg.app_schedules
-        assert host.registry.min_interval == 60
+        assert host.registry.min_interval == 5
         workload["setup"](reg, "limited", 4)
         (token,) = reg._manifest()["apps"]
         start = int(time()) + 1

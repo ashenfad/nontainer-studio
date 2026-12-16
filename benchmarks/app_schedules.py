@@ -69,14 +69,15 @@ def publish(reg, name, jobs, *, require_ready=False):
 
 
 def setup(reg, case, jobs):
-    # Only this disposable registry allows sub-minute jobs. Keep the real
-    # clock, workers, database monitors and execution budgets.
+    # Preserve the ten-second comparison cases. "default" exercises the
+    # host policy with a five-second job and the normal deployment quota.
     if case in ("limited", "aligned", "split"):
         reg.app_schedules.registry.min_interval = 10
     if case == "aligned":
         # Deliberately exceed the one-fast-interval Studio policy to stress dispatch.
         reg.app_schedules.registry.max_fast_intervals = jobs
-    fast = {f"fast-{i:02}": "10s" for i in range(jobs)} if case != "baseline" else {}
+    period = "5s" if case == "default" else "10s"
+    fast = {f"fast-{i:02}": period for i in range(jobs)} if case != "baseline" else {}
     databases = []
     if case == "split":
         for key, period in fast.items():

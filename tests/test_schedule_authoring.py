@@ -267,7 +267,7 @@ def post(req):
     )
     head = ws.head
     report = terminal(ws, "ws-app-cron simulate --from 2030-01-02T00:00Z --for 1h")
-    assert "test only" in report and "3 succeeded, 0 missed" in report
+    assert "test only" not in report and "3 succeeded, 0 missed" in report
     assert db.query("SELECT due FROM audit ORDER BY due") == [
         (f"2030-01-02T00:00:{n}+00:00",) for n in (10, 20, 30)
     ]
@@ -289,15 +289,15 @@ def test_catalog_simulation_advances_the_nominal_day(author):
 
 
 @pytest.mark.parametrize(
-    ("every", "duration", "last"), [("1m", "3m", "03:00"), ("10s", "35s", "00:30")]
+    ("every", "duration", "last"), [("1m", "3m", "03:00"), ("5s", "16s", "00:15")]
 )
 def test_counter_writes_before_page_load(author, every, duration, last):
     ws = author.ws
     copy_example(ws, "counter")
     db = ws.runtime.python_config.host_objects["testdb"]
-    if every == "10s":
+    if every == "5s":
         path = "app/api/_cron.py"
-        ws.files.write(path, ws.files.read(path).replace(b'"1m"', b'"10s"'))
+        ws.files.write(path, ws.files.read(path).replace(b'"1m"', b'"5s"'))
     (entry,) = json.loads(terminal(ws, "ws-app-cron list"))
     assert entry["every"] == every
     expected = [(3, f"2030-01-02T00:{last}+00:00")]
@@ -306,7 +306,7 @@ def test_counter_writes_before_page_load(author, every, duration, last):
             ws, f"ws-app-cron simulate tick --from 2030-01-02T00:00Z --for {duration}"
         )
         assert "3 succeeded" in result
-        assert ("test only" in result) == (every == "10s")
+        assert "test only" not in result
         assert db.query("SELECT value, last_due FROM tick_counter") == expected
     pytest.importorskip("playwright")
     check = {

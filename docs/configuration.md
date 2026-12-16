@@ -5,6 +5,19 @@ decides. A `.env` file next to where you launch is loaded at startup and
 the real environment always wins, so `KEY=VALUE` lines there are
 defaults rather than overrides — see `.env.example`.
 
+## App schedule intervals
+
+`NONTAINER_STUDIO_APP_MIN_INTERVAL` sets the shortest live `every` interval
+for [app routes](apps.md#running-scheduled-apps). The default is `5s`.
+Use a positive whole-second duration such as `30s` or `1m`. Studio reads
+it at startup and rejects invalid values. Raising it marks shorter jobs
+invalid without changing app files. Lowering it can start existing jobs.
+
+One interval under a minute can run per deployment. Draft tests allow
+intervals down to `5s` or the configured minimum, whichever is shorter.
+`ws-app-cron --help` reports both limits. Five-field calendar cron,
+one-shot times and workspace `ws-cron` schedules are unaffected.
+
 ## Local curator experiment
 
 Shared memory is off by default. To enable it on the local executor
