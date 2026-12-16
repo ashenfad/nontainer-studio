@@ -15,8 +15,8 @@ branch as the files, so the two never disagree about what happened.
   `/workspace/app` serves live; `publish` freezes that tree as a version
   behind a URL that keeps serving while the session moves on.
 - **Schedules.** Run workspace commands with the browser closed, or
-  [publish a scheduled app](docs/apps.md#running-scheduled-apps) that
-  keeps running after its authoring session is deleted.
+  [enable a scheduled app](docs/apps.md#running-scheduled-apps) while
+  it is private. Publishing switches jobs to the version being served.
 - **[Commons](docs/configuration.md#commons).** Opt in to sharing notes,
   pinned libraries and live app services across your sessions.
   Library changes reach consumers on their next turn. An optional

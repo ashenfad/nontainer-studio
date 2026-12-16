@@ -32,9 +32,10 @@ each database lazily on first access. Older `testdb` snippets still
 work for the local database. A local substitution such as `--bind
 db=testdb` by itself leaves downstream services live.
 
-A draft has no running clock. Published jobs use elapsed intervals
+App jobs use elapsed intervals
 (`"every": "7m"`), five-field cron or a one-shot `at` with an explicit offset.
-Use **View runs → Enable schedules** after publishing.
+Use **View runs → Enable schedules** in the preview, or **Enable schedules**
+on a background app. Publication is optional.
 
 The live interval minimum is 1m. Draft tests allow 10s and flag any
 interval below the live minimum. View runs shows per-job errors.
@@ -135,7 +136,7 @@ reasoning behind all of that is in [What owns what](design.md).
 See the [published schedule workload](../benchmarks/app_schedules.md)
 for measurements of visitor requests and job delays under load.
 
-An app can publish just `app/api/_cron.py` and its private POST handlers.
+An app can consist of just `app/api/_cron.py` and its private POST handlers.
 There is no need for a page or public endpoint. A version with both
 `_cron.py` and `app/index.html` serves a dashboard as well. The
 [app clock](https://github.com/ashenfad/nontainer/blob/main/docs/app-schedule-clock.md)
@@ -143,12 +144,25 @@ runs only in the Studio server. Previewing an app never starts the clock.
 
 **Enable unattended work explicitly for each deployment.** Only enable
 code you trust to write to the live app database. Publishing alone grants
-nothing. The grant follows the current version, including new publishes
-and rollbacks, even after deletion of the authoring session. Switching to
-a version without `_cron.py` clears definitions and retains the grant.
-Disable it to require another opt-in. The random deployment ID, holds,
-claims and run history survive version changes and restarts. Unpublishing
-retires the deployment permanently.
+nothing. Studio selects one source.
+
+- **Working** applies until publication. The server follows commits to the
+  app with no open browser or agent required. A commit to an enabled working
+  app can change unattended behavior immediately. Use a separate fork for
+  experiments. Forks start disabled even when sharing a database.
+- **Published** takes precedence whenever a publication exists. Jobs use the
+  version currently served, including after rollback. Test draft edits in the
+  test environment. Publish them to put them into service.
+- **Unpublishing** returns control to the committed working app. Studio warns
+  if schedules are enabled and the working app differs from the served version.
+  Deleting the session stops a private deployment. A published deployment
+  survives session deletion and stops when the last publication is taken down.
+
+Both sources use frozen app files and the live database. Switching to a
+version without `_cron.py` clears definitions and retains approval. Disable
+schedules to require another opt-in. The deployment ID, approval, holds,
+claims and run history survive source changes and restarts. Unchanged
+intervals retain their anchors.
 
 When upgrading to compact claims, stop Studio and any other clocks using
 the store, drain workers and take a consistent backup. Upgrade all readers
@@ -159,7 +173,7 @@ keep the same claim history.
 Studio uses the SDK clock's built-in workers. Embedders can instead
 [submit jobs to host workers](https://github.com/ashenfad/nontainer/blob/9c84b66bc62155db19d70688bb03008f46dc0f2e/docs/app-schedule-clock.md#host-workers)
 or drive the same registry with their own clock. The deployment ID,
-published version and registry store must agree across clocks. The
+active version and registry store must agree across clocks. The
 [handoff test](../tests/test_app_schedules.py) runs one occurrence on a
 host executor, then checks that Studio starts at the next slot and shows
 both outcomes. Studio's server configuration and execution limits stay
@@ -183,8 +197,8 @@ discovery until a supported executor is available.
 - One server admits up to two concurrent POSTs. Each has a 20-second
   execution budget, 40 million ticks and a 30-second wall deadline.
   SQLite calls have separate lock and progress timeouts. An admitted
-  POST keeps its original code across a version switch. Disable and
-  unpublish request cancellation on the next tick. Already committed
+  POST keeps its original code across a version switch. Disabling or
+  retiring the deployment requests cancellation on the next tick. Already committed
   writes survive cancellation. Use a business key or `req.cron.fire`
   for deduplication. After a crash, an unresolved run keeps its claim.
 - All one-shots share a start allowance across the server. Up to two
@@ -213,8 +227,10 @@ a `reason`. The reasons are `rate_limit` (shared allowance), `reserved_worker`
 again before dispatch. Restarting the server clears this advisory status
 and restores the initial allowance.
 
-Use `GET /api/apps/{token}/schedules` to inspect the current definitions,
-discovery errors, running jobs and latest 50 settled decisions. Timestamps
+Use `GET /api/sessions/{session}/app/schedules` for a working app or
+`GET /api/apps/{token}/schedules` for a published app. Both report the source,
+current definitions, discovery errors, running jobs and latest 50 settled
+decisions. Timestamps
 are Unix seconds. The `coalesced` count on a run tells you how many
 earlier interval slots were skipped in favor of that due time, for example
 after an outage. POST to `/enable` or `/disable` under that endpoint
@@ -325,21 +341,20 @@ and `discovery` diagnostics for this watch. Durations are in seconds.
 Discovery retry counters reset when the server replaces the watch.
 
 
-### Checking a published job from the authoring session
+### Checking a live job from the authoring session
 
 Run `ws-app-cron status tick` in the local terminal. Replace `tick` with
 one schedule ID. The command reads the same snapshot as **View runs**.
 It never runs discovery, dispatches a POST or changes activation. There
 is no app selector. A fork sharing the same database has its own
-publication scope.
+schedule scope.
 
-The JSON response includes `id`, `state`, `version`, `enabled` and
-`draft_differs`. An unpublished draft returns `unpublished` with null
-version and comparison. Otherwise the comparison uses the served
-version, even after rollback, and includes staged edits to app files
+The JSON response includes `id`, `state`, `source` (`working` or `published`),
+`version`, `enabled` and `draft_differs`. The comparison uses the bound
+working snapshot or the served version, even after rollback. It includes staged edits to app files
 and browser exports. Authoring logs and screenshots are excluded.
 
-For a publication, check `state` before interpreting the timing fields.
+Check `state` before interpreting the timing fields.
 A disabled app, pending discovery or discovery error can leave the job
 definition unknown. After discovery, an absent ID returns `unknown_id`.
 Look for `invalid` with `error`, `paused` with `hold`, or `deferred`

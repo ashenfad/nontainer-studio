@@ -19,9 +19,11 @@ Before opening the page, use `run_python` to check
 expect the same row. Open the page with `test_app` in the test environment
 and check that `#count` reads 3 before and after clicking `#refresh`.
 
-For a **draft-only** ten-second exercise, reset with `ws-env reset test`,
+In a fresh workspace with schedules **off**, for a ten-second test, reset with `ws-env reset test`,
 change `"every": "1m"` to `"every": "10s"` in `app/api/_cron.py` and run
 `ws-app-cron simulate tick --from 2030-01-02T00:00Z --for 35s`.
 Expect three ticks ending at `00:00:30`. Restore `"1m"` and check
-`ws-app-cron next tick` before publishing. The owner must enable schedules
-under **View runs**. The first live tick is one interval after discovery.
+`ws-app-cron next tick`. The owner can enable schedules under **View runs**
+while the app is private. Verify activation with `ws-app-cron status tick`.
+The first live tick is one interval after discovery. Refresh the page to
+see the current value. Once published, the served version owns the job.

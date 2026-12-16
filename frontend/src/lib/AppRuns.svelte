@@ -1,8 +1,10 @@
 <script>
     import { api } from './api.js'
 
-    let { app, onChanged } = $props()
-    const endpoint = $derived(`/api/apps/${app.token}/schedules`)
+    let { app, onChanged, workingSession = null } = $props()
+    const endpoint = $derived(workingSession
+        ? `/api/sessions/${workingSession}/app/schedules`
+        : `/api/apps/${app.token}/schedules`)
     let expanded = $state(false)
     const visible = $derived(app.headless || expanded)
     let snapshot = $state.raw(null)
@@ -13,7 +15,7 @@
     // A published view is keyed by version. A rollback in another
     // window can still reach the clock before the app list catches up.
     function accept(data) {
-        if (data.version !== app.current) {
+        if (!workingSession && data.version !== app.current) {
             snapshot = null
             loadError = 'The current version changed. Refreshing…'
             onChanged()
@@ -52,7 +54,7 @@
         try {
             const path = id == null ? endpoint : `${endpoint}/${encodeURIComponent(id)}`
             accept(await api(`${path}/${action}`, {}))
-            if (id == null) onChanged()
+            if (id == null) onChanged(snapshot)
         } catch (error) {
             actionError = error.message
         } finally {
@@ -66,6 +68,9 @@
     })
     const when = (seconds) => clock.format(seconds * 1000)
     const elapsed = (seconds) => seconds < 1 ? Math.round(seconds * 1000) + ' ms' : seconds.toFixed(1) + ' s'
+    const versionLabel = (version) => version?.startsWith('working:')
+        ? 'Working · ' + version.slice(8, 16)
+        : version
     const waiting = {
         rate_limit: 'Shared start limit reached',
         reserved_worker: 'Worker reserved for regular schedules',
@@ -78,8 +83,13 @@
     <button class="toggle" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
         <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
         {expanded ? 'Hide runs' : 'View runs'}
-        {#if !expanded && app.schedules_enabled}
-            <span class="on"> · Enabled</span>
+        {#if !expanded}
+            {#if workingSession} · Working version{/if}
+            {#if snapshot?.enabled ?? app.schedules_enabled}
+                <span class="on"> · Enabled</span>
+            {:else if workingSession}
+                · Schedules off
+            {/if}
         {/if}
     </button>
 {/if}
@@ -90,7 +100,7 @@
         {/if}
         {#if snapshot}
             <div class="row">
-                <h3>Scheduled runs</h3>
+                <h3>Scheduled runs · {workingSession ? 'Working version' : app.current}</h3>
                 <strong class:on={snapshot.enabled}>{snapshot.enabled ? 'Enabled' : 'Off'}</strong>
                 {#if snapshot.enabled || app.scheduled || app.headless}
                     <button disabled={busy} onclick={() => act(snapshot.enabled ? 'disable' : 'enable')}>
@@ -100,12 +110,18 @@
             </div>
             {#if !app.scheduled && !app.headless}
                 <p>This version has no schedules.
-                    {#if snapshot.enabled}Approval still applies to new versions and rollbacks.{/if}
+                    {#if snapshot.enabled}Approval still applies when schedules return.{/if}
+                </p>
+            {:else if workingSession}
+                <p>
+                    Enabling lets the latest committed app run unattended and update the live database,
+                    even with preview closed. Publishing switches schedules to the published version.
                 </p>
             {:else}
                 <p>
                     Enabling lets this app run unattended and update its live database,
-                    even after the session is deleted. Approval carries over to new versions and rollbacks.
+                    even after the session is deleted. Approval follows the current published version,
+                    including rollbacks. Unpublishing returns control to the working version if the session exists.
                 </p>
             {/if}
             {#if snapshot.discovering}
@@ -141,7 +157,7 @@
                     {#if job.error}<p class="issue">Invalid schedule · {job.error}</p>{/if}
                     {#if job.hold}<p class="issue">Paused · {job.hold}</p>{/if}
                     {#if job.running}
-                        <p class="on">Running {job.running.version} · started {when(job.running.started)}</p>
+                        <p class="on">Running {versionLabel(job.running.version)} · started {when(job.running.started)}</p>
                     {/if}
                     {#if job.deferred && !job.hold && !job.running && snapshot.enabled}
                         <p role="status">Waiting · {waiting[job.deferred.reason] ?? 'Waiting for capacity'} · due {when(job.deferred.due)}{job.deferred.since != null ? ` · waiting since ${when(job.deferred.since)}` : ''}</p>
@@ -174,7 +190,7 @@
                 <article>
                     <div class="row">
                         <strong>{run.id}</strong>
-                        <span>{run.version}</span>
+                        <span title={run.version}>{versionLabel(run.version)}</span>
                         <span class:issue={run.state !== 'ok'}>{run.state}</span>
                     </div>
                     <p>

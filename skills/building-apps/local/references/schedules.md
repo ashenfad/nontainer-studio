@@ -7,15 +7,23 @@ Live jobs run at most once per minute. Draft tests accept `every` down to
 before writing code. If a requested cadence is unsupported, explain the
 limit before offering an approximation.
 
-A published app can run on a schedule with or without a page. Preview
-has no clock. The human publishes the app, opens **View runs** and
-chooses **Enable schedules**. Run `ws-app-cron status ID` before saying
-a job is active. It reads this session's publication without changing it.
-Check `version` and `draft_differs` first, especially after a rollback.
+An app can run privately with or without a page. The user chooses
+**Enable schedules** under **View runs** or directly on a background app.
+Run `ws-app-cron status ID` before saying a job is active. Check `source`,
+`version` and `draft_differs` first.
+
+- `working` follows committed app files while no publication exists.
+  Edits to an enabled working app take effect automatically. Keep experimental
+  changes in a separate fork and test with the test environment.
+- `published` follows the served version, including rollbacks. Draft commands
+  still test edits. Publish to make them live. Unpublishing hands scheduling
+  back to the working app if the authoring session still exists.
+
 `enabled` is app-wide. Check the job's `state`, `hold`, `error`,
 `deferred.reason`, `last` and `next_due` in the JSON response. Times are
 UTC. If discovery is pending, check again after a clock poll. For
-`unpublished` or `disabled`, tell the user which step is still needed.
+`disabled`, tell the user where to enable schedules. For `no_schedule_file`,
+check whether the active source contains `app/api/_cron.py`.
 Workspace `cron/` commands stay in the session and do not publish.
 
 One-shots share a server-wide allowance of one start per second with a

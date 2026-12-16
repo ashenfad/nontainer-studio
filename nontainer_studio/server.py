@@ -841,7 +841,16 @@ def build_app(registry: Registry) -> Starlette:
             with session.ws.lock:
                 exists = bool(session.ws.files.fs.isdir(f"{session.ws.root}/app"))
                 flags = app_flags(session.ws)
-                return {"exists": exists, **(flags if flags["scheduled"] else {})}
+            grant = (
+                registry._manifest()["sessions"]
+                .get(session.name, {})
+                .get("app_schedule")
+            )
+            return {
+                "exists": exists,
+                **(flags if flags["scheduled"] else {}),
+                **({"schedules_enabled": grant["enabled"]} if grant else {}),
+            }
 
         return JSONResponse(await anyio.to_thread.run_sync(check))
 
@@ -1051,9 +1060,21 @@ def build_app(registry: Registry) -> Starlette:
                 )
         params = request.path_params
         try:
+            if (
+                request.method == "GET"
+                and "token" in params
+                and "unpublish" in request.query_params
+            ):
+                effect = await anyio.to_thread.run_sync(
+                    registry.unpublish_effect, params["token"]
+                )
+                return JSONResponse({"effect": effect})
+            working = "session" in params
             result = await anyio.to_thread.run_sync(
-                registry.app_schedule_status,
-                params["token"],
+                registry.working_schedule_status
+                if working
+                else registry.app_schedule_status,
+                params["session"] if working else params["token"],
                 params.get("action"),
                 params.get("name"),
             )
@@ -1315,6 +1336,21 @@ def build_app(registry: Registry) -> Starlette:
                 methods=["POST"],
             ),
             Route("/api/apps", list_apps, methods=["GET"]),
+            Route(
+                "/api/sessions/{session}/app/schedules",
+                app_schedule_status,
+                methods=["GET"],
+            ),
+            Route(
+                "/api/sessions/{session}/app/schedules/{action}",
+                app_schedule_status,
+                methods=["POST"],
+            ),
+            Route(
+                "/api/sessions/{session}/app/schedules/{name}/{action}",
+                app_schedule_status,
+                methods=["POST"],
+            ),
             Route("/api/apps/{token}/schedules", app_schedule_status, methods=["GET"]),
             Route(
                 "/api/apps/{token}/schedules/{action}",

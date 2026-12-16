@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- Require Nontainer 0.30.0 and enable scheduled app routes before publishing. The current publication takes precedence while it exists. Switching versions preserves approvals, pauses and run history.
+
 - Let Agno and agex read skills from selected sessions with
   `NONTAINER_STUDIO_SKILL_AUTHORS`. An optional catalog shows available
   skills at the start of a turn.

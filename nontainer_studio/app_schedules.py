@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from nontainer import Ref, Store
 from nontainer.apps import (
     AppRuntime,
     AppScheduleBudget,
@@ -19,6 +20,8 @@ from nontainer.apps import (
     AppScheduleRegistry,
     AppsConfig,
 )
+from nontainer.apps.dispatch import PUBLISH_EXCLUDE
+from nontainer.errors import WorkspaceError
 from nontainer.schedule_specs import format_duration
 
 from .session import Db
@@ -37,6 +40,32 @@ def app_flags(ws):
         "scheduled": scheduled,
         "headless": scheduled and not fs.isfile(f"{root}/index.html"),
     }
+
+
+def app_files(studio, ws):
+    root = f"{ws.root}/app"
+    paths = studio._browser_files(ws)
+    if ws.files.fs.isdir(root):
+        excluded = tuple(f"{ws.root}/{p}" for p in PUBLISH_EXCLUDE)
+        paths.update(
+            path
+            for path in ws.files.list(root, recursive=True)
+            if not path.startswith(excluded) and ws.files.fs.isfile(path)
+        )
+    return paths
+
+
+def _working_snapshot(studio, entry, stack):
+    # Never give a live job the author's workspace, cache or host objects.
+    # Materialize only the publishable files, once for both frozen runtimes.
+    store = stack.enter_context(Store(memory=True))
+    with studio._store.resolve(Ref(entry["session"], entry["head"])) as source:
+        with store.open("working", autocommit=False, root=source.root) as copy:
+            for path in app_files(studio, source):
+                copy.files.write(path, source.files.read(path))
+            copy.commit()
+            ref = copy.ref
+    return store, ref
 
 
 def check_executor():
@@ -164,11 +193,15 @@ class _Watch:
 
 @contextmanager
 def scheduled_runtime(
-    publication, version, python_config, database, registry, *, hint=None, log_sink=None
+    source, revision, python_config, database, registry, *, hint=None, log_sink=None
 ):
-    """Use the same grants and budgets for a simulation and a live fire."""
+    """Run a frozen app from a private snapshot store or a publication."""
     python, config = _schedule_config(python_config, database, hint, registry.max_bytes)
-    with closing(publication.open(version, execute=True, python=python)) as ws:
+    if isinstance(source, Store):
+        workspace = source.resolve(revision, python=python, cache=False)
+    else:
+        workspace = source.open(revision, execute=True, python=python)
+    with closing(workspace) as ws:
         yield AppRuntime(ws, config, frozen=True, log_sink=log_sink)
 
 
@@ -225,6 +258,8 @@ class AppSchedules:
         # The manifest owner updates desired under Studio's lock. Only the
         # polling thread opens, replaces and retires the dedicated runtimes.
         self.desired = {}
+        # Enabled private apps remain tracked even when _cron.py is removed.
+        self.working = {}
         self.pinned = set()
         self.active = {}
         self.retired = []
@@ -233,6 +268,72 @@ class AppSchedules:
             target=self._run, name="studio-app-clock", daemon=True
         )
 
+    def working_entry(self, name, row):
+        """Project a session's committed app onto the same deployment contract."""
+        return self._working_revision(
+            dict(session=name, db=row["db"], **row.get("app_schedule", {}))
+        )
+
+    def _working_revision(self, entry):
+        name = entry["session"]
+        store = self.studio._store
+        try:
+            head = store.repo.branches.get(name)
+            if head is None:
+                raise ValueError("Working session has no committed revision.")
+            before = entry.get("checked")
+            if before == head:
+                return entry
+            if before and not self._app_changed(name, before, head):
+                # Reuse both frozen workers across conversation and log commits.
+                entry["checked"] = head
+                return entry
+            with store.resolve(Ref(name, head)) as tree:
+                flags = app_flags(tree)
+        except Exception as exc:
+            # A separate binding fences off the old worker even if it is
+            # already discovering. Retry on the next poll without retiring
+            # the deployment or clearing its claims.
+            return dict(
+                entry,
+                head=None,
+                checked=None,
+                current="working:unavailable",
+                versions={},
+                source_error=str(exc) or "Cannot read working revision.",
+            )
+        version = f"working:{head}"
+        return dict(
+            entry,
+            head=head,
+            checked=head,
+            current=version,
+            versions={version: dict(ref=head, **flags)},
+            source_error=None,
+        )
+
+    def _app_changed(self, name, before, head):
+        try:
+            diff = self.studio._store.changes(Ref(name, before), Ref(name, head))
+        except WorkspaceError:
+            return True  # A restore may have lost the old head. Read afresh.
+        roots = ("/workspace/app/",)
+        if self.studio.apps.browser_libraries:
+            roots += ("/workspace/shared/", "/workspace/vendor/")
+        excluded = tuple(f"/workspace/{p}" for p in PUBLISH_EXCLUDE)
+        return any(
+            f.change != "metadata"
+            and f.path.startswith(roots)
+            and not f.path.startswith(excluded)
+            for f in diff.files
+        )
+
+    def _refresh_working(self):
+        for entry in list(self.working.values()):
+            updated = self._working_revision(entry)
+            if updated is not entry:
+                self.bind(updated)
+
     def bind(self, entry, *, remove=False):
         """Caller holds Studio's lock. Never wait for a clock tick here."""
         deployment = entry["deployment"]
@@ -240,8 +341,15 @@ class AppSchedules:
         enabled = entry.get("enabled", False) and not remove
         if "enabled" not in entry:
             return  # First enable may admit recent one-shots. Resume has a cutoff.
+        if enabled and "head" in entry:
+            self.working[entry["session"]] = entry
+        else:
+            self.working.pop(entry.get("session"), None)
         view = self.registry.bind(deployment, version, enabled=enabled, now=time.time())
-        if enabled and entry["versions"][version].get("scheduled"):
+        if enabled and entry.get("source_error"):
+            self.registry.suspend(view, entry["source_error"])
+            self.desired.pop(deployment, None)
+        elif enabled and entry["versions"][version].get("scheduled"):
             try:
                 check_executor()
             except ValueError as exc:
@@ -267,10 +375,14 @@ class AppSchedules:
     def _watch(self, deployment, entry):
         version, rel = entry["current"], entry["db"]
         path = self.studio._store.path / rel
-        publication = self.studio._store.publication(entry["pub"])
-        if publication is None:
-            raise ValueError("Published app is missing from the store.")
         with ExitStack() as stack:
+            if "head" in entry:
+                source, revision = _working_snapshot(self.studio, entry, stack)
+            else:
+                source = self.studio._store.publication(entry["pub"])
+                if source is None:
+                    raise ValueError("Published app is missing from the store.")
+                revision = version
             monitor = stack.enter_context(
                 closing(
                     sqlite3.connect(
@@ -281,7 +393,13 @@ class AppSchedules:
                     )
                 )
             )
-            args = publication, version, self.studio._python_config, path, self.registry
+            args = (
+                source,
+                revision,
+                self.studio._python_config,
+                path,
+                self.registry,
+            )
             reader = stack.enter_context(scheduled_runtime(*args))
             worker = stack.enter_context(
                 scheduled_runtime(*args, hint=self.clock.hint(deployment))
@@ -297,6 +415,7 @@ class AppSchedules:
 
     def tick(self, now=None):
         with self.studio._lock:
+            self._refresh_working()
             desired = self.desired.copy()
             self.pinned.update(entry["db"] for entry in desired.values())
         for deployment, entry in desired.items():
@@ -368,6 +487,7 @@ def status(entry, view, *, deferred=None, discovery=None):
     now = time.time()
     result = dict(
         enabled=False,
+        source="working" if "head" in entry else "published",
         version=entry["current"],
         discovering=False,
         discovery_error=None,
@@ -501,6 +621,7 @@ def author_status(report, name, *, scheduled, draft_differs):
     return dict(
         id=name,
         state=state,
+        source=report["source"],
         version=report["version"],
         draft_differs=draft_differs,
         enabled=enabled,

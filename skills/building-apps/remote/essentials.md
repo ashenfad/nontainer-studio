@@ -1,4 +1,4 @@
-- Studio's published schedules require the local executor. Use `scheduling` for chat reminders.
+- Studio's app schedules require the local executor. Use `scheduling` for chat reminders.
 - `test_app`, `ws-pytest` and `ws-curl` use live data unless you bind a
   test store. Start empty with `testdb.reset()` or copy live rows with
   `testdb.reset(copy=True)`. Use `ws-curl --bind db=testdb` for endpoints,

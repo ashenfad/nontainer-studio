@@ -5,13 +5,15 @@
   `run_python`.
 - For the sample dashboard run `python tests/seed_dashboard.py` after copying
   the starter. Test runs discard file edits.
-- For published jobs, check `ws-app-cron --help` and read
-  `host/references/schedules.md`. Preview has no clock. Validate with
+- For scheduled jobs, check `ws-app-cron --help` and read
+  `host/references/schedules.md`. Validate with
   `ws-app-cron list`. Preview with `ws-app-cron next ID`
   and simulate with `ws-app-cron test ID --next`. For a fixed time use
   `ws-app-cron test ID DUE`. For multiple runs, use `ws-app-cron simulate ID --for 1h`.
   Inspect the resulting rows in `testdb` before loading the page.
-  Read `ws-app-cron status ID` for this session's published job. Check
-  its version and whether the draft differs before reporting success.
+  Read `ws-app-cron status ID` before reporting success. Check the source,
+  approval, job state and whether the draft differs. The user enables schedules
+  in **View runs**. Jobs follow the latest committed app until published,
+  then the served version. Edits to an enabled private app become live on commit.
   See `starters/counter/ABOUT.md` for a complete interval example.
   If the app also has a page, run both checks. Use `scheduling` for chat reminders.

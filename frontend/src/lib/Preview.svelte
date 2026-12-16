@@ -5,6 +5,7 @@
     // PUBLISHED shows the frozen version against the live database.
     // A background app needs no page in either mode.
     import { api } from './api.js'
+    import AppRuns from './AppRuns.svelte'
     import PublishedView from './PublishedView.svelte'
 
     // `readonly` is a delegate: publishing commits its open work and
@@ -117,6 +118,7 @@
     // log a 404 on every empty session).
     let probe = $state(null)
     $effect(() => {
+        void app?.token
         const key = src
         let dead = false
         api(`/api/sessions/${rt.name}/app`)
@@ -207,19 +209,7 @@
             onChanged={() => rt.syncApps()}
         />
     {:else if live?.headless}
-        <div class="no-app">
-            <div>
-                <h3>Background app</h3>
-                <p>Schedules stay off in preview.</p>
-                {#if app?.headless}
-                    <button class="small runs" onclick={() => (mode = 'published')}>
-                        View runs · {app.current}
-                    </button>
-                {:else}
-                    <p>Publish this version to manage its runs.</p>
-                {/if}
-            </div>
-        </div>
+        <h3 class="background">Background app</h3>
     {:else if live?.exists}
         {#key src}
             <!-- allow-modals: agent apps use alert()/confirm() for
@@ -248,6 +238,33 @@
                 </p>
             </div>
         </div>
+    {/if}
+    {#if mode === 'live' && live && !readonly}
+        {#if app && (live.scheduled || app.has_schedules)}
+            <div class="source">
+                <span>
+                    {#if !app.scheduled}
+                        Published {app.current} has no schedules.
+                    {:else if app.schedules_enabled}
+                        Schedules run from published {app.current}.
+                    {:else}
+                        Schedules are off on published {app.current}.
+                    {/if}
+                    Working schedules are inactive until published.
+                </span>
+                <button class="small" onclick={() => (mode = 'published')}>
+                    View published version
+                </button>
+            </div>
+        {:else if !app && (live.scheduled || live.schedules_enabled)}
+            {#key rt.name}
+                <AppRuns app={live} workingSession={rt.name}
+                    onChanged={(data) => {
+                        if (data && probe) probe = { ...probe, schedules_enabled: data.enabled }
+                        rt.loadApps()
+                    }} />
+            {/key}
+        {/if}
     {/if}
 </div>
 
@@ -369,6 +386,7 @@
     }
     iframe {
         flex: 1;
+        min-height: 0;
         border: none;
         background: #fff;
     }
@@ -380,7 +398,21 @@
         text-align: center;
         color: var(--text-muted);
     }
-    .runs { margin-top: 0.7rem; }
+    .background {
+        font-size: 0.9rem;
+        padding: 0.8rem 0.75rem 0;
+    }
+    .source {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+        padding: 0.5rem 0.7rem;
+        color: var(--text-muted);
+        font-size: 0.78rem;
+        border-top: 1px solid var(--border);
+    }
     .no-app h3 {
         color: var(--text);
         margin-bottom: 0.4rem;
