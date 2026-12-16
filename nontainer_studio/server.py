@@ -841,7 +841,12 @@ def build_app(registry: Registry) -> Starlette:
             with session.ws.lock:
                 exists = bool(session.ws.files.fs.isdir(f"{session.ws.root}/app"))
                 flags = app_flags(session.ws)
-                return {"exists": exists, **(flags if flags["scheduled"] else {})}
+            # Release the workspace lock before consulting the registry.
+            if flags["scheduled"]:
+                return {"exists": exists, **flags}
+            if registry.has_working_deployment(session.name):
+                return {"exists": exists, "has_schedules": True}
+            return {"exists": exists}
 
         return JSONResponse(await anyio.to_thread.run_sync(check))
 

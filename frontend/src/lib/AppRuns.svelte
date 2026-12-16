@@ -77,7 +77,7 @@
             <div class="row">
                 <h3>Scheduled runs · {workingSession ? 'Working version' : app.current}</h3>
             </div>
-            {#if !app.scheduled && !app.headless}
+            {#if !(workingSession ? snapshot.enabled : app.scheduled) && !app.headless}
                 <p>This version has no schedules.</p>
             {:else if workingSession}
                 <p>Schedules follow committed app changes and run even with preview closed.</p>

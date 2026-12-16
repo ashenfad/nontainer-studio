@@ -254,7 +254,7 @@
                     View published version
                 </button>
             </div>
-        {:else if !app && live.scheduled}
+        {:else if !app && (live.scheduled || live.has_schedules)}
             {#key rt.name}
                 <AppRuns app={live} workingSession={rt.name} onChanged={() => rt.loadApps()} />
             {/key}
