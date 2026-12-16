@@ -31,7 +31,7 @@
             allow="autoplay"
         ></iframe>
     {/if}
-    {#if app.has_schedules || app.scheduled || app.headless || app.schedules_enabled}
+    {#if app.has_schedules || app.scheduled || app.headless}
         <AppRuns {app} {onChanged} />
     {/if}
 {/key}

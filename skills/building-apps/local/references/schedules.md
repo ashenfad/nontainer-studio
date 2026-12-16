@@ -7,14 +7,13 @@ Live jobs run at most once per minute. Draft tests accept `every` down to
 before writing code. If a requested cadence is unsupported, explain the
 limit before offering an approximation.
 
-An app can run privately with or without a page. The user chooses
-**Enable schedules** under **View runs** or directly on a background app.
-Run `ws-app-cron status ID` before saying a job is active. Check `source`,
-`version` and `draft_differs` first.
+Schedules run automatically with or without a page. Write handlers first,
+then commit `app/api/_cron.py`. Run `ws-app-cron status ID` before saying
+a job is active. Check `source`, `version` and `draft_differs` first.
 
 - `working` follows committed app files while no publication exists.
-  Edits to an enabled working app take effect automatically. Keep experimental
-  changes in a separate fork and test with the test environment.
+  Forks run independently against the same live database. Test commands
+  use test data, but a commit can also change live behavior.
 - `published` follows the served version, including rollbacks. Draft commands
   still test edits. Publish to make them live. Unpublishing hands scheduling
   back to the working app if the authoring session still exists.
@@ -22,8 +21,13 @@ Run `ws-app-cron status ID` before saying a job is active. Check `source`,
 `enabled` is app-wide. Check the job's `state`, `hold`, `error`,
 `deferred.reason`, `last` and `next_due` in the JSON response. Times are
 UTC. If discovery is pending, check again after a clock poll. For
-`disabled`, tell the user where to enable schedules. For `no_schedule_file`,
-check whether the active source contains `app/api/_cron.py`.
+`no_schedule_file`, check the active source for `app/api/_cron.py`.
+To stop a job, remove its definition from the active version.
+
+Use one POST route for related jobs and switch on `req.cron.id`. Never
+sleep to stagger jobs. Studio has two workers and a 20-second execution
+timeout. If discovery reports an invalid scheduled module, inspect that
+file for Python syntax errors, including unexpanded shell variables.
 Workspace `cron/` commands stay in the session and do not publish.
 
 One-shots share a server-wide allowance of one start per second with a

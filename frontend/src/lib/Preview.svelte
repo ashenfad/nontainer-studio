@@ -245,10 +245,8 @@
                 <span>
                     {#if !app.scheduled}
                         Published {app.current} has no schedules.
-                    {:else if app.schedules_enabled}
-                        Schedules run from published {app.current}.
                     {:else}
-                        Schedules are off on published {app.current}.
+                        Schedules run from published {app.current}.
                     {/if}
                     Working schedules are inactive until published.
                 </span>
@@ -256,13 +254,9 @@
                     View published version
                 </button>
             </div>
-        {:else if !app && (live.scheduled || live.schedules_enabled)}
+        {:else if !app && live.scheduled}
             {#key rt.name}
-                <AppRuns app={live} workingSession={rt.name}
-                    onChanged={(data) => {
-                        if (data && probe) probe = { ...probe, schedules_enabled: data.enabled }
-                        rt.loadApps()
-                    }} />
+                <AppRuns app={live} workingSession={rt.name} onChanged={() => rt.loadApps()} />
             {/key}
         {/if}
     {/if}

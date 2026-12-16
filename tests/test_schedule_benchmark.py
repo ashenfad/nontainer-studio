@@ -128,9 +128,7 @@ def test_minute_and_every_fast_job_progress_under_continuous_load(
         )
 
 
-def test_one_fast_interval_limit_leaves_minute_and_controls_available(
-    tmp_path, workload
-):
+def test_one_fast_interval_limit_leaves_minute_available(tmp_path, workload):
     with closing(Registry(store=tmp_path, model_factory=lambda *a: None)) as reg:
         reg._build_agent = lambda *a, **kw: None
         host = reg.app_schedules
@@ -148,10 +146,8 @@ def test_one_fast_interval_limit_leaves_minute_and_controls_available(
         ]
         assert {r.id for r in host.tick(start + 60)} == {"minute", "fast-00"}
         host.clock.drain()
-        reg.app_schedule_status(token, "pause", "fast-00")
-        assert [r.id for r in host.tick(start + 120)] == ["minute"]
+        assert {r.id for r in host.tick(start + 120)} == {"minute", "fast-00"}
         host.clock.drain()
-        assert not reg.app_schedule_status(token, "disable")["enabled"]
 
 
 def test_busy_writer_and_failed_discovery_recover_without_replay(tmp_path, workload):

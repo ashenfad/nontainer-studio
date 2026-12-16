@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- Run committed app schedules automatically, including existing apps and forks. Remove Studio's enable, disable, pause and resume controls. On upgrade, old Studio disables and manual pauses no longer stop jobs. Forks can write to the same database.
+
 - Require Nontainer 0.30.0 and enable scheduled app routes before publishing. The current publication takes precedence while it exists. Switching versions preserves approvals, pauses and run history.
 
 - Let Agno and agex read skills from selected sessions with
