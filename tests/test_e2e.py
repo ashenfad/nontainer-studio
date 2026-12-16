@@ -2125,3 +2125,36 @@ def test_browse_provider_models(page, server):
     expect(page.locator(".model-menu")).to_have_count(0)
     assert calls == ["openai", "ollama"]
     assert chosen == ["openai:gpt-6.3-astra", "ollama:private:latest"]
+
+
+def test_private_dashboard_schedule_handoff(page, server):
+    page.goto(f"{server}/?session=e2e-working-clock")
+    _send(
+        page,
+        '!tool terminal {"command":"cp -r skills/building-apps/starters/counter/app ."}\n!text Ready.',
+    )
+    preview = page.locator(".preview")
+    preview.get_by_text("View runs", exact=False).click(timeout=20000)
+    runs = preview.get_by_role("region", name="Scheduled runs")
+    expect(runs).to_contain_text("Working version")
+    runs.get_by_text("Enable schedules").click()
+    expect(runs.get_by_text("Disable schedules")).to_be_visible()
+    expect(runs).to_contain_text("tick", timeout=15000)
+    page.locator(".pub-main").click()
+    expect(preview).to_contain_text("Schedules run from published v1")
+    expect(runs).to_have_count(0)
+    _send(
+        page,
+        '!tool terminal {"command":"echo changed > app/index.html"}\n!text Edited.',
+    )
+    expect(page.locator(".pub-main")).to_contain_text("1 file", timeout=15000)
+    preview.get_by_text("View published version").click()
+    danger = preview.locator(".verb.danger").first
+    danger.click()
+    expect(preview).to_contain_text("switch to the changed working version")
+    danger.click()
+    expect(preview).to_contain_text("Working version")
+    preview.get_by_text("View runs", exact=False).click()
+    expect(runs.get_by_text("Disable schedules")).to_be_visible()
+    runs.get_by_text("Disable schedules").click()
+    expect(runs.get_by_text("Enable schedules")).to_be_visible()

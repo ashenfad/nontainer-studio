@@ -59,8 +59,27 @@
         )
     }
 
-    const unpublish = () => {
+    let warning = $state(null)
+    const warnings = {
+        switch: 'Enabled schedules will switch to the changed working version.',
+        no_schedule_file: 'The working version has no schedules. Approval will still apply when they return.',
+        stop: 'Schedules will stop because the authoring session is gone.',
+    }
+    const unpublish = async () => {
         const key = `unpublish:${app.token}`
+        if (armed !== key && app.has_schedules) {
+            busy = key
+            error = null
+            try {
+                const { effect } = await api(`/api/apps/${app.token}/schedules?unpublish=1`)
+                warning = warnings[effect]
+            } catch (e) {
+                error = e.message
+                return
+            } finally {
+                busy = null
+            }
+        }
         if (!arm(key)) return
         return run(key, () => api(`/api/apps/${app.token}`, undefined, 'DELETE'))
     }
@@ -128,16 +147,17 @@
             class="verb danger"
             class:armed={armed === `unpublish:${app.token}`}
             disabled={busy != null}
-            title="Removes every version and stops scheduling. Shared databases stay available to other sessions and apps."
+            title="Removes every published version and the link. Shared databases stay available."
             onclick={unpublish}
         >
             {armed === `unpublish:${app.token}`
-                ? app.scheduled || app.schedules_enabled
-                    ? 'really unpublish — stop schedules and remove every version'
-                    : `really unpublish — ${app.versions.length} version${app.versions.length === 1 ? '' : 's'} and the link stop working`
+                ? `really unpublish — ${app.versions.length} version${app.versions.length === 1 ? '' : 's'} and the link stop working`
                 : 'unpublish'}
         </button>
     </div>
+    {#if armed === `unpublish:${app.token}` && warning}
+        <p role="alert" style="color: var(--warning)">{warning}</p>
+    {/if}
     {#if !app.headless}<code class="token">{app.url}</code>{/if}
     {#if app.description}
         <!-- What the app IS, generated from the session that built it

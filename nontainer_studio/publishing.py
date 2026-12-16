@@ -24,6 +24,7 @@ from nontainer.errors import WorkspaceError
 
 from .app_schedules import (
     VisitorHint,
+    app_files,
     app_flags,
     author_status,
     check_executor,
@@ -189,6 +190,20 @@ class PublishingMixin:
                 if "enabled" in entry:
                     self.app_schedules.bind(entry)
 
+            for name, row in manifest["sessions"].items():
+                if "app_schedule" in row and self._working_owner(name, manifest):
+                    self.app_schedules.bind(self.app_schedules.working_entry(name, row))
+
+    def _working_owner(self, name, manifest):
+        row = manifest["sessions"].get(name)
+        return (
+            row
+            and row.get("db")
+            and not row.get("curator")
+            and not self.is_delegate(name, manifest)
+            and not self._author_app(name, manifest["apps"])
+        )
+
     def _live_schedule_status(
         self, name: str, home: Workspace, ws: Workspace, job: str
     ) -> dict:
@@ -201,24 +216,27 @@ class PublishingMixin:
                 session = self._sessions.get(name)
                 if session is None or session.ws is not home:
                     raise RuntimeError("workspace no longer active")
-                entry = self._author_app(name, self._manifest()["apps"])
-                if not entry:
-                    return dict(
-                        id=job,
-                        state="unpublished",
-                        enabled=False,
-                        version=None,
-                        draft_differs=None,
-                    )
-                token, version = entry["token"], entry["current"]
-                report = self.app_schedule_status(token)
+                manifest = self._manifest()
+                entry = self._author_app(name, manifest["apps"])
                 tree = None
-                if ws.uncommitted or ws.head != entry["versions"][version].get(
-                    "commit"
-                ):
-                    tree = stack.enter_context(self._version_tree(token, version))
-                    if tree is None:
-                        raise RuntimeError("missing published version")
+                if entry:
+                    token, version = entry["token"], entry["current"]
+                    report = self._schedule_report(entry)
+                    if ws.uncommitted or ws.head != entry["versions"][version].get(
+                        "commit"
+                    ):
+                        tree = stack.enter_context(self._version_tree(token, version))
+                        if tree is None:
+                            raise RuntimeError("missing published version")
+                else:
+                    entry = self._working_source(name, manifest)
+                    report = self._schedule_report(entry)
+                    if entry.get("source_error"):
+                        raise RuntimeError(entry["source_error"])
+                    if ws.uncommitted or ws.head != entry["head"]:
+                        tree = stack.enter_context(
+                            self._store.resolve(Ref(name, entry["head"]))
+                        )
             finally:
                 self._lock.release()
             return author_status(
@@ -229,58 +247,105 @@ class PublishingMixin:
             )
 
     def _draft_differs(self, ws, tree):
-        # Compare with the served version, including edits in this terminal
+        # Compare with the active snapshot, including edits in this terminal
         # call. changed_since() only sees committed bytes.
-        def files(workspace):
-            root = f"{workspace.root}/app"
-            paths = self._browser_files(workspace)
-            if workspace.files.fs.isdir(root):
-                excluded = tuple(f"{workspace.root}/{p}" for p in PUBLISH_EXCLUDE)
-                paths.update(
-                    path
-                    for path in workspace.files.list(root, recursive=True)
-                    if not path.startswith(excluded) and workspace.files.fs.isfile(path)
-                )
-            return paths
-
-        paths = files(ws)
-        return paths != files(tree) or any(
+        paths = app_files(self, ws)
+        return paths != app_files(self, tree) or any(
             ws.files.read(path) != tree.files.read(path) for path in paths
         )
+
+    def _working_source(self, name, manifest):
+        if not self._working_owner(name, manifest):
+            raise KeyError(name)
+        # Show the revision actually bound, even if a new commit is pending.
+        return self.app_schedules.working.get(name) or self.app_schedules.working_entry(
+            name, manifest["sessions"][name]
+        )
+
+    def working_schedule_status(self, session, action=None, name=None):
+        with self._lock:
+            manifest = self._manifest()
+            entry = self._working_source(session, manifest)
+            return self._schedule_control(manifest, entry, action, name)
 
     def app_schedule_status(self, token, action=None, name=None):
         with self._lock:
             manifest = self._manifest()
-            entry = manifest["apps"][token]
-            deployment = entry["deployment"]
-            registry = self.app_schedules.registry
-            if action in ("enable", "disable") and name is None:
-                if action == "enable":
-                    if not _flags(entry)["scheduled"]:
-                        raise ValueError("current version has no api/_cron.py")
-                    check_executor()
-                elif "enabled" not in entry:
-                    return status(entry, None)
-                entry["enabled"] = action == "enable"
-                self._save_manifest(manifest)
-                self.app_schedules.bind(entry)
-            elif name and action in ("pause", "resume"):
-                view = registry.snapshot(deployment)
-                if not view or name not in schedule_names(view):
-                    raise KeyError(name)
-                registry.set_hold(
-                    deployment, name, "paused in Studio" if action == "pause" else None
-                )
-            elif action:
-                raise KeyError(action)
-            view = registry.snapshot(deployment)
-        deferred = self.app_schedules.clock.deferred(view) if view else {}
+            return self._schedule_control(
+                manifest, manifest["apps"][token], action, name
+            )
+
+    def _schedule_control(self, manifest, entry, action, name):
+        registry = self.app_schedules.registry
+        deployment = entry.get("deployment")
+        if action in ("enable", "disable") and name is None:
+            if action == "enable":
+                if entry.get("source_error"):
+                    raise ValueError(entry["source_error"])
+                if not _flags(entry)["scheduled"]:
+                    raise ValueError("current version has no api/_cron.py")
+                check_executor()
+            elif "enabled" not in entry:
+                return status(entry, None)
+            grant = dict(
+                deployment=deployment or secrets.token_hex(16),
+                enabled=action == "enable",
+            )
+            if "head" in entry:
+                manifest["sessions"][entry["session"]]["app_schedule"] = grant
+                entry = {**entry, **grant}
+            else:
+                entry.update(grant)
+            self._save_manifest(manifest)
+            self.app_schedules.bind(entry)
+        elif name and action in ("pause", "resume"):
+            view = registry.snapshot(deployment) if deployment else None
+            if not view or name not in schedule_names(view):
+                raise KeyError(name)
+            registry.set_hold(
+                deployment, name, "paused in Studio" if action == "pause" else None
+            )
+        elif action:
+            raise KeyError(action)
+        return self._schedule_report(entry)
+
+    def _schedule_report(self, entry):
+        deployment = entry.get("deployment")
+        host = self.app_schedules
+        view = host.registry.snapshot(deployment) if deployment else None
+        deferred = host.clock.deferred(view) if view else {}
         discovery = (
-            self.app_schedules.clock.discovery_stats(deployment)
-            if view and view.enabled
-            else None
+            host.clock.discovery_stats(deployment) if view and view.enabled else None
         )
         return status(entry, view, deferred=deferred, discovery=discovery)
+
+    def unpublish_effect(self, token):
+        """Compare committed files against the served version, including rollbacks."""
+        with self._lock:
+            manifest = self._manifest()
+            entry = manifest["apps"].pop(token)
+            if not entry.get("enabled"):
+                return None
+            name = entry.get("session")
+            if (
+                not self._working_owner(name, manifest)
+                or self._db_of(name, manifest) != entry["db"]
+            ):
+                return "stop"
+            head = self._store.repo.branches.get(name)
+            version = entry["current"]
+            if head != entry["versions"][version].get("commit"):
+                with (
+                    self._store.resolve(Ref(name, head)) as working,
+                    self._version_tree(token, version) as served,
+                ):
+                    if self._draft_differs(working, served):
+                        return (
+                            "switch"
+                            if app_flags(working)["scheduled"]
+                            else "no_schedule_file"
+                        )
+            return None
 
     def _migrate_published(self) -> None:
         """Bring pre-app publications forward, once, at startup.
@@ -733,7 +798,10 @@ class PublishingMixin:
                 if not entry:
                     entry = {
                         "token": token,
-                        "deployment": secrets.token_hex(16),
+                        **(
+                            manifest["sessions"][name].pop("app_schedule", None)
+                            or {"deployment": secrets.token_hex(16)}
+                        ),
                         "pub": pub,
                         "session": name,
                         "created": time.time(),
@@ -1347,8 +1415,8 @@ class PublishingMixin:
         here is what releases the origin session's pinned history, so
         an app taken down stops keeping one.
 
-        The origin session is untouched — an app was never the session's
-        state, only a version of its `app/` tree over the same store."""
+        If the author still exists, its working app takes over the same
+        deployment and schedule approval. No session files are changed."""
         with self._lock:
             # nontainer keeps the version it points at while others
             # remain, so a pointer left behind an earlier publish would
@@ -1359,7 +1427,16 @@ class PublishingMixin:
             entry = manifest["apps"].pop(token, None)
             if entry is None:
                 raise KeyError(token)
-            self.app_schedules.bind(entry, remove=True)
+            author = entry.get("session")
+            working = None
+            if (
+                "enabled" in entry
+                and self._working_owner(author, manifest)
+                and self._db_of(author, manifest) == entry["db"]
+            ):
+                row = manifest["sessions"][author]
+                row["app_schedule"] = {k: entry[k] for k in ("deployment", "enabled")}
+                working = self.app_schedules.working_entry(author, row)
             self._drop_snapshots(token)
             self._forget_db(entry["db"])
             pub = _pub_name(entry, token)
@@ -1375,6 +1452,10 @@ class PublishingMixin:
             ]:
                 self._unpublish_version(pub, name)
             self._save_manifest(manifest)
+            if working:
+                self.app_schedules.bind(working)
+            else:
+                self.app_schedules.bind(entry, remove=True)
             # The row first, the tags after: a stop in between leaves a
             # name nothing reaches, where the other order would leave a
             # row naming a commit that has been let go.

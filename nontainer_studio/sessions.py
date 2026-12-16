@@ -1943,6 +1943,8 @@ class Registry(
                 self._released_wakes.pop(victim, None)
                 manifest = self._manifest()
                 rel = self._db_of(victim, manifest)
+                if working := self.app_schedules.working.get(victim):
+                    self.app_schedules.bind(working, remove=True)
                 manifest["sessions"].pop(victim, None)
                 if self.is_memory(victim):
                     self.memory_owned = False

@@ -562,7 +562,7 @@ def read_status(session, name="send"):
 def test_author_status_is_read_only_and_compares_served_version(tmp_path):
     with closing(studio(tmp_path)) as reg:
         session = reg.open("author")
-        assert read_status(session)["state"] == "unpublished"
+        assert read_status(session)["state"] == "no_schedule_file"
         seed(session)
         now = int(time.time()) + 1
         remind(session, now)
@@ -603,7 +603,8 @@ def test_author_status_is_read_only_and_compares_served_version(tmp_path):
         assert failed["state"] == "discovery_failed" and failed["discovery_error"]
         assert failed["next_due"] is None and failed["last"]["version"] == "v1"
         reg.unpublish(token)
-        assert read_status(session)["state"] == "unpublished"
+        assert read_status(session)["source"] == "working"
+        assert read_status(session)["state"] == "discovering"
 
 
 def test_status_does_not_follow_db_sharing_or_slug_reuse(tmp_path):
@@ -612,10 +613,247 @@ def test_status_does_not_follow_db_sharing_or_slug_reuse(tmp_path):
         seed(session)
         token = reg.publish("author")["token"]
         for other in (reg.open("other"), reg.fork(session)):
-            assert read_status(other)["state"] == "unpublished"
+            report = read_status(other)
+            assert report["source"] == "working" and not report["enabled"]
             assert other.ws.terminal(f"ws-app-cron status send {token}").exit_code == 2
         reg.delete(session)
         with pytest.raises(ReservedSessionError):
             reg.open("author")
         reg.unpublish(token)
-        assert read_status(reg.open("author"))["state"] == "unpublished"
+        assert read_status(reg.open("author"))["state"] == "no_schedule_file"
+
+
+def test_working_switch_preserves_claims_holds_and_history(tmp_path):
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        now = int(time.time()) + 1
+        remind(session, now)
+        session.ws.commit()
+        host = reg.app_schedules
+        assert not host.tick(now)
+        assert read_status(session)["state"] == "disabled"
+        result = reg.working_schedule_status("author", "enable")
+        assert result["source"] == "working" and result["discovering"]
+        assert len(host.tick(now)) == 1, reg.working_schedule_status("author")
+        host.clock.drain()
+        assert read_status(session)["last"]["state"] == "ok"
+        reg.working_schedule_status("author", "pause", "send")
+        token = reg.publish("author")["token"]
+        assert not reg.unpublish_effect(token)
+        assert not host.tick(now + 1)
+        report = read_status(session)
+        assert report["source"] == "published" and report["state"] == "paused"
+        assert report["last"]["version"] == result["version"]
+        with pytest.raises(KeyError):
+            reg.working_schedule_status("author", "disable")
+        session.ws.files.write("app/index.html", "draft")
+        session.ws.commit()
+        assert reg.unpublish_effect(token) == "switch"
+        reg.publish("author")
+        assert not reg.unpublish_effect(token)
+        reg.set_current(token, "v1")
+        assert reg.unpublish_effect(token) == "switch"
+        reg.unpublish(token)
+        assert not reg.list_apps()
+        assert not host.tick(now + 2)
+        assert read_status(session)["state"] == "paused"
+        reg.working_schedule_status("author", "resume", "send")
+        assert not host.tick(now + 3)
+        assert len(session.db.query("SELECT * FROM writes")) == 1
+        assert len(reg.working_schedule_status("author")["history"]) == 1
+        reg.working_schedule_status("author", "disable")
+        assert not reg.publish("author")["schedules_enabled"]
+
+
+def test_working_refresh_restart_and_delete(tmp_path):
+    now = int(time.time()) + 1
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        session.ws.commit()
+        reg.working_schedule_status("author", "enable")
+        assert not reg.list_apps()
+    with closing(studio(tmp_path)) as reg:
+        host = reg.app_schedules
+        assert not host.tick(now)
+        assert not reg._sessions
+        session = reg.open("author")
+        first = read_status(session)["version"]
+        session.ws.files.write("notes", "unrelated")
+        session.ws.commit()
+        assert not host.tick(now + 1)
+        assert read_status(session)["version"] == first
+        session.ws.files.write(
+            "app/api/_send.py",
+            """from host import db
+def post(req):
+    db.execute("INSERT INTO writes VALUES ('second')")
+    return {}
+""",
+        )
+        session.ws.commit()
+        remind(session, now + 2)
+        assert len(host.tick(now + 2)) == 1, reg.working_schedule_status("author")
+        host.clock.drain()
+        assert session.db.query("SELECT * FROM writes") == [("second",)]
+        assert read_status(session)["version"] != first
+        assert not reg.working_schedule_status(reg.fork(session).name)["enabled"]
+        reg.delete(session)
+        assert not host.tick(now + 3)
+        assert not host.working and not host.active
+        assert not reg.working_schedule_status(reg.open("author").name)["enabled"]
+
+
+def test_private_counter_keeps_anchor_and_published_code_wins(tmp_path):
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        ws = session.ws
+        assert ws.terminal("cp -r skills/building-apps/starters/counter/app .")
+        host = reg.app_schedules
+        reg.working_schedule_status("author", "enable")
+        now = int(time.time()) + 1
+        assert not host.tick(now)
+        token = reg.publish("author")["token"]
+        assert not host.tick(now + 25)
+        ws.files.write("app/api/_cron.py", "def get(): return []")
+        ws.commit()
+        assert len(host.tick(now + 60)) == 1
+        host.clock.drain()
+        assert session.db.query("SELECT value FROM tick_counter") == [(1,)]
+        assert read_status(session, "tick")["draft_differs"]
+        assert reg.unpublish_effect(token) == "switch"
+        reg.unpublish(token)
+        assert not host.tick(now + 120)
+        assert read_status(session, "tick")["state"] == "unknown_id"
+        assert session.db.query("SELECT value FROM tick_counter") == [(1,)]
+
+
+def test_private_controls_are_owner_scoped_and_require_same_origin(tmp_path):
+    reg = studio(tmp_path)
+    with TestClient(build_app(reg)) as client:
+        session = reg.open("author")
+        seed(session)
+        session.ws.commit()
+        url = "/api/sessions/author/app/schedules"
+        assert client.get(url).json()["source"] == "working"
+        assert (
+            client.post(
+                url + "/enable", json={}, headers={"Origin": "null"}
+            ).status_code
+            == 403
+        )
+        assert client.post(url + "/enable", data={"approve": "true"}).status_code == 415
+        assert client.post(url + "/enable", json={}).json()["enabled"]
+        assert client.get("/api/sessions/author/app").json()["schedules_enabled"]
+        assert client.get("/api/apps").json()["apps"] == []
+        assert client.post(url + "/disable", json={}).status_code == 200
+        token = reg.publish("author")["token"]
+        assert client.post(url + "/enable", json={}).status_code == 404
+        session.ws.files.remove("app/api/_cron.py")
+        session.ws.commit()
+        path = f"/api/apps/{token}/schedules"
+        assert client.get(path + "?unpublish=1").json()["effect"] is None
+        assert client.post(path + "/enable", json={}).json()["enabled"]
+        assert client.get(path + "?unpublish=1").json()["effect"] == "no_schedule_file"
+        reg.unpublish(token)
+        assert client.get(url).json()["enabled"]
+        assert not client.post(url + "/disable", json={}).json()["enabled"]
+
+
+def test_working_jobs_see_only_committed_app_files(tmp_path):
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        ws = session.ws
+        ws.files.write("private.txt", "author only")
+        ws.files.write("app/logs/ignored", "author only")
+        ws.files.write(
+            "app/api/_send.py",
+            """from host import db
+import os
+
+def post(req):
+    assert not os.path.exists('/workspace/private.txt')
+    assert not os.path.exists('/workspace/app/logs/ignored')
+    db.execute("INSERT INTO writes VALUES ('committed')")
+    return {}
+""",
+        )
+        ws.commit()
+        now = int(time.time()) + 1
+        remind(session, now)
+        # A terminal call normally commits all pending writes on return.
+        ws.autocommit = False
+        ws.files.fs.write(
+            "/workspace/app/api/_send.py", b"raise RuntimeError('staged')"
+        )
+        assert ws.uncommitted
+        assert read_status(session)["draft_differs"]
+        assert ws.uncommitted
+        reg.working_schedule_status("author", "enable")
+        host = reg.app_schedules
+        assert len(host.tick(now)) == 1, json.dumps(
+            reg.working_schedule_status("author")
+        )
+        host.clock.drain()
+        assert session.db.query("SELECT * FROM writes") == [("committed",)], (
+            read_status(session)
+        )
+        assert ws.uncommitted
+        assert not reg.list_apps()
+
+
+def test_working_approval_tracks_file_removal_and_return(tmp_path):
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        now = int(time.time()) + 1
+        remind(session, now + 5)
+        ws = session.ws
+        code = ws.files.read("app/api/_cron.py")
+        ws.commit()
+        reg.working_schedule_status("author", "enable")
+        host = reg.app_schedules
+        assert not host.tick(now)
+        ws.files.remove("app/api/_cron.py")
+        ws.commit()
+        assert not host.tick(now + 5)
+        assert not host.active
+        assert read_status(session)["state"] == "no_schedule_file"
+        ws.files.write("app/api/_cron.py", code)
+        ws.commit()
+        assert len(host.tick(now + 6)) == 1
+        host.clock.drain()
+        assert len(session.db.query("SELECT * FROM writes")) == 1
+
+
+def test_unavailable_working_revision_blocks_stale_jobs_then_recovers(
+    tmp_path, monkeypatch
+):
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("author")
+        seed(session)
+        now = int(time.time()) + 1
+        remind(session, now + 5)
+        session.ws.commit()
+        reg.working_schedule_status("author", "enable")
+        host = reg.app_schedules
+        assert not host.tick(now)
+        session.ws.files.write("app/index.html", "new")
+        session.ws.commit()
+
+        def unavailable(*args, **kwargs):
+            raise OSError("failed to open commit")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(reg._store, "resolve", unavailable)
+            assert not host.tick(now + 5)
+            assert (
+                reg.working_schedule_status("author")["discovery_error"]
+                == "failed to open commit"
+            )
+            assert not host.active
+        assert len(host.tick(now + 6)) == 1
+        host.clock.drain()
+        assert len(session.db.query("SELECT * FROM writes")) == 1
