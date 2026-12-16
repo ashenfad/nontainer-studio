@@ -881,23 +881,30 @@ def test_unpublish_detects_new_schedules_behind_a_plain_publication(tmp_path):
         assert len(owner.db.query("SELECT * FROM writes")) == 1
 
 
-def test_private_history_survives_first_publish_without_cron(tmp_path):
+@pytest.mark.parametrize("private", [True, False])
+def test_history_survives_without_any_scheduled_publications(tmp_path, private):
     with closing(studio(tmp_path)) as reg:
         session = reg.open("author")
+        session.ws.files.write("app/index.html", "dashboard")
+        if not private:
+            assert not reg.publish("author")["has_schedules"]
         seed(session)
         now = int(time.time()) + 1
         remind(session, now)
         session.ws.commit()
+        if not private:
+            assert reg.publish("author")["version"] == "v2"
         host = reg.app_schedules
         assert len(host.tick(now)) == 1
         host.clock.drain()
         session.ws.files.remove("app/api/_cron.py")
-        session.ws.files.write("app/index.html", "done")
         session.ws.commit()
         assert not host.tick(now + 1)
         published = reg.publish("author")
         assert published["has_schedules"] and not published["scheduled"]
         token = published["token"]
+        if not private:
+            assert reg.delete_version(token, "v2")["has_schedules"]
     with closing(studio(tmp_path)) as reg:
         assert reg.list_apps()[0]["has_schedules"]
         assert reg.app_schedule_status(token)["history"][0]["state"] == "ok"

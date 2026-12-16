@@ -145,9 +145,8 @@ def _flags(entry):
     row = entry["versions"].get(entry["current"], {})
     return {
         "scheduled": row.get("scheduled", False),
-        # The deployment may have run privately before its first publication.
-        "has_schedules": entry.get("had_schedules", False)
-        or any(v.get("scheduled") for v in entry["versions"].values()),
+        # History belongs to the deployment, even after version deletion.
+        "has_schedules": entry.get("had_schedules", False),
         "headless": row.get("headless", False),
     }
 
@@ -186,6 +185,11 @@ class PublishingMixin:
                                 version,
                                 exc_info=True,
                             )
+                if not entry.get("had_schedules") and any(
+                    v.get("scheduled") for v in entry["versions"].values()
+                ):
+                    entry["had_schedules"] = True
+                    changed = True
             for name, row in manifest["sessions"].items():
                 if not self._working_owner(name, manifest):
                     continue
@@ -820,6 +824,8 @@ class PublishingMixin:
                     # wherever it is read.
                     **self._tag_origin(pub, version, name, commit),
                 }
+                if entry["versions"][version]["scheduled"]:
+                    entry["had_schedules"] = True
                 entry["current"] = version
                 manifest["apps"][token] = entry
                 self._save_manifest(manifest)
