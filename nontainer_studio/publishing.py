@@ -266,6 +266,11 @@ class PublishingMixin:
             name, manifest["sessions"][name]
         )
 
+    def has_working_deployment(self, name):
+        """A private app keeps its run history after removing _cron.py."""
+        with self._lock:
+            return name in self.app_schedules.working
+
     def working_schedule_status(self, session):
         with self._lock:
             return self._schedule_report(

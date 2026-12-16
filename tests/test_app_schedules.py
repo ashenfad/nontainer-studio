@@ -707,6 +707,8 @@ def test_private_status_is_read_only_and_owner_scoped(tmp_path):
         assert client.get(path + "?unpublish=1").json()["effect"] == "no_schedule_file"
         reg.unpublish(token)
         assert not client.get(url).json()["enabled"]
+        probe = client.get("/api/sessions/author/app").json()
+        assert probe["has_schedules"] and not probe.get("scheduled")
 
 
 def test_working_jobs_see_only_committed_app_files(tmp_path):

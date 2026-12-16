@@ -2144,3 +2144,10 @@ def test_private_dashboard_schedule_handoff(page, server):
     preview.get_by_text("View runs", exact=False).click()
     expect(runs).to_contain_text("tick", timeout=15000)
     expect(runs.get_by_role("button")).to_have_count(0)
+    _send(
+        page,
+        '!tool terminal {"command":"rm app/api/_cron.py"}\n!text Removed.',
+    )
+    preview.get_by_text("View runs", exact=False).click(timeout=15000)
+    expect(runs).to_contain_text("This version has no schedules", timeout=15000)
+    expect(runs.get_by_role("button")).to_have_count(0)
