@@ -1,11 +1,16 @@
 # Scheduled apps
 
 Use `"every": "7m"` for elapsed time or five-field cron for calendar jobs.
-Live jobs run at most once per minute. Draft tests accept `every` down to
-10s. A test-only definition will be rejected on the live deployment. An absolute
-`at` time can include seconds and runs once. Check `ws-app-cron --help`
-before writing code. If a requested cadence is unsupported, explain the
-limit before offering an approximation.
+Check `ws-app-cron --help` for this host's live and test limits first.
+Studio defaults to `"every": "5s"`. Only one interval under a minute
+can run per deployment. Calendar cron runs at most once per minute.
+An absolute `at` time can include seconds and runs once. If a requested
+cadence is unsupported, explain the limit before offering an approximation.
+
+For six counters staggered by ten seconds, use one `"every": "10s"` job
+and select the counter with `int(datetime.fromisoformat(req.cron.due).timestamp()) // 10 % 6`
+using `from datetime import datetime`. Guard each write by its due time.
+Avoid generating rolling lists of one-shots for recurring work.
 
 Schedules run automatically with or without a page. Write handlers first,
 then commit `app/api/_cron.py`. Run `ws-app-cron status ID` before saying
@@ -30,7 +35,7 @@ timeout. If discovery reports an invalid scheduled module, inspect that
 file for Python syntax errors, including unexpanded shell variables.
 Workspace `cron/` commands stay in the session and do not publish.
 
-One-shots share a server-wide allowance of one start per second with a
+Sub-minute intervals and one-shots share one start per second with a
 burst of two. A batch can wait. Check **View runs** for the reason.
 Keep stable IDs and allow enough time in the late window. Do not create
 new IDs to retry waiting reminders or chain one-shots for a faster cadence.

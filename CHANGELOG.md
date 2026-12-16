@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- Allow one sub-minute app interval per deployment. The default minimum for `every` is now `5s`. Set `NONTAINER_STUDIO_APP_MIN_INTERVAL=1m` to retain the previous live minimum. Existing short jobs can start on upgrade.
+
 - Run committed app schedules automatically, including existing apps and forks. Remove Studio's enable, disable, pause and resume controls. On upgrade, old Studio disables and manual pauses no longer stop jobs. Forks can write to the same database.
 
 - Require Nontainer 0.30.0 and enable scheduled app routes before publishing. The current publication takes precedence while it exists. Switching versions preserves run history, including runs before publication.

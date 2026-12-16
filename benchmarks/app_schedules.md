@@ -1,10 +1,15 @@
 # Published schedules under load
 
+Studio now defaults to a five-second minimum for app intervals. Run
+`PYTHONPATH=. python benchmarks/app_schedules.py --case default --jobs 1`
+to measure a five-second job with a minute job and a visitor on a
+default installation. The historical measurements below used a
+one-minute live minimum and explicit ten-second overrides.
+
 With a ten-second override, ten fast apps ahead of a minute app took
 **16 of 60** and **14 of 60** fast slots. The minute job never started
 in either sample. In one shared app the minute job started **9.55 s** and
-**10.08 s** late. Keep the one-minute live minimum while investigating
-fairness. These short samples cannot establish a safe production limit.
+**10.08 s** late. These results prompted the fairness work below. These short samples cannot establish a safe production limit.
 
 ## Two passes with a visitor
 
@@ -75,8 +80,9 @@ PYTHONPATH=. python benchmarks/app_schedules.py \
 python -m pytest tests/test_schedule_benchmark.py
 ```
 
-- `baseline` publishes the minute job alone. `default` adds ten invalid
-  ten-second jobs. `aligned` permits those jobs in that same publication.
+- `baseline` publishes the minute job alone. `default` now adds five-second
+  jobs under the configured minimum and the one-fast-job limit.
+  `aligned` permits ten-second jobs in that same publication.
   `split` gives each fast job its own publication and database, then
   registers the minute app last.
 - A fixed initial discovery timestamp aligns the grids. The timed
@@ -150,7 +156,7 @@ ten-second jobs still saw p95 admission lags of 8.26 and 8.52 seconds.
 In separate apps, each fast job committed four or five times. Seven slots
 were coalesced. A turn does not guarantee an on-time start. These short
 runs cannot establish a minute-job p95 or a safe production limit.
-The live floor stays at 60 seconds.
+The live floor was 60 seconds during these tests.
 
 Run the following in a Studio development environment with the matching SDK.
 
@@ -167,7 +173,7 @@ every ID due again on every poll. Each ID must commit twice in each layout.
 
 ## Shared start budget
 
-Studio still requires one minute for live intervals. These disposable
+The original runs used a one-minute minimum. These disposable
 69-second runs lower the floor to ten seconds and publish ten fast
 definitions alongside one minute job. A visitor requests the counter
 once a second when the previous request has finished. All cases use
@@ -210,7 +216,7 @@ PYTHONPATH=. python benchmarks/app_schedules.py --case limited --case split --ca
 
 ## Recovery and the live soak
 
-Keep the one-minute minimum. In the [short recovery runs](app_schedules_recovery.jsonl)
+In the [short recovery runs](app_schedules_recovery.jsonl)
 with a ten-second override, the single allowed fast counter committed
 6/6 slots and Studio rejected the other nine definitions individually.
 Across ten separate publications all ten progressed, committing 47/60

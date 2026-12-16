@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 from nontainer import Workspace
 from nontainer.apps import AppsConfig, BrowserLibraries
+from nontainer.schedule_specs import parse_interval
 
 from .prompts import (
     FRONTEND_NOTES,
@@ -27,6 +28,21 @@ from .prompts import (
 DEFAULT_STORE = Path.home() / ".nontainer-studio"
 DEFAULT_DELEGATE_TOOL_CALLS = 60
 DEFAULT_WAKES = 32
+DEFAULT_APP_MIN_INTERVAL = 5
+
+
+def app_min_interval() -> int:
+    """Live app `every` floor in seconds, read once per Studio registry."""
+    name = "NONTAINER_STUDIO_APP_MIN_INTERVAL"
+    raw = os.getenv(name)
+    if raw is None:
+        return DEFAULT_APP_MIN_INTERVAL
+    try:
+        return parse_interval(raw.strip(), 1)
+    except ValueError as exc:
+        raise ValueError(
+            f"{name} must be a positive duration like 5s, 30s or 1m"
+        ) from exc
 
 
 def _executor_factory() -> Callable[[], Any] | None:

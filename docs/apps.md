@@ -37,8 +37,11 @@ App jobs use elapsed intervals
 On the local executor, committing `app/api/_cron.py` schedules the app
 automatically. Publication is optional. Open **View runs** to inspect jobs.
 
-The live interval minimum is 1m. Draft tests allow 10s and flag any
-interval below the live minimum. View runs shows per-job errors.
+The default minimum for `every` is `5s`. A deployment can run one
+sub-minute interval. For a rotating counter, use a single job and
+choose the counter from the nominal `req.cron.due` time. Draft tests
+flag intervals below the [configured live minimum](configuration.md#app-schedule-intervals).
+View runs shows per-job errors.
 Check `ws-app-cron --help` for supported commands. List definitions
 with `ws-app-cron list`. Preview nominal UTC
 times with `ws-app-cron next ID -n 3` and dispatch the next occurrence
@@ -46,7 +49,7 @@ immediately with `ws-app-cron test ID --next`. For an exact time or
 a past one-shot, use `ws-app-cron test ID DUE` with an ISO timestamp
 and offset. This sets `req.cron.due` without advancing wall time.
 Every command starts with fresh scheduling history and uses the shared
-test environment. Inspect test data to verify the effect. Check live
+test environment. Inspect test data to verify the effect. Check
 the live schedule separately in **View runs**.
 
 Run a sequence with `ws-app-cron simulate catalog --from 2030-01-02T00:00Z --for 2d`.
@@ -205,11 +208,11 @@ discovery until a supported executor is available.
   deployment requests cancellation on the next tick. Already committed
   writes survive cancellation. Use a business key or `req.cron.fire`
   for deduplication. After a crash, an unresolved run keeps its claim.
-- All one-shots share a start allowance across the server. Up to two
+- Sub-minute intervals and one-shots share a server-wide start allowance. Up to two
   can start immediately. One start becomes available each second, up to
   two. A busy batch leaves a worker for due cron and ordinary intervals
   when possible. The server never interrupts a POST to reclaim its slot.
-  Live intervals still require at least one minute.
+  Busy jobs may skip slots. Use `req.cron.due` for the nominal time.
 - Each poll reads at most two deployments in parallel and makes up to
   32 admission attempts. Deployments take turns, then IDs within each
   deployment rotate. When both POST workers are busy, runnable jobs wait
