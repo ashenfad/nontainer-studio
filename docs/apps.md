@@ -34,8 +34,8 @@ db=testdb` by itself leaves downstream services live.
 
 App jobs use elapsed intervals
 (`"every": "7m"`), five-field cron or a one-shot `at` with an explicit offset.
-Use **View runs → Enable schedules** in the preview, or **Enable schedules**
-on a background app. Publication is optional.
+On the local executor, committing `app/api/_cron.py` schedules the app
+automatically. Publication is optional. Open **View runs** to inspect jobs.
 
 The live interval minimum is 1m. Draft tests allow 10s and flag any
 interval below the live minimum. View runs shows per-job errors.
@@ -47,7 +47,7 @@ a past one-shot, use `ws-app-cron test ID DUE` with an ISO timestamp
 and offset. This sets `req.cron.due` without advancing wall time.
 Every command starts with fresh scheduling history and uses the shared
 test environment. Inspect test data to verify the effect. Check live
-activation and holds separately in **View runs**.
+the live schedule separately in **View runs**.
 
 Run a sequence with `ws-app-cron simulate catalog --from 2030-01-02T00:00Z --for 2d`.
 Omit the ID to run all jobs. The simulator uses the same test database
@@ -142,27 +142,31 @@ There is no need for a page or public endpoint. A version with both
 [app clock](https://github.com/ashenfad/nontainer/blob/main/docs/app-schedule-clock.md)
 runs only in the Studio server. Previewing an app never starts the clock.
 
-**Enable unattended work explicitly for each deployment.** Only enable
-code you trust to write to the live app database. Publishing alone grants
-nothing. Studio selects one source.
+**Upgrade note.** When you start Studio, existing app schedules run
+automatically, including apps previously disabled or paused in Studio.
+Review committed `app/api/_cron.py` files before starting the upgraded
+server. Jobs can write to the live database even with the browser closed.
 
-- **Working** applies until publication. The server follows commits to the
-  app with no open browser or agent required. A commit to an enabled working
-  app can change unattended behavior immediately. Use a separate fork for
-  experiments. Forks start disabled even when sharing a database.
+- **Working** applies until publication. Jobs use the latest committed app.
+  Write handlers before adding the schedule file. Test commands use separate
+  data, but committing a file can also change live behavior.
+- **Forks** run independently and share the original live database. Each
+  can dispatch the same job. Use an idempotent database write keyed by the
+  business event when sharing data. A delegate or curator session does
+  not get a working app clock.
 - **Published** takes precedence whenever a publication exists. Jobs use the
   version currently served, including after rollback. Test draft edits in the
   test environment. Publish them to put them into service.
 - **Unpublishing** returns control to the committed working app. Studio warns
-  if schedules are enabled and the working app differs from the served version.
+  when the switch changes the app that runs jobs, starts jobs or stops them.
   Deleting the session stops a private deployment. A published deployment
   survives session deletion and stops when the last publication is taken down.
 
-Both sources use frozen app files and the live database. Switching to a
-version without `_cron.py` clears definitions and retains approval. Disable
-schedules to require another opt-in. The deployment ID, approval, holds,
-claims and run history survive source changes and restarts. Unchanged
-intervals retain their anchors.
+To stop scheduling a job, remove its entry from the active version. Remove
+`app/api/_cron.py` to clear all definitions. Publish the change if the app
+is published. Both sources use frozen app files and the live database.
+The deployment ID, claims and run history survive source changes and
+restarts. Unchanged intervals retain their anchors.
 
 When upgrading to compact claims, stop Studio and any other clocks using
 the store, drain workers and take a consistent backup. Upgrade all readers
@@ -182,7 +186,7 @@ the same.
 On the local executor, discovery and scheduled POSTs run on separate
 frozen workspaces under process or kernel isolation. Even with
 `NONTAINER_STUDIO_ISOLATION=none`, scheduled work uses process isolation.
-Studio refuses to enable schedules under `dud` or `dud-vm`, which cannot
+App schedules cannot run under `dud` or `dud-vm`, which cannot
 enforce the required handler deadlines. Restarting there suspends
 discovery until a supported executor is available.
 
@@ -197,8 +201,8 @@ discovery until a supported executor is available.
 - One server admits up to two concurrent POSTs. Each has a 20-second
   execution budget, 40 million ticks and a 30-second wall deadline.
   SQLite calls have separate lock and progress timeouts. An admitted
-  POST keeps its original code across a version switch. Disabling or
-  retiring the deployment requests cancellation on the next tick. Already committed
+  POST keeps its original code across a version switch. Retiring the
+  deployment requests cancellation on the next tick. Already committed
   writes survive cancellation. Use a business key or `req.cron.fire`
   for deduplication. After a crash, an unresolved run keeps its claim.
 - All one-shots share a start allowance across the server. Up to two
@@ -233,16 +237,8 @@ current definitions, discovery errors, running jobs and latest 50 settled
 decisions. Timestamps
 are Unix seconds. The `coalesced` count on a run tells you how many
 earlier interval slots were skipped in favor of that due time, for example
-after an outage. POST to `/enable` or `/disable` under that endpoint
-for the deployment, or to `/{id}/pause` or `/{id}/resume` for one
-schedule. Send an empty JSON object with `Content-Type: application/json`.
-Browser controls require Studio's own origin. Like other Studio controls,
-these routes assume a trusted local user and have no login. Keep the
-server private. Use the sandboxed preview for untrusted code since a page
-opened directly on Studio's origin can access its API.
-
-Pausing blocks new starts and lets an admitted POST finish.
-Re-enabling excludes occurrences due before re-enable time.
+after an outage. Both endpoints are read-only. Keep the server private.
+Studio assumes a trusted local user and has no login.
 
 ## Works offline
 
@@ -355,7 +351,7 @@ working snapshot or the served version, even after rollback. It includes staged 
 and browser exports. Authoring logs and screenshots are excluded.
 
 Check `state` before interpreting the timing fields.
-A disabled app, pending discovery or discovery error can leave the job
+Pending discovery or a discovery error can leave the job
 definition unknown. After discovery, an absent ID returns `unknown_id`.
 Look for `invalid` with `error`, `paused` with `hold`, or `deferred`
 with its reason and waiting slot. A scheduled job can have a failed

@@ -12,8 +12,9 @@
   `ws-app-cron test ID DUE`. For multiple runs, use `ws-app-cron simulate ID --for 1h`.
   Inspect the resulting rows in `testdb` before loading the page.
   Read `ws-app-cron status ID` before reporting success. Check the source,
-  approval, job state and whether the draft differs. The user enables schedules
-  in **View runs**. Jobs follow the latest committed app until published,
-  then the served version. Edits to an enabled private app become live on commit.
+  job state and whether the draft differs. Schedules run automatically from
+  the latest committed app until published, then from the served version.
+  Forks run independently against the shared database. Write handlers before
+  `_cron.py`. Never sleep to stagger jobs. Live handlers time out after 20s.
   See `starters/counter/ABOUT.md` for a complete interval example.
   If the app also has a page, run both checks. Use `scheduling` for chat reminders.

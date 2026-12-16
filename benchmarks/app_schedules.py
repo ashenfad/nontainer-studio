@@ -65,7 +65,6 @@ def publish(reg, name, jobs, *, require_ready=False):
     session.ws.files.write("app/api/count.py", GET)
     session.ws.files.write("app/index.html", "<title>Counter</title>")
     app = reg.publish(name)
-    reg.app_schedule_status(app["token"], "enable")
     return session.db, app["url"] + "api/count"
 
 
@@ -354,14 +353,9 @@ def faults(seconds):
                     dbs["recover"].execute("CREATE TABLE ready(value INT)")
                     recovery = True
                 if delayed.is_set() and not controls and view("control").schedules:
-                    for action in ("pause", "resume", "disable"):
-                        before = time.monotonic()
-                        reg.app_schedule_status(
-                            apps["control"]["token"],
-                            action,
-                            None if action == "disable" else "control",
-                        )
-                        controls[action] = round((time.monotonic() - before) * 1000, 2)
+                    before = time.monotonic()
+                    reg.app_schedule_status(apps["control"]["token"])
+                    controls["status"] = round((time.monotonic() - before) * 1000, 2)
                 time.sleep(1)
             host.clock.drain()
         stats = {

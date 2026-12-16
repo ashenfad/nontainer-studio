@@ -66,9 +66,7 @@ def test_headless_author_deletion_and_restart(tmp_path):
         assert deployment not in (token, entry["db"], "v1", "author")
         assert app["scheduled"] and app["headless"]
         host = reg.app_schedules
-        assert not host.tick(now)
-        assert not reg.app_schedule_status(token)["enabled"]
-        pending = reg.app_schedule_status(token, "enable")
+        pending = reg.app_schedule_status(token)
         assert pending["discovering"] and pending["discovery_error"] is None
         reg.delete(session)
         assert len(host.tick(now)) == 1, reg.app_schedule_status(token)
@@ -84,25 +82,20 @@ def test_headless_author_deletion_and_restart(tmp_path):
         assert len(reg._app_db(entry).query("SELECT * FROM writes")) == 1
 
 
-def test_version_switch_holds_and_db_refresh(tmp_path):
+def test_version_switch_and_db_refresh(tmp_path):
     now = int(time.time())
     with closing(studio(tmp_path)) as reg:
         session = reg.open("author")
         seed(session)
         token = reg.publish("author")["token"]
         host = reg.app_schedules
-        reg.app_schedule_status(token, "enable")
         assert not host.tick(now)
         remind(session, now + 2)
         assert not host.tick(now + 1)
         assert reg.app_schedule_status(token)["schedules"][0]["next_due"] == now + 2
-        reg.app_schedule_status(token, "pause", "send")
         session.ws.files.write("app/index.html", "dashboard")
         assert not reg.publish("author")["headless"]
-        assert not host.tick(now + 2)
-        assert reg.app_schedule_status(token)["schedules"][0]["hold"]
-        reg.app_schedule_status(token, "resume", "send")
-        assert len(host.tick(now + 3)) == 1
+        assert len(host.tick(now + 2)) == 1
         host.clock.drain()
         assert reg.set_current(token, "v1")["headless"]
         assert not host.tick(now + 4)
@@ -134,7 +127,6 @@ def post(req):
         )
         token = reg.publish("author")["token"]
         entry = reg._manifest()["apps"][token]
-        reg.app_schedule_status(token, "enable")
         host = reg.app_schedules
         (run,) = host.tick(now)
         deadline = time.monotonic() + 5
@@ -175,7 +167,7 @@ def test_discovery_sqlite_read_only(tmp_path):
     assert reader.query("SELECT * FROM t") == []
 
 
-def test_http_controls_and_private_routes(tmp_path):
+def test_read_only_schedule_status_and_private_routes(tmp_path):
     reg = studio(tmp_path)
     with TestClient(build_app(reg)) as client:
         session = reg.open("author")
@@ -193,29 +185,15 @@ def test_http_controls_and_private_routes(tmp_path):
         for name in ("_send", "_cron"):
             assert client.post(app["url"] + "api/" + name).status_code == 404
         url = f"/api/apps/{app['token']}/schedules"
-        assert not client.get(url).json()["enabled"]
-        assert client.post(url + "/enable", data={"enable": "yes"}).status_code == 415
-        for origin in ("null", "https://external.invalid"):
-            response = client.post(url + "/enable", json={}, headers={"Origin": origin})
-            assert response.status_code == 403
-        assert not client.get(url).json()["enabled"]
-        assert client.post(
-            url + "/enable", json={}, headers={"Origin": "http://testserver"}
-        ).json()["enabled"]
+        assert client.get(url).json()["enabled"]
+        for action in ("enable", "disable", "daily/pause", "daily/resume"):
+            assert client.post(url + "/" + action, json={}).status_code in (404, 405)
         deadline = time.monotonic() + 8
         while not (rows := client.get(url).json()["schedules"]):
             assert time.monotonic() < deadline, client.get(url).json()
             time.sleep(0.1)
         assert rows[0]["error"]
         assert rows[1]["next_due"] > time.time()
-        paused = client.post(url + "/daily/pause", json={}).json()["schedules"][1]
-        assert paused["hold"] and paused["next_due"] is None
-        resumed = client.post(url + "/daily/resume", json={}).json()["schedules"][1]
-        assert not resumed["hold"] and resumed["next_due"] > time.time()
-        assert client.post(url + "/missing/pause", json={}).status_code == 404
-        disabled = client.post(url + "/disable", json={}).json()
-        assert not disabled["enabled"]
-        assert all(row["next_due"] is None for row in disabled["schedules"])
 
 
 def test_cold_dud_host_suspends_instead_of_weakening_deadlines(tmp_path, monkeypatch):
@@ -223,14 +201,10 @@ def test_cold_dud_host_suspends_instead_of_weakening_deadlines(tmp_path, monkeyp
         session = reg.open("author")
         seed(session)
         token = reg.publish("author")["token"]
-        reg.app_schedule_status(token, "enable")
     monkeypatch.setenv("NONTAINER_STUDIO_EXECUTOR", "dud")
     with closing(studio(tmp_path)) as reg:
         assert "hard deadlines" in reg.app_schedule_status(token)["discovery_error"]
         assert not reg.app_schedules.desired
-        reg.app_schedule_status(token, "disable")
-        with pytest.raises(ValueError, match="hard deadlines"):
-            reg.app_schedule_status(token, "enable")
 
 
 def test_read_only_discovery_failures_never_dispatch(tmp_path):
@@ -247,14 +221,13 @@ def test_read_only_discovery_failures_never_dispatch(tmp_path):
                 f"from host import db\ndef get():\n    {action}\n    return []",
             )
             token = reg.publish("author")["token"]
-            reg.app_schedule_status(token, "enable")
             assert not reg.app_schedules.tick()
             error = reg.app_schedule_status(token)["discovery_error"]
             assert error and error != "awaiting discovery"
         assert session.db.query("SELECT * FROM writes") == []
 
 
-def test_cached_visitor_hint_after_reenable_and_periodic_refresh(tmp_path):
+def test_cached_visitor_hint_and_periodic_refresh(tmp_path):
     from nontainer.apps import AppRuntime, request
 
     with closing(studio(tmp_path)) as reg:
@@ -273,12 +246,7 @@ def post(req):
         host = reg.app_schedules
         dep = reg._manifest()["apps"][token]["deployment"]
         now = time.time()
-        reg.app_schedule_status(token, "enable")
         host.tick(now)
-        reg.app_schedule_status(token, "disable")
-        host.tick(now + 1)
-        reg.app_schedule_status(token, "enable")
-        host.tick(now + 2)
 
         def generation():
             return host.registry.snapshot(dep).generation
@@ -293,7 +261,7 @@ def post(req):
         assert generation() == previous + 2
 
 
-def test_legacy_private_module_never_runs_without_opt_in(tmp_path):
+def test_legacy_published_app_starts_automatically(tmp_path):
     with closing(studio(tmp_path)) as reg:
         session = reg.open("author")
         seed(session)
@@ -309,11 +277,11 @@ def test_legacy_private_module_never_runs_without_opt_in(tmp_path):
     with closing(studio(tmp_path)) as reg:
         (app,) = reg.list_apps()
         assert app["scheduled"] and not app["headless"]
-        assert not app["schedules_enabled"]
+        assert "schedules_enabled" not in app
         assert reg.set_current(token, "v1")["headless"]
-        assert not reg.app_schedules.desired
+        assert reg.app_schedules.desired
         assert not reg.app_schedules.tick()
-        assert reg.app_schedule_status(token)["schedules"] == []
+        assert reg.app_schedule_status(token)["enabled"]
 
 
 def test_recycled_version_name_reopens_the_new_publication(tmp_path):
@@ -323,7 +291,6 @@ def test_recycled_version_name_reopens_the_new_publication(tmp_path):
         seed(session)
         token = reg.publish("author")["token"]
         host = reg.app_schedules
-        reg.app_schedule_status(token, "enable")
         assert not host.tick(now)
         session.ws.files.write("app/index.html", "dashboard")
         reg.publish("author")
@@ -363,7 +330,6 @@ def test_interval_policy_and_display(tmp_path):
             preview and "test only" in preview.stdout and "every 10s" in preview.stdout
         )
         token = reg.publish("author")["token"]
-        reg.app_schedule_status(token, "enable")
         now = int(time.time())
         assert not reg.app_schedules.tick(now)
         fast, poll = reg.app_schedule_status(token)["schedules"]
@@ -385,7 +351,6 @@ def test_published_counter_without_visitors(tmp_path):
         assert result.exit_code == 0, result
         token = reg.publish("author")["token"]
         host = reg.app_schedules
-        reg.app_schedule_status(token, "enable")
         assert not host.tick(now)
         for delta in (60, 240):
             assert len(host.tick(now + delta)) == 1
@@ -413,7 +378,6 @@ def test_host_worker_and_studio_clock_share_published_occurrences(tmp_path):
             'def get(): return [{"id":"send","every":"1m","route":"_send"}]',
         )
         token = reg.publish("author")["token"]
-        reg.app_schedule_status(token, "enable")
         host = reg.app_schedules
         entry = reg._manifest()["apps"][token]
         deployment, version = entry["deployment"], entry["current"]
@@ -482,7 +446,6 @@ def test_claimed_interval_slot_and_hole_after_restart_and_version_switch(tmp_pat
             'def get(): return [{"id":"send","every":"1m","route":"_send"}]',
         )
         token = reg.publish("author")["token"]
-        reg.app_schedule_status(token, "enable")
         host = reg.app_schedules
         assert not host.tick(now)
         for i in (1, 2, 3, 5, 6, 7):
@@ -520,7 +483,6 @@ def test_dense_one_shots_share_rate_limit_and_report_unclaimed_wait(tmp_path):
                 (str(i), datetime.fromtimestamp(now, UTC).isoformat()),
             )
         token = reg.publish("author")["token"]
-        reg.app_schedule_status(token, "enable")
         host = reg.app_schedules
         assert len(host.tick(now)) == 2
         host.clock.drain()
@@ -536,15 +498,17 @@ def test_dense_one_shots_share_rate_limit_and_report_unclaimed_wait(tmp_path):
         assert pending["state"] == "deferred"
         assert pending["deferred"]["reason"] == "rate_limit"
         assert datetime.fromisoformat(pending["deferred"]["since"]).timestamp() == now
-        held = reg.app_schedule_status(token, "pause", "2")
+        deployment = reg._manifest()["apps"][token]["deployment"]
+        host.registry.set_hold(deployment, "2", "external policy")
+        held = reg.app_schedule_status(token)
         assert held["schedules"][2]["deferred"] is None
         assert [r.id for r in host.tick(now + 1)] == ["3"]
         host.clock.drain()
-        reg.app_schedule_status(token, "resume", "2")
         status = reg.app_schedule_status(token)
         assert status["schedules"][3]["stats"]["last_wait"] == 1
         assert status["discovery"]["reads"] >= 3
         assert status["claim_bytes"] > 0
+        host.registry.set_hold(deployment, "2", None)
         assert [r.id for r in host.tick(now + 2)] == ["2"]
         host.clock.drain()
         assert all(
@@ -567,14 +531,11 @@ def test_author_status_is_read_only_and_compares_served_version(tmp_path):
         now = int(time.time()) + 1
         remind(session, now)
         token = reg.publish("author")["token"]
-        assert read_status(session)["state"] == "disabled"
-        reg.app_schedule_status(token, "enable")
         assert read_status(session)["state"] == "discovering"
         host = reg.app_schedules
         assert len(host.tick(now)) == 1
         host.clock.drain()
         assert read_status(session, "absent")["state"] == "unknown_id"
-        reg.app_schedule_status(token, "pause", "send")
         session.ws.files.write("app/index.html", "second")
         reg.publish("author")
         assert not host.tick(now + 1)
@@ -584,7 +545,7 @@ def test_author_status_is_read_only_and_compares_served_version(tmp_path):
         before = reg.app_schedule_status(token)
         status = read_status(session)
         assert status["version"] == "v1" and status["draft_differs"] is True
-        assert status["state"] == "paused" and status["hold"] == "paused in Studio"
+        assert status["state"] == "finished" and not status["hold"]
         assert status["last"]["state"] == "ok" and status["last"]["version"] == "v1"
         assert status["next_due"] is None
         assert token not in json.dumps(status)
@@ -614,7 +575,8 @@ def test_status_does_not_follow_db_sharing_or_slug_reuse(tmp_path):
         token = reg.publish("author")["token"]
         for other in (reg.open("other"), reg.fork(session)):
             report = read_status(other)
-            assert report["source"] == "working" and not report["enabled"]
+            assert report["source"] == "working" and not report["last"]
+            assert report["enabled"] == (other.name != "other")
             assert other.ws.terminal(f"ws-app-cron status send {token}").exit_code == 2
         reg.delete(session)
         with pytest.raises(ReservedSessionError):
@@ -623,7 +585,7 @@ def test_status_does_not_follow_db_sharing_or_slug_reuse(tmp_path):
         assert read_status(reg.open("author"))["state"] == "no_schedule_file"
 
 
-def test_working_switch_preserves_claims_holds_and_history(tmp_path):
+def test_working_switch_preserves_claims_and_history(tmp_path):
     with closing(studio(tmp_path)) as reg:
         session = reg.open("author")
         seed(session)
@@ -631,22 +593,20 @@ def test_working_switch_preserves_claims_holds_and_history(tmp_path):
         remind(session, now)
         session.ws.commit()
         host = reg.app_schedules
-        assert not host.tick(now)
-        assert read_status(session)["state"] == "disabled"
-        result = reg.working_schedule_status("author", "enable")
+        assert read_status(session)["state"] == "discovering"
+        result = reg.working_schedule_status("author")
         assert result["source"] == "working" and result["discovering"]
         assert len(host.tick(now)) == 1, reg.working_schedule_status("author")
         host.clock.drain()
         assert read_status(session)["last"]["state"] == "ok"
-        reg.working_schedule_status("author", "pause", "send")
         token = reg.publish("author")["token"]
         assert not reg.unpublish_effect(token)
         assert not host.tick(now + 1)
         report = read_status(session)
-        assert report["source"] == "published" and report["state"] == "paused"
+        assert report["source"] == "published" and report["state"] == "finished"
         assert report["last"]["version"] == result["version"]
         with pytest.raises(KeyError):
-            reg.working_schedule_status("author", "disable")
+            reg.working_schedule_status("author")
         session.ws.files.write("app/index.html", "draft")
         session.ws.commit()
         assert reg.unpublish_effect(token) == "switch"
@@ -657,13 +617,11 @@ def test_working_switch_preserves_claims_holds_and_history(tmp_path):
         reg.unpublish(token)
         assert not reg.list_apps()
         assert not host.tick(now + 2)
-        assert read_status(session)["state"] == "paused"
-        reg.working_schedule_status("author", "resume", "send")
+        assert read_status(session)["state"] == "finished"
         assert not host.tick(now + 3)
         assert len(session.db.query("SELECT * FROM writes")) == 1
         assert len(reg.working_schedule_status("author")["history"]) == 1
-        reg.working_schedule_status("author", "disable")
-        assert not reg.publish("author")["schedules_enabled"]
+        assert reg.publish("author")["scheduled"]
 
 
 def test_working_refresh_restart_and_delete(tmp_path):
@@ -672,7 +630,6 @@ def test_working_refresh_restart_and_delete(tmp_path):
         session = reg.open("author")
         seed(session)
         session.ws.commit()
-        reg.working_schedule_status("author", "enable")
         assert not reg.list_apps()
     with closing(studio(tmp_path)) as reg:
         host = reg.app_schedules
@@ -698,7 +655,9 @@ def post(req):
         host.clock.drain()
         assert session.db.query("SELECT * FROM writes") == [("second",)]
         assert read_status(session)["version"] != first
-        assert not reg.working_schedule_status(reg.fork(session).name)["enabled"]
+        child = reg.fork(session)
+        assert reg.working_schedule_status(child.name)["enabled"]
+        reg.delete(child)
         reg.delete(session)
         assert not host.tick(now + 3)
         assert not host.working and not host.active
@@ -711,7 +670,6 @@ def test_private_counter_keeps_anchor_and_published_code_wins(tmp_path):
         ws = session.ws
         assert ws.terminal("cp -r skills/building-apps/starters/counter/app .")
         host = reg.app_schedules
-        reg.working_schedule_status("author", "enable")
         now = int(time.time()) + 1
         assert not host.tick(now)
         token = reg.publish("author")["token"]
@@ -729,7 +687,7 @@ def test_private_counter_keeps_anchor_and_published_code_wins(tmp_path):
         assert session.db.query("SELECT value FROM tick_counter") == [(1,)]
 
 
-def test_private_controls_are_owner_scoped_and_require_same_origin(tmp_path):
+def test_private_status_is_read_only_and_owner_scoped(tmp_path):
     reg = studio(tmp_path)
     with TestClient(build_app(reg)) as client:
         session = reg.open("author")
@@ -737,28 +695,18 @@ def test_private_controls_are_owner_scoped_and_require_same_origin(tmp_path):
         session.ws.commit()
         url = "/api/sessions/author/app/schedules"
         assert client.get(url).json()["source"] == "working"
-        assert (
-            client.post(
-                url + "/enable", json={}, headers={"Origin": "null"}
-            ).status_code
-            == 403
-        )
-        assert client.post(url + "/enable", data={"approve": "true"}).status_code == 415
-        assert client.post(url + "/enable", json={}).json()["enabled"]
-        assert client.get("/api/sessions/author/app").json()["schedules_enabled"]
+        assert client.get(url).json()["enabled"]
+        for action in ("enable", "disable", "daily/pause", "daily/resume"):
+            assert client.post(url + "/" + action, json={}).status_code in (404, 405)
         assert client.get("/api/apps").json()["apps"] == []
-        assert client.post(url + "/disable", json={}).status_code == 200
         token = reg.publish("author")["token"]
-        assert client.post(url + "/enable", json={}).status_code == 404
+        assert client.get(url).status_code == 404
         session.ws.files.remove("app/api/_cron.py")
         session.ws.commit()
         path = f"/api/apps/{token}/schedules"
-        assert client.get(path + "?unpublish=1").json()["effect"] is None
-        assert client.post(path + "/enable", json={}).json()["enabled"]
         assert client.get(path + "?unpublish=1").json()["effect"] == "no_schedule_file"
         reg.unpublish(token)
-        assert client.get(url).json()["enabled"]
-        assert not client.post(url + "/disable", json={}).json()["enabled"]
+        assert not client.get(url).json()["enabled"]
 
 
 def test_working_jobs_see_only_committed_app_files(tmp_path):
@@ -791,7 +739,6 @@ def post(req):
         assert ws.uncommitted
         assert read_status(session)["draft_differs"]
         assert ws.uncommitted
-        reg.working_schedule_status("author", "enable")
         host = reg.app_schedules
         assert len(host.tick(now)) == 1, json.dumps(
             reg.working_schedule_status("author")
@@ -804,7 +751,7 @@ def post(req):
         assert not reg.list_apps()
 
 
-def test_working_approval_tracks_file_removal_and_return(tmp_path):
+def test_working_schedule_tracks_file_removal_and_return(tmp_path):
     with closing(studio(tmp_path)) as reg:
         session = reg.open("author")
         seed(session)
@@ -813,7 +760,6 @@ def test_working_approval_tracks_file_removal_and_return(tmp_path):
         ws = session.ws
         code = ws.files.read("app/api/_cron.py")
         ws.commit()
-        reg.working_schedule_status("author", "enable")
         host = reg.app_schedules
         assert not host.tick(now)
         ws.files.remove("app/api/_cron.py")
@@ -837,7 +783,6 @@ def test_unavailable_working_revision_blocks_stale_jobs_then_recovers(
         now = int(time.time()) + 1
         remind(session, now + 5)
         session.ws.commit()
-        reg.working_schedule_status("author", "enable")
         host = reg.app_schedules
         assert not host.tick(now)
         session.ws.files.write("app/index.html", "new")
@@ -857,3 +802,78 @@ def test_unavailable_working_revision_blocks_stale_jobs_then_recovers(
         assert len(host.tick(now + 6)) == 1
         host.clock.drain()
         assert len(session.db.query("SELECT * FROM writes")) == 1
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_old_studio_disable_and_manual_holds_retired_on_restart(tmp_path, published):
+    now = int(time.time()) + 1
+    with closing(studio(tmp_path)) as reg:
+        session = reg.open("owner")
+        seed(session)
+        session.ws.commit()
+        if published:
+            token = reg.publish("owner")["token"]
+        assert not reg.app_schedules.tick(now)
+        manifest = reg._manifest()
+        row = (
+            manifest["apps"][token]
+            if published
+            else manifest["sessions"]["owner"]["app_schedule"]
+        )
+        row["enabled"] = False
+        dep = row["deployment"]
+        reg._save_manifest(manifest)
+        registry = reg.app_schedules.registry
+        registry.set_hold(dep, "send", "paused in Studio")
+        registry.set_hold(dep, "external", "host policy")
+        registry.bind(dep, registry.snapshot(dep).version, now=now, enabled=False)
+        remind(session, now + 20)
+    with closing(studio(tmp_path)) as reg:
+        host = reg.app_schedules
+        view = host.registry.snapshot(dep)
+        assert view.enabled and view.holds == {"external": "host policy"}
+        assert len(host.tick(now + 20)) == 1
+        host.clock.drain()
+        assert host.registry.snapshot(dep).history[0].state == "ok"
+
+
+def test_auto_discovery_ignores_empty_sessions_and_follows_forks(tmp_path):
+    with closing(studio(tmp_path)) as reg:
+        owner = reg.create()
+        host = reg.app_schedules
+        assert not host.tick()
+        assert not host.working and not host.desired
+        assert "app_schedule" not in reg._manifest()["sessions"][owner.name]
+        seed(owner)
+        owner.ws.commit()
+        child = reg.fork(owner)
+        assert not host.tick()
+        assert set(host.working) == {owner.name, child.name}
+        assert len(host.active) == 2
+        assert (
+            host.working[owner.name]["deployment"]
+            != host.working[child.name]["deployment"]
+        )
+        assert owner.db is child.db
+
+
+def test_unpublish_detects_new_schedules_behind_a_plain_publication(tmp_path):
+    with closing(studio(tmp_path)) as reg:
+        owner = reg.open("author")
+        owner.ws.files.write("app/index.html", "first")
+        token = reg.publish("author")["token"]
+        owner.ws.files.write("app/index.html", "second")
+        owner.ws.commit()
+        assert reg.unpublish_effect(token) is None
+        seed(owner)
+        owner.ws.commit()
+        now = int(time.time()) + 1
+        remind(owner, now)
+        host = reg.app_schedules
+        assert not host.tick(now)
+        assert not host.desired
+        assert reg.unpublish_effect(token) == "start"
+        reg.unpublish(token)
+        assert len(host.tick(now + 1)) == 1
+        host.clock.drain()
+        assert len(owner.db.query("SELECT * FROM writes")) == 1

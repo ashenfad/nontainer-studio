@@ -841,16 +841,7 @@ def build_app(registry: Registry) -> Starlette:
             with session.ws.lock:
                 exists = bool(session.ws.files.fs.isdir(f"{session.ws.root}/app"))
                 flags = app_flags(session.ws)
-            grant = (
-                registry._manifest()["sessions"]
-                .get(session.name, {})
-                .get("app_schedule")
-            )
-            return {
-                "exists": exists,
-                **(flags if flags["scheduled"] else {}),
-                **({"schedules_enabled": grant["enabled"]} if grant else {}),
-            }
+                return {"exists": exists, **(flags if flags["scheduled"] else {})}
 
         return JSONResponse(await anyio.to_thread.run_sync(check))
 
@@ -1042,22 +1033,6 @@ def build_app(registry: Registry) -> Starlette:
         return JSONResponse(change)
 
     async def app_schedule_status(request: Any) -> JSONResponse:
-        if request.method == "POST":
-            # An opaque preview can send a simple POST even without CORS.
-            # Control belongs to Studio, outside the published /apps mount.
-            origin = request.headers.get("origin")
-            if (
-                origin is not None
-                and origin != f"{request.url.scheme}://{request.url.netloc}"
-            ):
-                return JSONResponse(
-                    {"error": "cross-origin control refused"}, status_code=403
-                )
-            media = request.headers.get("content-type", "").partition(";")[0]
-            if media.strip().lower() != "application/json":
-                return JSONResponse(
-                    {"error": "expected application/json"}, status_code=415
-                )
         params = request.path_params
         try:
             if (
@@ -1075,8 +1050,6 @@ def build_app(registry: Registry) -> Starlette:
                 if working
                 else registry.app_schedule_status,
                 params["session"] if working else params["token"],
-                params.get("action"),
-                params.get("name"),
             )
         except KeyError:
             return JSONResponse({"error": "unknown app or schedule"}, status_code=404)
@@ -1341,27 +1314,7 @@ def build_app(registry: Registry) -> Starlette:
                 app_schedule_status,
                 methods=["GET"],
             ),
-            Route(
-                "/api/sessions/{session}/app/schedules/{action}",
-                app_schedule_status,
-                methods=["POST"],
-            ),
-            Route(
-                "/api/sessions/{session}/app/schedules/{name}/{action}",
-                app_schedule_status,
-                methods=["POST"],
-            ),
             Route("/api/apps/{token}/schedules", app_schedule_status, methods=["GET"]),
-            Route(
-                "/api/apps/{token}/schedules/{action}",
-                app_schedule_status,
-                methods=["POST"],
-            ),
-            Route(
-                "/api/apps/{token}/schedules/{name}/{action}",
-                app_schedule_status,
-                methods=["POST"],
-            ),
             Route("/api/apps/{token}/current", set_current, methods=["POST"]),
             Route(
                 "/api/apps/{token}/description",

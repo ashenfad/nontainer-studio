@@ -61,13 +61,14 @@
 
     let warning = $state(null)
     const warnings = {
-        switch: 'Enabled schedules will switch to the changed working version.',
-        no_schedule_file: 'The working version has no schedules. Approval will still apply when they return.',
+        start: 'Unpublishing will start schedules from the working version.',
+        switch: 'Schedules will switch to the changed working version.',
+        no_schedule_file: 'Schedules will stop because the working version has none.',
         stop: 'Schedules will stop because the authoring session is gone.',
     }
     const unpublish = async () => {
         const key = `unpublish:${app.token}`
-        if (armed !== key && app.has_schedules) {
+        if (armed !== key) {
             busy = key
             error = null
             try {
@@ -180,7 +181,7 @@
                         class="verb"
                         disabled={busy != null}
                         onclick={() => makeCurrent(v)}
-                        title="make {v.name} current with the app’s existing schedule permissions">make current</button
+                        title="make {v.name} current, including its schedules">make current</button
                     >
                 {/if}
                 <button

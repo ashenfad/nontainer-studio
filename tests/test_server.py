@@ -9199,10 +9199,11 @@ def test_live_schedule_status_in_a_terminal_call(scripted):
     _terminal(client, "s1", "cp -r skills/building-apps/starters/counter/app .")
     token = registry.publish("s1")["token"]
     output = _terminal(client, "s1", "ws-app-cron status tick")
-    assert '"state": "disabled"' in output and token not in output, output
+    assert '"source": "published"' in output and token not in output, output
+    assert '"enabled": true' in output
     assert '"draft_differs": false' in output, output
     edited = _terminal(
         client, "s1", "echo changed > app/index.html && ws-app-cron status tick"
     )
     assert '"draft_differs": true' in edited, edited
-    assert not registry.app_schedule_status(token)["enabled"]
+    assert registry.app_schedule_status(token)["enabled"]

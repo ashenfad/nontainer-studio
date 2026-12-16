@@ -27,8 +27,6 @@ from .app_schedules import (
     app_files,
     app_flags,
     author_status,
-    check_executor,
-    schedule_names,
     status,
 )
 from .config import _ws_kwargs, tasks_enabled
@@ -147,9 +145,7 @@ def _flags(entry):
     row = entry["versions"].get(entry["current"], {})
     return {
         "scheduled": row.get("scheduled", False),
-        "schedules_enabled": entry.get("enabled", False),
-        "has_schedules": "enabled" in entry
-        or any(v.get("scheduled") for v in entry["versions"].values()),
+        "has_schedules": any(v.get("scheduled") for v in entry["versions"].values()),
         "headless": row.get("headless", False),
     }
 
@@ -167,6 +163,9 @@ class PublishingMixin:
             manifest = self._manifest()
             changed = False
             for entry in manifest["apps"].values():
+                if "enabled" in entry:
+                    del entry["enabled"]
+                    changed = True
                 if "deployment" not in entry:
                     entry["deployment"] = secrets.token_hex(16)
                     changed = True
@@ -184,15 +183,20 @@ class PublishingMixin:
                                 version,
                                 exc_info=True,
                             )
+            for name, row in manifest["sessions"].items():
+                if not self._working_owner(name, manifest):
+                    continue
+                if "app_schedule" in row:
+                    if "enabled" in row["app_schedule"]:
+                        del row["app_schedule"]["enabled"]
+                        changed = True
+                    self.app_schedules.bind(self.app_schedules.working_entry(name, row))
+                else:
+                    self.app_schedules.pending[name] = None
             if changed:
                 self._save_manifest(manifest)
             for entry in manifest["apps"].values():
-                if "enabled" in entry:
-                    self.app_schedules.bind(entry)
-
-            for name, row in manifest["sessions"].items():
-                if "app_schedule" in row and self._working_owner(name, manifest):
-                    self.app_schedules.bind(self.app_schedules.working_entry(name, row))
+                self.app_schedules.bind(entry)
 
     def _working_owner(self, name, manifest):
         row = manifest["sessions"].get(name)
@@ -262,52 +266,15 @@ class PublishingMixin:
             name, manifest["sessions"][name]
         )
 
-    def working_schedule_status(self, session, action=None, name=None):
+    def working_schedule_status(self, session):
         with self._lock:
-            manifest = self._manifest()
-            entry = self._working_source(session, manifest)
-            return self._schedule_control(manifest, entry, action, name)
-
-    def app_schedule_status(self, token, action=None, name=None):
-        with self._lock:
-            manifest = self._manifest()
-            return self._schedule_control(
-                manifest, manifest["apps"][token], action, name
+            return self._schedule_report(
+                self._working_source(session, self._manifest())
             )
 
-    def _schedule_control(self, manifest, entry, action, name):
-        registry = self.app_schedules.registry
-        deployment = entry.get("deployment")
-        if action in ("enable", "disable") and name is None:
-            if action == "enable":
-                if entry.get("source_error"):
-                    raise ValueError(entry["source_error"])
-                if not _flags(entry)["scheduled"]:
-                    raise ValueError("current version has no api/_cron.py")
-                check_executor()
-            elif "enabled" not in entry:
-                return status(entry, None)
-            grant = dict(
-                deployment=deployment or secrets.token_hex(16),
-                enabled=action == "enable",
-            )
-            if "head" in entry:
-                manifest["sessions"][entry["session"]]["app_schedule"] = grant
-                entry = {**entry, **grant}
-            else:
-                entry.update(grant)
-            self._save_manifest(manifest)
-            self.app_schedules.bind(entry)
-        elif name and action in ("pause", "resume"):
-            view = registry.snapshot(deployment) if deployment else None
-            if not view or name not in schedule_names(view):
-                raise KeyError(name)
-            registry.set_hold(
-                deployment, name, "paused in Studio" if action == "pause" else None
-            )
-        elif action:
-            raise KeyError(action)
-        return self._schedule_report(entry)
+    def app_schedule_status(self, token):
+        with self._lock:
+            return self._schedule_report(self._manifest()["apps"][token])
 
     def _schedule_report(self, entry):
         deployment = entry.get("deployment")
@@ -324,27 +291,24 @@ class PublishingMixin:
         with self._lock:
             manifest = self._manifest()
             entry = manifest["apps"].pop(token)
-            if not entry.get("enabled"):
-                return None
+            scheduled = _flags(entry)["scheduled"]
             name = entry.get("session")
             if (
                 not self._working_owner(name, manifest)
                 or self._db_of(name, manifest) != entry["db"]
             ):
-                return "stop"
+                return "stop" if scheduled else None
             head = self._store.repo.branches.get(name)
             version = entry["current"]
             if head != entry["versions"][version].get("commit"):
-                with (
-                    self._store.resolve(Ref(name, head)) as working,
-                    self._version_tree(token, version) as served,
-                ):
-                    if self._draft_differs(working, served):
-                        return (
-                            "switch"
-                            if app_flags(working)["scheduled"]
-                            else "no_schedule_file"
-                        )
+                with self._store.resolve(Ref(name, head)) as working:
+                    if not app_flags(working)["scheduled"]:
+                        return "no_schedule_file" if scheduled else None
+                    if not scheduled:
+                        return "start"
+                    with self._version_tree(token, version) as served:
+                        if self._draft_differs(working, served):
+                            return "switch"
             return None
 
     def _migrate_published(self) -> None:
@@ -1416,7 +1380,7 @@ class PublishingMixin:
         an app taken down stops keeping one.
 
         If the author still exists, its working app takes over the same
-        deployment and schedule approval. No session files are changed."""
+        deployment and run history. No session files are changed."""
         with self._lock:
             # nontainer keeps the version it points at while others
             # remain, so a pointer left behind an earlier publish would
@@ -1430,13 +1394,16 @@ class PublishingMixin:
             author = entry.get("session")
             working = None
             if (
-                "enabled" in entry
-                and self._working_owner(author, manifest)
+                self._working_owner(author, manifest)
                 and self._db_of(author, manifest) == entry["db"]
             ):
                 row = manifest["sessions"][author]
-                row["app_schedule"] = {k: entry[k] for k in ("deployment", "enabled")}
-                working = self.app_schedules.working_entry(author, row)
+                deployment = entry["deployment"]
+                if _flags(entry)[
+                    "has_schedules"
+                ] or self.app_schedules.registry.snapshot(deployment):
+                    row["app_schedule"] = {"deployment": deployment}
+                    working = self.app_schedules.working_entry(author, row)
             self._drop_snapshots(token)
             self._forget_db(entry["db"])
             pub = _pub_name(entry, token)
@@ -1456,6 +1423,8 @@ class PublishingMixin:
                 self.app_schedules.bind(working)
             else:
                 self.app_schedules.bind(entry, remove=True)
+                if self._working_owner(author, manifest):
+                    self.app_schedules.pending[author] = None
             # The row first, the tags after: a stop in between leaves a
             # name nothing reaches, where the other order would leave a
             # row naming a commit that has been let go.

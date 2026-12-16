@@ -1977,17 +1977,10 @@ def test_headless_runs_and_dashboard_rollback(page, server):
         "next_due": 1760086400,
         "last": last,
     }
-    snapshot = {"enabled": False, "schedules": [job], "history": [last]}
+    snapshot = {"enabled": True, "schedules": [job], "history": [last]}
 
     def control(route):
-        if route.request.method == "POST":
-            verb = route.request.url.split("/schedules/")[1]
-            if verb in ("enable", "disable"):
-                snapshot["enabled"] = verb == "enable"
-                snapshot["discovering"] = snapshot["enabled"]
-            else:
-                assert verb in ("daily/pause", "daily/resume")
-                job["hold"] = "operator hold" if verb == "daily/pause" else None
+        assert route.request.method == "GET"
         route.fulfill(json={**snapshot, "version": app["current"]})
 
     def switch(route):
@@ -2019,8 +2012,9 @@ def test_headless_runs_and_dashboard_rollback(page, server):
     expect(runs).to_contain_text("Last run failed")
     expect(view.locator("iframe, a")).to_have_count(0)
     expect(view.get_by_text("copy link")).to_have_count(0)
-    runs.get_by_text("Enable schedules").click()
-    expect(runs).to_contain_text("Reading schedules")
+    expect(runs.get_by_role("button")).to_have_count(0)
+    snapshot["discovering"] = True
+    expect(runs).to_contain_text("Reading schedules", timeout=10000)
     expect(runs).not_to_contain_text("Discovery failed")
     job.update(
         cron=None,
@@ -2046,12 +2040,8 @@ def test_headless_runs_and_dashboard_rollback(page, server):
     job.update(deferred={"due": 1760086400, "reason": "rate_limit"})
     expect(runs).to_contain_text("Shared start limit reached", timeout=10000)
     expect(runs).not_to_contain_text("Next due")
-    runs.get_by_text("Pause", exact=True).click()
-    expect(runs).to_contain_text("operator hold")
-    expect(runs).not_to_contain_text("Shared start limit reached")
     job.pop("deferred")
-    runs.get_by_text("Resume").click()
-    expect(runs).not_to_contain_text("operator hold")
+    expect(runs.get_by_role("button")).to_have_count(0)
 
     view.get_by_text("make current").click()
     expect(view.locator("iframe")).to_be_visible()
@@ -2063,16 +2053,14 @@ def test_headless_runs_and_dashboard_rollback(page, server):
     expect(view.locator("iframe, a")).to_have_count(0)
     expect(runs).to_contain_text("Discovery failed · invalid response")
     expect(runs).to_contain_text("Run history")
-    # An app can lose its schedules but retain its approval and history.
+    # An app can lose its schedules but retain its history.
     app["scheduled"] = False
     snapshot.update(schedules=[], discovery_error=None)
     view.get_by_text("make current").click()
     view.get_by_text("View runs").click()
     expect(runs).to_contain_text("This version has no schedules")
     expect(runs).to_contain_text("missing table")
-    runs.get_by_text("Disable schedules").click()
-    expect(runs.get_by_text("Off", exact=True)).to_be_visible()
-    expect(runs.get_by_text("Enable schedules")).to_have_count(0)
+    expect(runs.get_by_role("button")).to_have_count(0)
 
 
 def test_browse_provider_models(page, server):
@@ -2137,8 +2125,7 @@ def test_private_dashboard_schedule_handoff(page, server):
     preview.get_by_text("View runs", exact=False).click(timeout=20000)
     runs = preview.get_by_role("region", name="Scheduled runs")
     expect(runs).to_contain_text("Working version")
-    runs.get_by_text("Enable schedules").click()
-    expect(runs.get_by_text("Disable schedules")).to_be_visible()
+    expect(runs.get_by_role("button")).to_have_count(0)
     expect(runs).to_contain_text("tick", timeout=15000)
     page.locator(".pub-main").click()
     expect(preview).to_contain_text("Schedules run from published v1")
@@ -2155,6 +2142,5 @@ def test_private_dashboard_schedule_handoff(page, server):
     danger.click()
     expect(preview).to_contain_text("Working version")
     preview.get_by_text("View runs", exact=False).click()
-    expect(runs.get_by_text("Disable schedules")).to_be_visible()
-    runs.get_by_text("Disable schedules").click()
-    expect(runs.get_by_text("Enable schedules")).to_be_visible()
+    expect(runs).to_contain_text("tick", timeout=15000)
+    expect(runs.get_by_role("button")).to_have_count(0)

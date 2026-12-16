@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 import sqlite3
 import threading
 import time
@@ -258,7 +259,10 @@ class AppSchedules:
         # The manifest owner updates desired under Studio's lock. Only the
         # polling thread opens, replaces and retires the dedicated runtimes.
         self.desired = {}
-        # Enabled private apps remain tracked even when _cron.py is removed.
+        # Sessions without a schedule have no deployment. Check just their
+        # branch heads until the first committed _cron.py appears.
+        self.pending = {}
+        # Private deployments stay tracked across removal of _cron.py.
         self.working = {}
         self.pinned = set()
         self.active = {}
@@ -328,6 +332,37 @@ class AppSchedules:
             for f in diff.files
         )
 
+    def _find_new_apps(self):
+        # Inspect frozen trees outside Studio's lock. A publish or deletion
+        # removes the pending name before we can adopt a stale result.
+        with self.studio._lock:
+            pending = self.pending.copy()
+        store = self.studio._store
+        for name, checked in pending.items():
+            try:
+                head = store.repo.branches.get(name)
+                if not head or head == checked:
+                    continue
+                with store.resolve(Ref(name, head)) as tree:
+                    scheduled = app_flags(tree)["scheduled"]
+                with self.studio._lock:
+                    if name not in self.pending:
+                        continue
+                    if not scheduled:
+                        self.pending[name] = head
+                        continue
+                    manifest = self.studio._manifest_strict()
+                    if not manifest or not self.studio._working_owner(name, manifest):
+                        continue
+                    row = manifest["sessions"][name]
+                    row.setdefault(
+                        "app_schedule", {"deployment": secrets.token_hex(16)}
+                    )
+                    self.studio._save_manifest(manifest)
+                    self.bind(self.working_entry(name, row))
+            except Exception:
+                log.exception("cannot inspect working app in %s", name)
+
     def _refresh_working(self):
         for entry in list(self.working.values()):
             updated = self._working_revision(entry)
@@ -338,18 +373,31 @@ class AppSchedules:
         """Caller holds Studio's lock. Never wait for a clock tick here."""
         deployment = entry["deployment"]
         version = entry["current"]
-        enabled = entry.get("enabled", False) and not remove
-        if "enabled" not in entry:
-            return  # First enable may admit recent one-shots. Resume has a cutoff.
-        if enabled and "head" in entry:
+        self.pending.pop(entry.get("session"), None)
+        if not remove and "head" in entry:
             self.working[entry["session"]] = entry
         else:
             self.working.pop(entry.get("session"), None)
-        view = self.registry.bind(deployment, version, enabled=enabled, now=time.time())
-        if enabled and entry.get("source_error"):
+        scheduled = entry["versions"].get(version, {}).get("scheduled", False)
+        if (
+            not scheduled
+            and not entry.get("source_error")
+            and not self.registry.snapshot(deployment)
+        ):
+            return  # A page without schedules needs no scheduler state.
+        view = self.registry.bind(
+            deployment, version, enabled=not remove, now=time.time()
+        )
+        # Retire only holds created by Studio's former manual controls.
+        for name, reason in view.holds.items():
+            if reason == "paused in Studio":
+                self.registry.set_hold(deployment, name, None)
+        if remove:
+            self.desired.pop(deployment, None)
+        elif entry.get("source_error"):
             self.registry.suspend(view, entry["source_error"])
             self.desired.pop(deployment, None)
-        elif enabled and entry["versions"][version].get("scheduled"):
+        elif scheduled:
             try:
                 check_executor()
             except ValueError as exc:
@@ -359,10 +407,9 @@ class AppSchedules:
             self.desired[deployment] = entry
         else:
             self.desired.pop(deployment, None)
-            if enabled:
-                self.registry.reconcile(
-                    view, [], validate_route=lambda _: None, now=time.time()
-                )
+            self.registry.reconcile(
+                view, [], validate_route=lambda _: None, now=time.time()
+            )
 
     def _run(self):
         while not self.stop.is_set():
@@ -414,6 +461,7 @@ class AppSchedules:
             )
 
     def tick(self, now=None):
+        self._find_new_apps()
         with self.studio._lock:
             self._refresh_working()
             desired = self.desired.copy()
@@ -485,11 +533,12 @@ def schedule_names(view):
 
 def status(entry, view, *, deferred=None, discovery=None):
     now = time.time()
+    scheduled = entry["versions"].get(entry["current"], {}).get("scheduled", False)
     result = dict(
-        enabled=False,
+        enabled=scheduled,
         source="working" if "head" in entry else "published",
         version=entry["current"],
-        discovering=False,
+        discovering=scheduled,
         discovery_error=None,
         discovery=asdict(discovery) if discovery else None,
         claim_bytes=view.claim_bytes if view else 0,
@@ -501,8 +550,7 @@ def status(entry, view, *, deferred=None, discovery=None):
         return result
     pending = view.enabled and view.discovery_error == "awaiting discovery"
     result.update(
-        enabled=view.enabled,
-        discovering=pending,
+        discovering=pending and scheduled,
         discovery_error=view.discovery_error if view.enabled and not pending else None,
         ignored=view.ignored,
     )
@@ -574,8 +622,6 @@ def author_status(report, name, *, scheduled, draft_differs):
     enabled = report["enabled"]
     if not scheduled:
         state = "no_schedule_file"
-    elif not enabled:
-        state = "disabled"
     elif report["discovering"]:
         state = "discovering"
     elif report["discovery_error"]:

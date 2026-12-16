@@ -9,8 +9,6 @@
     const visible = $derived(app.headless || expanded)
     let snapshot = $state.raw(null)
     let loadError = $state('')
-    let actionError = $state('')
-    let busy = $state(false)
 
     // A published view is keyed by version. A rollback in another
     // window can still reach the clock before the app list catches up.
@@ -25,10 +23,8 @@
         loadError = ''
     }
 
-    // Stop polling during a mutation so an earlier GET can never
-    // overwrite its result. A hidden dashboard panel costs no reads.
     $effect(() => {
-        if (busy || !visible) return
+        if (!visible) return
         const path = endpoint
         let active = true
         let timer
@@ -47,20 +43,6 @@
             clearTimeout(timer)
         }
     })
-
-    async function act(action, id) {
-        busy = true
-        actionError = ''
-        try {
-            const path = id == null ? endpoint : `${endpoint}/${encodeURIComponent(id)}`
-            accept(await api(`${path}/${action}`, {}))
-            if (id == null) onChanged(snapshot)
-        } catch (error) {
-            actionError = error.message
-        } finally {
-            busy = false
-        }
-    }
 
     const clock = new Intl.DateTimeFormat(undefined, {
         month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
@@ -83,46 +65,24 @@
     <button class="toggle" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
         <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
         {expanded ? 'Hide runs' : 'View runs'}
-        {#if !expanded}
-            {#if workingSession} · Working version{/if}
-            {#if snapshot?.enabled ?? app.schedules_enabled}
-                <span class="on"> · Enabled</span>
-            {:else if workingSession}
-                · Schedules off
-            {/if}
-        {/if}
+        {#if !expanded && workingSession} · Working version{/if}
     </button>
 {/if}
 {#if visible}
     <section class:dashboard={!app.headless} aria-label="Scheduled runs">
-        {#if loadError || actionError}
-            <p class="issue" role="alert">{actionError || loadError}</p>
+        {#if loadError}
+            <p class="issue" role="alert">{loadError}</p>
         {/if}
         {#if snapshot}
             <div class="row">
                 <h3>Scheduled runs · {workingSession ? 'Working version' : app.current}</h3>
-                <strong class:on={snapshot.enabled}>{snapshot.enabled ? 'Enabled' : 'Off'}</strong>
-                {#if snapshot.enabled || app.scheduled || app.headless}
-                    <button disabled={busy} onclick={() => act(snapshot.enabled ? 'disable' : 'enable')}>
-                        {snapshot.enabled ? 'Disable schedules' : 'Enable schedules'}
-                    </button>
-                {/if}
             </div>
             {#if !app.scheduled && !app.headless}
-                <p>This version has no schedules.
-                    {#if snapshot.enabled}Approval still applies when schedules return.{/if}
-                </p>
+                <p>This version has no schedules.</p>
             {:else if workingSession}
-                <p>
-                    Enabling lets the latest committed app run unattended and update the live database,
-                    even with preview closed. Publishing switches schedules to the published version.
-                </p>
+                <p>Schedules follow committed app changes and run even with preview closed.</p>
             {:else}
-                <p>
-                    Enabling lets this app run unattended and update its live database,
-                    even after the session is deleted. Approval follows the current published version,
-                    including rollbacks. Unpublishing returns control to the working version if the session exists.
-                </p>
+                <p>Schedules follow the current published version, including rollbacks.</p>
             {/if}
             {#if snapshot.discovering}
                 <p role="status">Reading schedules…</p>
@@ -150,9 +110,6 @@
                         {:else if job.at != null}
                             Once · {when(job.at)}
                         {/if}
-                        <button disabled={busy} onclick={() => act(job.hold ? 'resume' : 'pause', job.id)}>
-                            {job.hold ? 'Resume' : 'Pause'}
-                        </button>
                     </div>
                     {#if job.error}<p class="issue">Invalid schedule · {job.error}</p>{/if}
                     {#if job.hold}<p class="issue">Paused · {job.hold}</p>{/if}
@@ -247,8 +204,7 @@
         font-size: 0.75rem;
         cursor: pointer;
     }
-    button:disabled { opacity: 0.5; cursor: default; }
-    button:not(:disabled):hover { background: var(--surface-hover); }
+    button:hover { background: var(--surface-hover); }
     .toggle {
         margin: 0;
         border-radius: 0;

@@ -767,6 +767,13 @@ class Registry(
                 self._forget_db(rel)
                 raise
             self._record(name, model, db=rel)
+            if (
+                parent is None
+                and not manifest["sessions"].get(name, {}).get("curator")
+                and not self._author_app(name, manifest["apps"])
+                and name not in self.app_schedules.working
+            ):
+                self.app_schedules.pending.setdefault(name, None)
             if state := self._released_wakes.pop(name, None):
                 (
                     session.wakes_left,
@@ -1890,6 +1897,7 @@ class Registry(
                     child.flush_idx = len(child.events)  # loaded = on disk
                     self._restore_schedule_budget(child, self._manifest())
                     self._sessions[name] = child
+                    self.app_schedules.pending[name] = None
                 finally:
                     self._opening.pop(name, None)
             return child
@@ -1943,6 +1951,7 @@ class Registry(
                 self._released_wakes.pop(victim, None)
                 manifest = self._manifest()
                 rel = self._db_of(victim, manifest)
+                self.app_schedules.pending.pop(victim, None)
                 if working := self.app_schedules.working.get(victim):
                     self.app_schedules.bind(working, remove=True)
                 manifest["sessions"].pop(victim, None)
