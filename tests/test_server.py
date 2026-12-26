@@ -7830,7 +7830,10 @@ def test_the_narrated_scene_plays_where_the_skill_says(studio):
     as the long-video recipe places scenes, and checked with the
     narration steps the skill prints: both clips load, the voice sits
     0.4s into its scene wherever the scene is placed, and each scene's
-    styles stay its own although both land in one page."""
+    styles stay its own although both land in one page. The steps wait
+    for the voice rather than for a length of time: the player's clock
+    follows the clip that is playing, so it holds still when the browser
+    is slow to start its sound."""
     pytest.importorskip("playwright")
     client, registry = studio
     client.post("/api/sessions", json={"name": "s1"})
@@ -7883,7 +7886,7 @@ def test_the_narrated_scene_plays_where_the_skill_says(studio):
     loaded, _, timing, _, _, sizes = values
     assert "True" in loaded and "False" not in loaded  # both clips loaded
     video_time, voice_time = (float(n) for n in re.findall(r"\d+\.?\d*", timing))
-    assert 11.0 < video_time < 12.5  # a second of play, and the driver's own time
+    assert voice_time > 0.5  # it played, and the clock with it
     # 0.4s into a scene placed at 10s: the voice counts from the scene
     assert voice_time == pytest.approx(video_time - 10 - 0.4, abs=0.15)
     assert "120px" in sizes and "60px" in sizes  # scoped, not shared
@@ -7905,12 +7908,26 @@ _AUDIO_TAP = """<script>
 })();
 </script>"""
 
-_LOUDNESS = (
-    "(async () => { let sum = 0; for (let i = 0; i < 10; i++) {"
-    " const b = new Float32Array(2048); window.__tap.getFloatTimeDomainData(b);"
-    " sum += Math.sqrt(b.reduce((s, x) => s + x * x, 0) / b.length);"
-    " await new Promise(r => setTimeout(r, 30)); } return sum / 10; })()"
-)
+# Plays the bed and reads how loud it is inside its one-second fade-in
+# and past it. Each reading is filed under the clip's own time, taken in
+# the page: a browser slow to start its sound, or a driver slow to send
+# the next step, moves neither.
+_LOUDNESS = """(async () => {
+  const bed = document.querySelector('audio.clip'), heard = [];
+  window.__player.play();
+  while (bed.currentTime < 1.8) {
+    await new Promise(r => setTimeout(r, 30));
+    const b = new Float32Array(2048);
+    window.__tap.getFloatTimeDomainData(b);
+    heard.push([bed.currentTime, Math.sqrt(b.reduce((s, x) => s + x * x, 0) / b.length)]);
+  }
+  window.__player.pause();
+  const mean = (from, to) => {
+    const at = heard.filter(([t]) => t > from && t < to).map(([, loud]) => loud);
+    return at.reduce((s, x) => s + x, 0) / at.length;
+  };
+  return [mean(0.1, 0.6), mean(1.2, 1.8)];
+})()"""
 
 
 def _steady_tone_wav(seconds: float) -> bytes:
@@ -7963,17 +7980,13 @@ def test_the_music_bed_plays_as_quietly_as_the_skill_says(studio):
             [
                 {"goto": f"{name}.html"},
                 {"assert": "window.__playerReady === true"},
-                {"eval": "window.__player.play(); true"},
-                {"wait": 150},
-                {"eval": _LOUDNESS},  # inside the fade-in
-                {"wait": 2500},
-                {"eval": _LOUDNESS},  # past it
+                {"eval": _LOUDNESS},
             ]
         )
         if result.load_error and "unavailable" in result.load_error:
             pytest.skip(result.load_error)  # no chromium
         assert result.ok, result
-        return [float(r.value) for r in result.results[-3::2]]
+        return json.loads(result.results[-1].value)
 
     quiet_in, quiet = loudness("quiet")
     full_in, full = loudness("full")

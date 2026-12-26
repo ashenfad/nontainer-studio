@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- The video skill's narration check waits for the voice to play instead of for
+  one second, so it no longer fails when the browser is slow to start its sound.
+
 - Show what each session uses from others and what uses it in a **connections**
   tab, with service routes that can write marked. Deleting a session names the
   ones that rely on it first. A provider deleted anyway stays in the tab as

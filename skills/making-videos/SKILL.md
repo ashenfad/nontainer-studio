@@ -403,16 +403,18 @@ where its voice is:
 [
   {"eval": "[...document.querySelectorAll('audio.clip')].map(a => a.readyState === 4 && !a.error)"},
   {"eval": "window.__player.seek(10.2); window.__player.play(); true"},
-  {"wait": 1000},
-  {"eval": "[window.__player.getTime(), document.querySelector('#intro-audio').currentTime]"},
+  {"eval": "new Promise(done => { const voice = document.querySelector('#intro-audio'); voice.ontimeupdate = () => voice.currentTime > 0.5 && done([window.__player.getTime(), voice.currentTime]); })"},
   {"eval": "window.__player.pause(); true"}
 ]
 ```
 
-Every clip should read `true`. The last answer is the video's time and
-the voice's, read at one moment, so they differ by where the voice
-starts: for a scene placed at 10s with its voice 0.4s in, by 10.4, as in
-`[11.4, 1.0]`.
+Every clip should read `true`. The third step waits until the voice has
+played half a second, then answers with the video's time and the
+voice's, read at one moment, so they differ by where the voice starts:
+for a scene placed at 10s with its voice 0.4s in, by 10.4, as in
+`[10.93, 0.53]`. If it times out, the voice never played. Do not put a
+fixed `wait` there instead: the video holds still while the browser gets
+its sound going, so how far it plays in a second varies.
 
 ## Done
 
