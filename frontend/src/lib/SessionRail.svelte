@@ -8,8 +8,10 @@
         peekRuntime,
         renameSession,
         loadDelegates,
+        loadDependencies,
         setDelegatePinned,
     } from './runtime.svelte.js'
+    import { deleteWarnings } from './dependencies.js'
 
     const DEFAULT_TITLE = 'New session' // mirrors the server's fallback
 
@@ -45,6 +47,9 @@
     }
 
     let armed = $state(null) // session name whose delete is one tap away
+    let checking = $state(null) // session name whose dependents are being read
+    let warnings = $state([]) // what deleting the armed session would break
+    let disarming // the timer that takes the armed delete back
     let renaming = $state(null) // session name being retitled
     let draft = $state('')
     let cancelled = false // Escape sets it; blur (which commits) checks it
@@ -84,22 +89,55 @@
         node.select()
     }
 
-    function del(s, e) {
+    // First tap arms, second confirms. Arming waits to hear what uses the
+    // session, so the second tap never comes before the warning.
+    async function del(s, e) {
         e.stopPropagation()
-        if (armed !== s.name) {
-            armed = s.name // first tap arms; second confirms
-            setTimeout(() => {
-                if (armed === s.name) armed = null
-            }, 3000)
+        if (armed === s.name) {
+            // the tail of a double-click is not an answer to a warning
+            // that has only just appeared
+            if (warnings.length && e.detail > 1) return
+            armed = null
+            onDelete(s.name)
             return
         }
+        if (checking === s.name) return
         armed = null
-        onDelete(s.name)
+        checking = s.name
+        const lines = await dependentsOf(s.name)
+        if (checking !== s.name) return // another row was tapped meanwhile
+        checking = null
+        warnings = lines
+        armed = s.name
+        clearTimeout(disarming)
+        disarming = setTimeout(() => (armed = null), lines.length ? 10000 : 3000)
+    }
+
+    /** Take the delete back, armed or still being checked. */
+    function disarm() {
+        armed = null
+        checking = null
+    }
+
+    /** What a delete would break. A session whose dependents cannot be
+     * read, or not in time, can still be deleted. */
+    async function dependentsOf(name) {
+        let timer
+        const late = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('timed out')), 5000)
+        })
+        try {
+            return deleteWarnings(await Promise.race([loadDependencies(name), late]))
+        } catch {
+            return ["Couldn't check what uses this session."]
+        } finally {
+            clearTimeout(timer)
+        }
     }
 
     function fork(s, e) {
         e.stopPropagation()
-        armed = null
+        disarm()
         onFork(s.name)
     }
 
@@ -202,7 +240,7 @@
                     <button
                         class="item"
                         onclick={() => {
-                            armed = null
+                            disarm()
                             onSwitch(s.name)
                         }}
                         ondblclick={() => startRename(s)}
@@ -293,6 +331,11 @@
                     </div>
                 {/if}
             </div>
+            {#if armed === s.name && warnings.length}
+                <div class="dependents" role="alert">
+                    {#each warnings as line (line)}<p>{line}</p>{/each}
+                </div>
+            {/if}
             {#if listing === s.name}
                 <!-- Branches, listed where the human can act on them: a
                      delegate nobody deals with is swept on the studio's
@@ -602,6 +645,15 @@
         padding: 0.4rem 0.5rem;
         margin: 0 0.15rem;
         outline: none;
+    }
+    .dependents {
+        padding: 0.15rem 0.5rem 0.4rem 1.05rem;
+        color: var(--warning);
+        font-size: 0.72rem;
+        overflow-wrap: anywhere;
+    }
+    .dependents p {
+        margin: 0 0 0.3rem;
     }
     .delegates {
         display: flex;

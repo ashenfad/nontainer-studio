@@ -1316,6 +1316,59 @@ def test_delete_session_from_rail(page, server):
     )
 
 
+def test_connections_show_and_warn_before_a_delete(page, server):
+    def commit(name, path, text):
+        page.goto(f"{server}/?session={name}")
+        directive = json.dumps({"path": path, "content": text})
+        _send(page, f"!tool file_write {directive}\n!text {name} saved")
+        expect(page.locator(".agent-msg .bubble").last).to_contain_text(
+            f"{name} saved", timeout=15000
+        )
+
+    commit("e2e-stock", "/workspace/shared/stock/ABOUT.md", "Stock levels")
+    connections = page.locator(".tab", has_text="connections")
+    expect(connections).to_have_count(0)
+    commit(
+        "e2e-board",
+        "/workspace/ws-services.toml",
+        'format = 1\n[services.stock]\nsource = "e2e-stock:shared/stock"\n'
+        'routes = ["GET /api/stock", "POST /api/reserve"]\n',
+    )
+    _title(server, "e2e-stock", "Stock room")
+    _title(server, "e2e-board", "Shift board")
+
+    connections.click(timeout=10000)
+    pane = page.locator(".connections")
+    expect(pane).to_contain_text("Uses")
+    expect(pane.locator("li", has_text="GET")).not_to_contain_text("can write")
+    expect(pane.locator("li", has_text="POST")).to_contain_text("can write")
+    # The provider's side of the same connection, without leaving the tab.
+    pane.get_by_role("button", name="Stock room").click(timeout=10000)
+    expect(page).to_have_url(re.compile("session=e2e-stock$"))
+    expect(pane).to_contain_text("Used by", timeout=10000)
+    expect(pane.get_by_role("button", name="Shift board")).to_be_visible()
+
+    row = page.locator(".row", has_text="Stock room")
+    row.hover()
+    # A double-click must not run past a warning nobody has read.
+    row.locator(".delete").dblclick(delay=80)
+    warning = page.locator(".dependents")
+    expect(warning).to_have_text("Shift board uses this session's stock service.")
+    expect(row.locator(".delete")).to_have_text("sure?")
+    row.locator(".delete").click()
+    expect(row).to_have_count(0, timeout=10000)
+    expect(warning).to_have_count(0)
+
+    # When the question cannot be answered, say so and still allow it.
+    page.route("**/dependencies", lambda route: route.abort())
+    row = page.locator(".row", has_text="Shift board")
+    row.hover()
+    row.locator(".delete").click()
+    expect(warning).to_have_text("Couldn't check what uses this session.")
+    row.locator(".delete").click()
+    expect(row).to_have_count(0, timeout=10000)
+
+
 def test_fork_from_the_rail_switches_to_the_child(page, server):
     """The fork action branches the whole universe and the shell moves
     to it: the child carries the parent's files AND the transcript that

@@ -12,6 +12,7 @@
         forkSession,
         getRuntime,
         loadCatalog,
+        loadDependencies,
         loadSession,
         published,
         rail,
@@ -32,6 +33,8 @@
     import FilesTab from './lib/FilesTab.svelte'
     import ChangesTab from './lib/ChangesTab.svelte'
     import SchedulesTab from './lib/SchedulesTab.svelte'
+    import ConnectionsTab from './lib/ConnectionsTab.svelte'
+    import { hasConnections } from './lib/dependencies.js'
     import CallButton from './lib/CallButton.svelte'
     import CallChip from './lib/CallChip.svelte'
     import CallPane from './lib/CallPane.svelte'
@@ -58,6 +61,21 @@
     // ordinary session, more when it is a delegate (of a delegate, of
     // ...). Each is {name, label}.
     let trail = $state([])
+
+    // What the open session uses from others and what uses it, null until
+    // read. Other sessions change it, so it follows the rail's poll.
+    let deps = $state(null)
+
+    async function refreshDeps() {
+        const name = active
+        if (!name) return
+        try {
+            const found = await loadDependencies(name)
+            if (active === name) deps = found
+        } catch {
+            /* transient, or not created yet; the next poll wins */
+        }
+    }
 
     // layout prefs: per-browser, survive reloads, no server involvement
     let showRail = $state(localStorage.getItem('nts.rail') !== '0')
@@ -114,6 +132,7 @@
         const rt = getRuntime(name)
         rt.setForeground(true)
         info = null
+        deps = null
         trail = []
         // create-or-resume BEFORE asking what the name is: `?session=`
         // may name a session that does not exist yet, and only the POST
@@ -127,6 +146,7 @@
                 info = meta
                 trail = walked
                 ready = true
+                refreshDeps()
             })
             // ready stays false on failure, so the chat pane never
             // appears — say why instead of showing an empty shell
@@ -191,7 +211,19 @@
     const title = $derived(rail.sessions.find((s) => s.name === active)?.title ?? '')
     // the row the parent sees, when this session is somebody's delegate
     const delegate = $derived(info?.name === active ? info.delegate : null)
-    const visibleTab = $derived(delegate && tab === 'schedules' ? 'files' : tab)
+    // Most sessions have no connections, so the tab shows only with some.
+    // An open one holds while the next session's are read.
+    const connected = $derived(deps ? hasConnections(deps) : tab === 'connections')
+    const tabs = $derived([
+        'preview',
+        'files',
+        ...(delegate ? [] : ['schedules']),
+        ...(connected ? ['connections'] : []),
+        'changes',
+    ])
+    const visibleTab = $derived(
+        tabs.includes(tab) ? tab : tab === 'connections' ? 'preview' : 'files',
+    )
     // How many app files differ from the newest published version. It
     // rides the tab label so the unpublished state is visible from
     // whichever tab is open, not only from the preview bar's button.
@@ -207,6 +239,7 @@
         const t = setInterval(() => {
             refreshSessions()
             refreshApps()
+            refreshDeps()
             // a delegate mid-turn has a status nothing will tell the
             // shell about; the same cadence carries it
             if (info?.delegate?.status === 'running') refreshInfo()
@@ -427,7 +460,7 @@
                                     />
                                 {:else}
                                     <div class="tabs">
-                                        {#each (delegate ? ['preview', 'files', 'changes'] : ['preview', 'files', 'schedules', 'changes']) as t (t)}
+                                        {#each tabs as t (t)}
                                             <button
                                                 class="tab"
                                                 class:active={visibleTab === t}
@@ -450,6 +483,8 @@
                                         {#key active}
                                             <SchedulesTab name={active} />
                                         {/key}
+                                    {:else if visibleTab === 'connections'}
+                                        <ConnectionsTab {deps} onSwitch={switchTo} />
                                     {:else}
                                         <ChangesTab {rt} readonly={!!delegate} />
                                     {/if}

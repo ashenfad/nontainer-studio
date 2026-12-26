@@ -822,6 +822,19 @@ def build_app(registry: Registry) -> Starlette:
             }
         )
 
+    async def session_dependencies(request: Any) -> JSONResponse:
+        """What this session uses from others and what uses it. The rail
+        asks before a delete, so this never opens the session."""
+        name = request.path_params["name"]
+
+        def read() -> dict | None:
+            return registry.dependencies_of(name) if name in registry.known() else None
+
+        found = await anyio.to_thread.run_sync(read)
+        if found is None:
+            return JSONResponse({"error": f"no session {name!r}"}, status_code=404)
+        return JSONResponse(found)
+
     @with_session
     async def delete_session(request: Any, session: Any) -> JSONResponse:
         if session.busy:
@@ -1307,6 +1320,11 @@ def build_app(registry: Registry) -> Starlette:
             ),
             Route("/api/sessions/{name}/restore", restore, methods=["POST"]),
             Route("/api/sessions/{name}/fork", fork, methods=["POST"]),
+            Route(
+                "/api/sessions/{name}/dependencies",
+                session_dependencies,
+                methods=["GET"],
+            ),
             Route("/api/sessions/{name}/delegates", session_delegates, methods=["GET"]),
             Route(
                 "/api/sessions/{name}/delegates/{child}/pin",

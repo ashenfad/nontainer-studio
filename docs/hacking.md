@@ -101,6 +101,7 @@ would rewrite a transcript the parent is still reading. Reading verbs,
 | `/api/sessions/{name}/apps/{token}/changes/file` | GET | one app file's two sides: `?path=` as `?since=` holds it, and as the session holds it now |
 | `/api/sessions/{name}/restore` | POST | **human** — rewind to one of this session's own publishes; no new turn is started |
 | `/api/sessions/{name}/fork` | POST | branch into a new session; `{"conversation": "fresh"}` drops the memory and transcript |
+| `/api/sessions/{name}/dependencies` | GET | what this session `uses` from others and what it is `used_by`, each as `{items, complete}`; never opens a session |
 | `/api/sessions/{name}/delegates` | GET | what this session delegated and what became of each — the listing behind the rail's ⑂ badge |
 | `/api/sessions/{name}/delegates/{child}/pin` | POST | pin a delegate's branch against the retention sweep; `{"pinned": false}` unpins |
 | `/api/apps` | GET | every published app |

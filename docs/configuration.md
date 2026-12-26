@@ -463,6 +463,15 @@ dependencies. Inspect direct dependencies with `ws-service ls` and
 `ws-service consumers NAME`. Published links do not inherit these bindings.
 See [testing apps](apps.md#test-environments) before exercising a write.
 
+Once sessions share a service or an installed library, each one gets a
+**connections** tab listing what it uses and what uses it. Service routes
+that can write, meaning any method but `GET`, are marked. The × in the
+session list names the sessions that rely on one before you confirm the
+delete. Both read committed `ws-services.toml` and `ws-libs.toml` files, so
+they work with Commons off too, and they say so when a file can't be read.
+A connection leaves the tab once its provider is deleted, and a library
+copied by hand with `ws-git` never appears.
+
 Browser libraries use `shared/NAME/dist/index.js`. Include
 `<script src="_libs/imports.js"></script>` before any module or JSX loader
 in `app/index.html`. Both the author and an installing peer import from
