@@ -469,8 +469,8 @@ that can write, meaning any method but `GET`, are marked. The × in the
 session list names the sessions that rely on one before you confirm the
 delete. Both read committed `ws-services.toml` and `ws-libs.toml` files, so
 they work with Commons off too, and they say so when a file can't be read.
-A connection leaves the tab once its provider is deleted, and a library
-copied by hand with `ws-git` never appears.
+A provider deleted while something used it stays in the tab, marked
+"session deleted". A library copied by hand with `ws-git` never appears.
 
 Browser libraries use `shared/NAME/dist/index.js`. Include
 `<script src="_libs/imports.js"></script>` before any module or JSX loader

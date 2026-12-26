@@ -84,6 +84,7 @@ def test_real_connections_show_from_both_ends_with_commons_off(studio, monkeypat
                 "title": title,
                 "kind": "library",
                 "name": "labels",
+                "deleted": False,
                 "version": "1.2.0",
                 "routes": [],
             },
@@ -92,6 +93,7 @@ def test_real_connections_show_from_both_ends_with_commons_off(studio, monkeypat
                 "title": title,
                 "kind": "service",
                 "name": "stock",
+                "deleted": False,
                 "version": None,
                 "routes": ["GET /api/stock", "POST /api/stock"],
             },
@@ -123,6 +125,56 @@ def test_only_top_level_consumers_count(studio):
     assert len(ask(client, "dashboard.helper")["uses"]["items"]) == 1
     registry.delete(dashboard)
     assert ask(client, "stock")["used_by"] == NOTHING
+
+
+def test_a_deleted_provider_is_named_until_nothing_uses_it(studio):
+    client, registry = studio
+    stock, board = registry.open("stock"), registry.open("board")
+    registry.set_user_title("stock", "Stock room")
+    connect(board)
+
+    def uses(name):
+        return [
+            (row["session"], row["title"], row["deleted"])
+            for row in ask(client, name)["uses"]["items"]
+        ]
+
+    assert uses("board") == [("stock", "Stock room", False)]
+    registry.delete(stock)
+    assert uses("board") == [("stock", "Stock room", True)]
+    # A fork carries the broken connection, and either one keeps the name.
+    fork = registry.fork(board, conversation="fresh")
+    registry.delete(board)
+    assert uses(fork.name) == [("stock", "Stock room", True)]
+    assert client.get("/api/sessions/stock/dependencies").status_code == 404
+    registry.delete(fork)
+    assert registry._manifest()["deleted"] == {}
+
+
+def test_a_new_session_on_the_name_is_not_called_deleted(studio):
+    client, registry = studio
+    connect(registry.open("board"))
+    registry.delete(registry.open("stock"))
+    assert ask(client, "board")["uses"]["items"][0]["deleted"]
+    registry.open("stock")
+    assert not ask(client, "board")["uses"]["items"][0]["deleted"]
+    assert registry._manifest()["deleted"] == {}
+
+
+def test_only_providers_in_use_are_remembered(studio):
+    client, registry = studio
+    registry.delete(registry.open("nobody"))
+    registry.open("parent")
+    registry.delete(registry.open_delegate("parent", "parent.helper"))
+    assert registry._manifest()["deleted"] == {}
+    # With a declaration nobody can read, it cannot tell, so it keeps it.
+    broken = registry.open("broken")
+    commit(broken, "ws-services.toml", "format = 1\n[services")
+    registry.delete(registry.open("maybe"))
+    assert list(registry._manifest()["deleted"]) == ["maybe"]
+    registry.delete(broken)
+    registry.delete(registry.open("another"))
+    assert registry._manifest()["deleted"] == {}
 
 
 def test_an_unreadable_declaration_is_not_reported_as_no_connections(studio):

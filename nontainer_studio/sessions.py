@@ -1062,18 +1062,25 @@ class Registry(
         This opens no session and works with Commons off, since a
         declaration outlives the setting. Each side says whether it is
         ``complete``: an empty one that is not proves nothing. A provider
-        that was deleted is missing from ``uses``, because nontainer
-        lists only sessions it can still see.
+        deleted while it was in use stays in ``uses``, marked
+        ``deleted``.
         """
         manifest = self._manifest()
+        gone = manifest["deleted"].keys() - manifest["sessions"].keys()
         top = set(manifest["sessions"]).difference(manifest["delegates"])
+
+        def title(peer: str) -> str:
+            if peer in gone:
+                return manifest["deleted"][peer]
+            return self.title_of(peer, manifest)
 
         def side(report: Dependencies, peer: Callable[[Any], str]) -> dict[str, Any]:
             return {
                 "items": [
                     {
                         "session": peer(edge),
-                        "title": self.title_of(peer(edge), manifest),
+                        "title": title(peer(edge)),
+                        "deleted": peer(edge) in gone,
                         "kind": edge.kind,
                         "name": edge.source.rpartition("/")[2],
                         "version": edge.version,
@@ -1084,7 +1091,9 @@ class Registry(
                 "complete": not report.incomplete,
             }
 
-        view = Commons(self._store, sessions=top, viewer=name)
+        # nontainer leaves out providers it isn't told about, and reads
+        # nothing from a name with no branch.
+        view = Commons(self._store, sessions=top | gone, viewer=name)
         with contextlib.closing(view):
             return {
                 "uses": side(
@@ -1095,6 +1104,31 @@ class Registry(
                     view.dependencies(provider=name), lambda edge: edge.consumer
                 ),
             }
+
+    def _forget_unused(self, viewer: str) -> None:
+        """Drop the deleted sessions nothing uses any more. When some
+        declaration can't be read, they all stay."""
+        manifest = self._manifest()
+        gone = manifest["deleted"].keys() - manifest["sessions"].keys()
+        top = set(manifest["sessions"]).difference(manifest["delegates"])
+        if not gone:
+            return
+        try:
+            view = Commons(self._store, sessions=top | gone, viewer=viewer)
+            with contextlib.closing(view):
+                report = view.dependencies()
+        except Exception as e:  # noqa: BLE001 - a delete must not fail over this
+            log.info("dependencies: could not be read (%s)", e)
+            return
+        if report.incomplete:
+            return
+        unused = gone - {edge.source.partition(":")[0] for edge in report}
+        if unused:
+            with self._lock:
+                manifest = self._manifest()
+                for name in unused:
+                    manifest["deleted"].pop(name, None)
+                self._save_manifest(manifest)
 
     def _open_workspace(
         self,
@@ -1980,6 +2014,9 @@ class Registry(
         the names: a session that merely looks like a child of this one
         is an ordinary session and stays. Deleting a delegate on its own
         works the same way and takes its record with it.
+
+        Its TITLE stays while others use the session, so they can say
+        what they lost (see :meth:`dependencies_of`).
         """
         name = session.name
         doomed = [name] + self.delegates_of(name)
@@ -2000,6 +2037,8 @@ class Registry(
                 if self.is_memory(victim):
                     self.memory_owned = False
                     self.curator = None
+                if victim not in manifest["delegates"]:
+                    manifest["deleted"][victim] = self.title_of(victim, manifest)
                 manifest["models"].pop(victim, None)
                 # titles/created go too, or a later mint that happens to
                 # draw this slug (it's free again once `sessions` forgets
@@ -2016,6 +2055,7 @@ class Registry(
                     self._forget_db(rel)
             (self._store.path / "events" / f"{victim}.jsonl").unlink(missing_ok=True)
         self._delete_branches(set(doomed))
+        self._forget_unused(name)
 
     def _delete_branches(self, names: set[str]) -> None:
         """Remove sessions from the store. Deletion is nontainer's: the

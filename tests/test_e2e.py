@@ -1359,16 +1359,19 @@ def test_connections_show_and_warn_before_a_delete(page, server):
     expect(row).to_have_count(0, timeout=10000)
     expect(warning).to_have_count(0)
 
-    # A failed check shows in the tab, which goes again once it recovers:
-    # the board's only provider is gone.
+    # A failed check shows in the tab. Once it recovers, the board says
+    # its provider is gone, and offers no way into it.
     page.route("**/dependencies", lambda route: route.abort())
     row = page.locator(".row", has_text="Shift board")
     row.locator(".item").click()
     expect(page).to_have_url(re.compile("session=e2e-board$"))
     connections.click(timeout=10000)
-    expect(pane).to_have_text("Couldn't check connections.")
+    expect(pane).to_contain_text("Couldn't check connections.", timeout=10000)
     page.unroute("**/dependencies")
-    expect(connections).to_have_count(0, timeout=10000)
+    expect(pane).to_contain_text("session deleted", timeout=10000)
+    expect(pane).to_contain_text("Stock room")
+    expect(pane).not_to_contain_text("can write")
+    expect(pane.get_by_role("button")).to_have_count(0)
 
     # The delete says so too, and still allows it.
     page.route("**/dependencies", lambda route: route.abort())
