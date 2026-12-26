@@ -3,7 +3,7 @@
     // fetches the rows, since they also decide whether this tab shows.
     import { canWrite, peerLabel } from './dependencies.js'
 
-    let { deps, onSwitch } = $props()
+    let { deps, failed, onSwitch } = $props()
 </script>
 
 {#snippet side(title, rows, unread)}
@@ -39,10 +39,11 @@
 {/snippet}
 
 <div class="connections">
+    {#if failed}<p class="issue" role="status">Couldn't check connections.</p>{/if}
     {#if deps}
         {@render side('Uses', deps.uses, "Some of this session's connections couldn't be read.")}
         {@render side('Used by', deps.used_by, "Some sessions couldn't be checked.")}
-    {:else}
+    {:else if !failed}
         <p>Loading connections…</p>
     {/if}
 </div>

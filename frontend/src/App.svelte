@@ -65,16 +65,22 @@
     // What the open session uses from others and what uses it, null until
     // read. Other sessions change it, so it follows the rail's poll.
     let deps = $state(null)
+    // The last read failed, so `deps` is out of date or missing.
+    let depsFailed = $state(false)
 
     async function refreshDeps() {
         const name = active
-        if (!name) return
+        // until its metadata is in, the session may not exist yet
+        if (!name || info?.name !== name) return
+        let found = null
         try {
-            const found = await loadDependencies(name)
-            if (active === name) deps = found
+            found = await loadDependencies(name)
         } catch {
-            /* transient, or not created yet; the next poll wins */
+            /* say so in the tab; the next poll tries again */
         }
+        if (active !== name) return
+        if (found) deps = found
+        depsFailed = !found
     }
 
     // layout prefs: per-browser, survive reloads, no server involvement
@@ -133,6 +139,7 @@
         rt.setForeground(true)
         info = null
         deps = null
+        depsFailed = false
         trail = []
         // create-or-resume BEFORE asking what the name is: `?session=`
         // may name a session that does not exist yet, and only the POST
@@ -211,9 +218,12 @@
     const title = $derived(rail.sessions.find((s) => s.name === active)?.title ?? '')
     // the row the parent sees, when this session is somebody's delegate
     const delegate = $derived(info?.name === active ? info.delegate : null)
-    // Most sessions have no connections, so the tab shows only with some.
-    // An open one holds while the next session's are read.
-    const connected = $derived(deps ? hasConnections(deps) : tab === 'connections')
+    // Most sessions have no connections, so the tab shows only with some,
+    // or when they could not be read. An open one holds while the next
+    // session's are read.
+    const connected = $derived(
+        depsFailed || (deps ? hasConnections(deps) : tab === 'connections'),
+    )
     const tabs = $derived([
         'preview',
         'files',
@@ -484,7 +494,7 @@
                                             <SchedulesTab name={active} />
                                         {/key}
                                     {:else if visibleTab === 'connections'}
-                                        <ConnectionsTab {deps} onSwitch={switchTo} />
+                                        <ConnectionsTab {deps} failed={depsFailed} onSwitch={switchTo} />
                                     {:else}
                                         <ChangesTab {rt} readonly={!!delegate} />
                                     {/if}
