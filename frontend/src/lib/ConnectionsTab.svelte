@@ -13,20 +13,27 @@
             {#each rows.items as row, i (i)}
                 <article>
                     <div class="line">
-                        <button type="button" title="open {peerLabel(row)}" onclick={() => onSwitch(row.session)}
-                            >{peerLabel(row)}</button
-                        >
+                        {#if row.deleted}
+                            <!-- no way in: opening a name that is gone
+                                 would make a new session of it -->
+                            <strong>{peerLabel(row)}</strong>
+                        {:else}
+                            <button type="button" title="open {peerLabel(row)}" onclick={() => onSwitch(row.session)}
+                                >{peerLabel(row)}</button
+                            >
+                        {/if}
                         <span
                             >{row.name}
                             {row.kind}{row.version ? ` ${row.version}` : ''}</span
                         >
+                        {#if row.deleted}<span class="mark">session deleted</span>{/if}
                     </div>
                     {#if row.routes.length}
                         <ul>
                             {#each row.routes as route (route)}
                                 <li>
                                     <code>{route}</code>
-                                    {#if canWrite(route)}<span class="writes">can write</span>{/if}
+                                    {#if canWrite(route) && !row.deleted}<span class="mark">can write</span>{/if}
                                 </li>
                             {/each}
                         </ul>
@@ -84,6 +91,10 @@
         cursor: pointer;
         overflow-wrap: anywhere;
     }
+    strong {
+        color: var(--text);
+        overflow-wrap: anywhere;
+    }
     button:hover {
         color: var(--accent);
         text-decoration: underline;
@@ -102,11 +113,11 @@
         color: var(--text);
         overflow-wrap: anywhere;
     }
-    .writes,
+    .mark,
     .issue {
         color: var(--warning);
     }
-    .writes {
+    .mark {
         flex-shrink: 0;
         font-size: 0.7rem;
     }

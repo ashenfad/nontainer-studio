@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Show what each session uses from others and what uses it in a **connections**
   tab, with service routes that can write marked. Deleting a session names the
-  ones that rely on it first. Neither needs Commons on.
+  ones that rely on it first. A provider deleted anyway stays in the tab as
+  deleted. None of this needs Commons on.
 
 - Allow one sub-minute app interval per deployment. The default minimum for `every` is now `5s`. Set `NONTAINER_STUDIO_APP_MIN_INTERVAL=1m` to retain the previous live minimum. Existing short jobs can start on upgrade.
 

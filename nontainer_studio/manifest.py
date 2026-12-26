@@ -31,7 +31,8 @@ class ManifestMixin:
         {token: {branch, session, checkpoint}}, "models": {name: spec},
         "titles": {name: {user, agent, description, at_seq, turns}},
         "created": {name: epoch},
-        "delegates": {child: {parent}}} — tolerant of the older
+        "delegates": {child: {parent}},
+        "deleted": {name: title}} — tolerant of the older
         formats that wrote ``sessions`` as a bare list and
         ``delegates`` as ``{child: parent}``, and of any key simply
         being absent.
@@ -47,6 +48,10 @@ class ManifestMixin:
         naming rule: a session is somebody's delegate because the studio
         wrote it down when it opened one, never because of what its name
         looks like.
+
+        ``deleted`` holds the sessions that were deleted while others
+        still used them, so what broke can be named (see
+        :meth:`dependencies_of`). A new session on the name clears it.
 
         A title entry carries both tiers plus, where one was generated,
         the transcript cursor it was read from — ``at_seq`` and the
@@ -104,6 +109,7 @@ class ManifestMixin:
             "titles": data.get("titles", {}),
             "created": data.get("created", {}),
             "delegates": ManifestMixin._as_delegates(data.get("delegates", {})),
+            "deleted": data.get("deleted", {}),
         }
 
     @staticmethod
@@ -155,6 +161,7 @@ class ManifestMixin:
         manifest["sessions"] = dict(sorted({**manifest["sessions"], name: row}.items()))
         if model is not None:
             manifest["models"][name] = model
+        manifest["deleted"].pop(name, None)
         # birthday, stamped once: slugs carry no order, so this is the
         # only thing that can sort the rail sensibly (see `list`)
         manifest["created"].setdefault(name, time.time())
