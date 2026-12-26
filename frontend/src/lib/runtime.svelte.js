@@ -749,6 +749,12 @@ export async function loadSession(name) {
     return await api(`/api/sessions/${name}`)
 }
 
+/** What a session uses from others and what uses it, each side as
+ * {items, complete}. It reads committed files and opens no session. */
+export async function loadDependencies(name) {
+    return await api(`/api/sessions/${name}/dependencies`)
+}
+
 /** What a session delegated, and what became of each one. Asked for
  * when the human opens the rail's listing rather than polled: the ⑂
  * badge is on the session list already, and this is the detail behind

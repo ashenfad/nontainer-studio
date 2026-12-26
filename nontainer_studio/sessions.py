@@ -58,6 +58,7 @@ from nontainer.adapters.tools import Toolset
 from nontainer.adapters.wssessions import SessionPeer
 from nontainer.apps import AppRuntime, AppsConfig, enable_apps, register_schedule_test
 from nontainer.commons import Commons
+from nontainer.dependencies import Dependencies
 from nontainer.errors import SessionIdError
 from nontainer.inbox import Inbox
 from nontainer.sessions import Sessions, run_action
@@ -1053,6 +1054,47 @@ class Registry(
         """
         manifest = self._manifest()
         return set(manifest["sessions"]).difference(manifest["delegates"])
+
+    def dependencies_of(self, name: str) -> dict[str, Any]:
+        """What ``name`` uses from other sessions, and what uses it, from
+        committed ``ws-libs.toml`` and ``ws-services.toml`` files.
+
+        This opens no session and works with Commons off, since a
+        declaration outlives the setting. Each side says whether it is
+        ``complete``: an empty one that is not proves nothing. A provider
+        that was deleted is missing from ``uses``, because nontainer
+        lists only sessions it can still see.
+        """
+        manifest = self._manifest()
+        top = set(manifest["sessions"]).difference(manifest["delegates"])
+
+        def side(report: Dependencies, peer: Callable[[Any], str]) -> dict[str, Any]:
+            return {
+                "items": [
+                    {
+                        "session": peer(edge),
+                        "title": self.title_of(peer(edge), manifest),
+                        "kind": edge.kind,
+                        "name": edge.source.rpartition("/")[2],
+                        "version": edge.version,
+                        "routes": list(edge.routes),
+                    }
+                    for edge in report
+                ],
+                "complete": not report.incomplete,
+            }
+
+        view = Commons(self._store, sessions=top, viewer=name)
+        with contextlib.closing(view):
+            return {
+                "uses": side(
+                    view.dependencies(consumer=name),
+                    lambda edge: edge.source.partition(":")[0],
+                ),
+                "used_by": side(
+                    view.dependencies(provider=name), lambda edge: edge.consumer
+                ),
+            }
 
     def _open_workspace(
         self,
