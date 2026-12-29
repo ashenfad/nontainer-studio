@@ -606,6 +606,22 @@ Nothing about a call is kept; what lasts is what the conversation holds,
 the hand-offs (messages that start with `[via: voice call]`) and the
 agent's `say` calls.
 
+## History
+
+| name | default | what it does |
+|---|---|---|
+| `NONTAINER_STUDIO_HISTORY_DAYS` | `7` | days of what sessions held that are kept; `0` keeps all of it |
+
+Once a day, and ten minutes after it starts, the studio drops the files and
+conversation of commits older than this. It can't be undone. Messages from
+before then can no longer be edited. Every session as it is now stays at any
+age, and so do published versions and the sessions as they were when they
+were published, and versions an agent tagged with `ws-git tag`.
+
+The store's file stops growing but doesn't shrink. Once the first commit has
+gone, nontainer before 0.37 can't open the store. A value that isn't a number
+of days stops the studio from starting.
+
 ## Delegation caps
 
 | name | default | what it does |

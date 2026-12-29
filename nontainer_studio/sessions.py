@@ -80,6 +80,7 @@ from .config import (
     _delegate_tool_calls,
     _delegate_ttl_hours,
     _delegate_wakes,
+    _history_days,
     _unbind_host_objects,
     _view_workers,
     _ws_kwargs,
@@ -218,6 +219,7 @@ class Registry(
         delegate_tool_calls: int | None = None,
         agex_model: Callable[[str], Any] | None = None,
         scheduled_wake_limits: dict[str, int] | None = None,
+        history_days: float | None = None,
     ) -> None:
         live_min_interval = app_min_interval()
         self.curator = memory.settings()
@@ -248,6 +250,11 @@ class Registry(
         # nothing, so the policy and the clock are the embedder's.
         self.delegate_ttl_hours = (
             _delegate_ttl_hours() if delegate_ttl is None else max(0.0, delegate_ttl)
+        )
+        # How much of what sessions held is kept, in DAYS; 0 is all of
+        # it (see history.py).
+        self.history_days = (
+            _history_days() if history_days is None else max(0.0, history_days)
         )
         # How deep delegation may nest, counted in hops from the
         # session a human started; 0 is off. A studio setting because
@@ -2131,6 +2138,9 @@ class Registry(
         and the redo is the same verb said about the commit this one
         stepped off.
         """
+        # Before anything is unsaid: old history goes (see history.py).
+        if self._store.repo.get_commit(head).expired:
+            raise ValueError("That point is too old to go back to.")
         surviving = None
         prior = [e for e in session.snapshot() if e["seq"] < seq]
         for _, ev in self._visible(prior):

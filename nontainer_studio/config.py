@@ -9,6 +9,7 @@ set one before the thing it governs is built.
 from __future__ import annotations
 
 import functools
+import math
 import os
 import re
 import sys
@@ -204,6 +205,24 @@ def _view_workers() -> int:
         return max(0, int(os.getenv("NONTAINER_STUDIO_VIEW_WORKERS", "0")))
     except ValueError:
         return 0
+
+
+def _history_days() -> float:
+    """``NONTAINER_STUDIO_HISTORY_DAYS``, how many days of what sessions
+    held is kept. Default 7. ``0`` keeps all of it.
+
+    Raises on a bad value, unlike most settings here: what goes cannot
+    come back, so a typo must not mean the default.
+    """
+    name = "NONTAINER_STUDIO_HISTORY_DAYS"
+    raw = os.getenv(name, "").strip()
+    try:
+        days = float(raw) if raw else 7.0
+    except ValueError:
+        days = -1.0
+    if not 0 <= days < math.inf:
+        raise ValueError(f"{name} must be a number of days, 0 or more")
+    return days
 
 
 def _delegate_ttl_hours() -> float:
