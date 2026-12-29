@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- **Security: requires nontainer 0.37.1.** Before it, agent code could read and
+  overwrite the host's files through Python's `tarfile`, and through some pandas,
+  numpy, pyarrow and matplotlib functions. Agent code can no longer load or save
+  pickles, read HDF5 or SPSS files, or save video animations: use Parquet, or a
+  `.gif`. The nontainer releases list the rest:
+  [0.37.0](https://github.com/ashenfad/nontainer/releases/tag/v0.37.0) and
+  [0.37.1](https://github.com/ashenfad/nontainer/releases/tag/v0.37.1).
+
+- `ws-git merge` brings back work the agent went back past, and `ws-env run`
+  takes several commands with `sh -c`.
+
 - The video skill's narration check waits for the voice to play instead of for
   one second, so it no longer fails when the browser is slow to start its sound.
 
