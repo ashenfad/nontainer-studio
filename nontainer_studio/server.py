@@ -34,6 +34,7 @@ from starlette.staticfiles import StaticFiles
 
 from .app_schedules import app_flags
 from .calls import call_routes
+from .history import expire_forever
 from .scheduling import StudioSchedules
 from .session import ReservedSessionError, SweptSessionError
 from .sessions import Registry
@@ -1267,12 +1268,18 @@ def build_app(registry: Registry) -> Starlette:
             if registry.delegate_ttl > 0
             else None
         )
+        expiry = (
+            asyncio.create_task(expire_forever(registry))
+            if registry.history_days > 0
+            else None
+        )
         try:
             yield
         finally:
-            if sweeper is not None:
-                sweeper.cancel()
-                await asyncio.gather(sweeper, return_exceptions=True)
+            timers = [timer for timer in (sweeper, expiry) if timer is not None]
+            for timer in timers:
+                timer.cancel()
+            await asyncio.gather(*timers, return_exceptions=True)
             await schedules.close()
             await registry.aclose()
 

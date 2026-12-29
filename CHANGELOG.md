@@ -14,6 +14,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   [0.37.0](https://github.com/ashenfad/nontainer/releases/tag/v0.37.0) and
   [0.37.1](https://github.com/ashenfad/nontainer/releases/tag/v0.37.1).
 
+- **Old history goes.** Once a day, and ten minutes after it starts, the studio
+  drops what sessions held more than 7 days ago, so its store stops growing with
+  every version of every file. It can't be undone: set
+  `NONTAINER_STUDIO_HISTORY_DAYS` before upgrading to keep more, or `0` to keep it
+  all. Sessions as they are now, published versions and `ws-git` tags stay. Older
+  messages can no longer be edited. nontainer before 0.37 can't open the store
+  once something has gone.
+
 - `ws-git merge` brings back work the agent went back past, and `ws-env run`
   takes several commands with `sh -c`.
 

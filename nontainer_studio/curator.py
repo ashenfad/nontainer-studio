@@ -122,6 +122,12 @@ def recover(ws: Workspace) -> None:
     _save(ws, state, restore=pending)
 
 
+def read_to(home: Workspace) -> set[str]:
+    """The heads the receipts name, which the next reviews start from."""
+    state = home.provider.kv.get(_STATE) or {}
+    return {cursor["head"] for cursor in state.get("cursors", {}).values()}
+
+
 def _baseline(store, name, previous, index):
     if not previous:
         return None
