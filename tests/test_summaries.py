@@ -235,6 +235,21 @@ def test_the_generators_share_one_runner(scripted_model):
     assert model.built_streaming == [False, False]
 
 
+def test_a_run_is_not_reported_to_agno(scripted_model, monkeypatch):
+    """agno's telemetry is on unless the environment says otherwise."""
+    from agno.api import agent as api
+
+    sent = []
+    monkeypatch.setattr(api, "create_agent_run", lambda run: sent.append(run))
+    scripted_model("Revenue")
+    assert summaries._generate(None, "name this", "user: hi") == "Revenue"
+    assert sent == []
+    # and the check above would have seen a report
+    monkeypatch.delenv("AGNO_TELEMETRY")
+    summaries._generate(None, "name this", "user: hi")
+    assert len(sent) == 1
+
+
 # -- which model runs them ---------------------------------------------------
 
 

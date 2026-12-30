@@ -17,4 +17,9 @@ import os
 # nontainer's dataframes() preset pins it too; this is the earlier belt.
 os.environ.setdefault("ARROW_DEFAULT_MEMORY_POOL", "system")
 
+# agno reports each run to its makers unless told not to: the model, the
+# session's id and which features are on. It reads this at every run, so
+# one line here covers every Agent the studio builds.
+os.environ.setdefault("AGNO_TELEMETRY", "false")
+
 __version__ = "0.1.0"

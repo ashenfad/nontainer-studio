@@ -190,6 +190,7 @@ risks a turn that spends it all thinking and ends before its tool call.
 | `NONTAINER_STUDIO_APP_ASSETS` | `nontainer_studio/appassets/` | the browser libraries served to agent-authored apps at `vendor/` |
 | `NONTAINER_STUDIO_CSP` | derived | the content-security policy published apps carry; `none` drops it |
 | `NONTAINER_STUDIO_COMPACT_TOKENS` | per-model | the request size at which earlier turns are compacted into one summary; `off` never compacts |
+| `AGNO_TELEMETRY` | `false` | whether agno reports each run to its makers: the model, the session's id and the features in use. Set it in the real environment, since `.env` is read too late |
 
 A store written by nontainer 0.16 or earlier is moved onto the current
 disk format the first time the studio opens it. The old files stay
