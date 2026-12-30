@@ -16,6 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   [0.37.1](https://github.com/ashenfad/nontainer/releases/tag/v0.37.1) and
   [0.37.2](https://github.com/ashenfad/nontainer/releases/tag/v0.37.2).
 
+- **agno's telemetry is off.** agno reported each run to its makers: the model, the
+  session's id and the features in use. `AGNO_TELEMETRY=true` turns it back on.
+
 - **Old history goes.** Once a day, and ten minutes after it starts, the studio
   drops what sessions held more than 7 days ago, so its store stops growing with
   every version of every file. It can't be undone: set
