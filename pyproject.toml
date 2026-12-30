@@ -9,8 +9,8 @@ authors = [
 ]
 requires-python = ">=3.11"
 dependencies = [
-    # Before 0.37.1, agent code could read and overwrite the host's files.
-    "nontainer[agno,apps]>=0.37.1",
+    # Before 0.37.2, agent code could run programs on the host.
+    "nontainer[agno,apps]>=0.37.2",
     # A turn that hits a provider error resumes in place through agno
     # 3's continue of an errored run; agno 2 has no such path, and the
     # nontainer extra alone only guarantees agno 2.1.
