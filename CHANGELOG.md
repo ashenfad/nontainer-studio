@@ -6,13 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
-- **Security: requires nontainer 0.37.1.** Before it, agent code could read and
-  overwrite the host's files through Python's `tarfile`, and through some pandas,
-  numpy, pyarrow and matplotlib functions. Agent code can no longer load or save
-  pickles, read HDF5 or SPSS files, or save video animations: use Parquet, or a
-  `.gif`. The nontainer releases list the rest:
-  [0.37.0](https://github.com/ashenfad/nontainer/releases/tag/v0.37.0) and
-  [0.37.1](https://github.com/ashenfad/nontainer/releases/tag/v0.37.1).
+- **Security: requires nontainer 0.37.2.** Before it, agent code could run
+  programs on the host with a `match` statement, and reach the network through
+  pyarrow. It could also read and overwrite the host's files through Python's
+  `tarfile`, and through some pandas, numpy, pyarrow and matplotlib functions.
+  Agent code can no longer load or save pickles, read HDF5 or SPSS files, or save
+  video animations: use Parquet, or a `.gif`. The nontainer releases list the rest:
+  [0.37.0](https://github.com/ashenfad/nontainer/releases/tag/v0.37.0),
+  [0.37.1](https://github.com/ashenfad/nontainer/releases/tag/v0.37.1) and
+  [0.37.2](https://github.com/ashenfad/nontainer/releases/tag/v0.37.2).
 
 - **Old history goes.** Once a day, and ten minutes after it starts, the studio
   drops what sessions held more than 7 days ago, so its store stops growing with
